@@ -1,4 +1,12 @@
 ///|
+priv struct ValidatedNamesRef(@validator.ValidatedModule?)
+
+///|
+impl Debug for ValidatedNamesRef with fn to_repr(_self) {
+  Repr::literal("ValidatedNamesRef")
+}
+
+///|
 /// Runtime instance of a WebAssembly module
 #derive(Debug)
 pub struct ModuleInstance {
@@ -19,7 +27,11 @@ pub struct ModuleInstance {
   priv dropped_elems : FixedArray[Bool] // true if elem segment has been dropped
   priv dropped_datas : FixedArray[Bool] // true if data segment has been dropped
   priv mut owner : Ref[Bool]?
+  priv validated_names : ValidatedNamesRef
   priv function_names : Map[Int32, String]
+  priv callable_mask : ReadOnlyArray[Bool]
+  priv local_func_base_addr : Int32
+  priv imported_func_count : Int32
 }
 
 ///|
@@ -33,7 +45,11 @@ pub impl Show for ModuleInstance with fn output(self, logger) {
 pub fn ModuleInstance::ModuleInstance() -> ModuleInstance {
   {
     owner: None,
+    validated_names: ValidatedNamesRef(None),
     function_names: Map([]),
+    callable_mask: [],
+    local_func_base_addr: -1,
+    imported_func_count: 0,
     types: [],
     type_rec_groups: [],
     canonical_type_indices: [],
@@ -59,7 +75,47 @@ pub fn ModuleInstance::function_name(
   self : ModuleInstance,
   index : Int32,
 ) -> String? {
-  self.function_names.get(index)
+  match self.validated_names.0 {
+    Some(validated) => validated.function_name(index)
+    None => self.function_names.get(index)
+  }
+}
+
+///|
+/// Mask over module function indices (`imports + local funcs`) that may escape
+/// as callable references or exports. Empty when unconstrained (host instances).
+pub fn ModuleInstance::callable_function_mask(
+  self : ModuleInstance,
+) -> ReadOnlyArray[Bool] {
+  self.callable_mask
+}
+
+///|
+#cfg(target="native")
+fn Store::is_func_callable(self : Store, address : Int32) -> Bool {
+  if address < 0 || address >= self.func_owners.length() {
+    return false
+  }
+  match self.func_owners[address] {
+    Module(inst_idx) => {
+      guard inst_idx >= 0 && inst_idx < self.instances.length() else {
+        return true
+      }
+      let inst = self.instances[inst_idx]
+      if inst.local_func_base_addr >= 0 && !inst.callable_mask.is_empty() {
+        let local_count = inst.func_addrs.length() - inst.imported_func_count
+        let local_idx = address - inst.local_func_base_addr
+        if local_idx >= 0 && local_idx < local_count {
+          let mod_idx = inst.imported_func_count + local_idx
+          if mod_idx < inst.callable_mask.length() {
+            return inst.callable_mask[mod_idx]
+          }
+        }
+      }
+      true
+    }
+    HostFunc | Unowned => true
+  }
 }
 
 // Type-kind lookups on an instance.
@@ -227,14 +283,27 @@ pub fn Store::new_instance(
   self.ensure_open()
   let admission = admission.unwrap_or_else(() => self.reserve_instance())
   self.check_instance_admission(admission, validated~)
-  let module_ = validated.snapshot()
-  let expected_functions : Array[Int32] = []
-  let mut functions = module_.codes.length()
-  let mut tables = module_.tables.length()
-  let mut memories = module_.memories.length()
-  let mut globals = module_.globals.length()
-  let mut tags = module_.tags.length()
-  for import_ in module_.imports {
+  let mod_types = validated.types()
+  let mod_rec_groups = validated.type_rec_groups()
+  let mod_imports = validated.imports()
+  let mod_funcs = validated.funcs()
+  let mod_tables = validated.tables()
+  let mod_memories = validated.memories()
+  let mod_globals = validated.globals()
+  let mod_exports = validated.exports()
+  let mod_elems = validated.elems()
+  let mod_datas = validated.datas()
+  let mod_tags = validated.tags()
+  let local_code_count = validated.local_function_count()
+  let expected_functions : Array[Int32] = Array(
+    capacity=mod_imports.length() + mod_funcs.length(),
+  )
+  let mut functions = local_code_count
+  let mut tables = mod_tables.length()
+  let mut memories = mod_memories.length()
+  let mut globals = mod_globals.length()
+  let mut tags = mod_tags.length()
+  for import_ in mod_imports {
     match import_.desc {
       Func(index) => {
         functions += 1
@@ -246,18 +315,23 @@ pub fn Store::new_instance(
       Tag(_) => tags += 1
     }
   }
-  expected_functions.append(module_.funcs)
+  for type_idx in mod_funcs {
+    expected_functions.push(type_idx)
+  }
   let func_type_indices = expected_functions
   guard func_addrs.length() == functions &&
     table_addrs.length() == tables &&
     mem_addrs.length() == memories &&
     global_addrs.length() == globals &&
     tag_addrs.length() == tags &&
-    elem_values.length() == module_.elems.length() else {
+    elem_values.length() == mod_elems.length() else {
     raise InvalidHandle
   }
+  self.ensure_open()
   for address in func_addrs {
-    self.get_func_inst(address) |> ignore
+    if address < 0 || address >= self.funcs.length() {
+      raise UndefinedElement
+    }
   }
   for address in table_addrs {
     self.get_table(address) |> ignore
@@ -273,32 +347,58 @@ pub fn Store::new_instance(
   }
   for index, type_index in func_type_indices {
     let address = func_addrs[index]
-    let expected = module_.validated_func_type_at(type_index)
+    let expected = validated.validated_func_type_at(type_index)
     let matches = match self.get_func_owner(address) {
       Some(owner) =>
         @types.SubtypingContext::cross_module(
           owner.types,
-          module_.types,
+          mod_types,
           rec_groups1=owner.type_rec_groups,
-          rec_groups2=module_.type_rec_groups,
+          rec_groups2=mod_rec_groups,
         ).is_subtype(self.get_func_type_idx(address), type_index)
-      None => self.get_func_type(address) == expected
+      None => {
+        let actual = self.get_func_type(address)
+        physical_equal(actual, expected) || actual == expected
+      }
     }
     guard matches else { raise TypeMismatch }
   }
-  let imported_functions = functions - module_.codes.length()
-  for index, code in module_.codes {
+  let imported_functions = functions - local_code_count
+  let mut contiguous_local_base = if local_code_count > 0 {
+    func_addrs[imported_functions]
+  } else {
+    -1
+  }
+  for index in 0..<local_code_count {
     let address = func_addrs[imported_functions + index]
-    guard self.get_func_owner(address) is None &&
-      physical_equal(self.get_func(address), code) else {
+    if contiguous_local_base >= 0 && address != contiguous_local_base + index {
+      contiguous_local_base = -1
+    }
+    guard address >= 0 &&
+      address < self.funcs.length() &&
+      self.get_func_owner(address) is None &&
+      self.funcs[address].matches_validated(validated, index) else {
       raise InvalidHandle
+    }
+  }
+  // Only construct the snapshot lazily when reference-typed imported resources
+  // or tags actually need cross-module type matching against `@types.Module`.
+  let mut lazy_snapshot : @types.Module? = None
+  fn target_module() -> @types.Module {
+    match lazy_snapshot {
+      Some(m) => m
+      None => {
+        let m = validated.declaration_snapshot()
+        lazy_snapshot = Some(m)
+        m
+      }
     }
   }
   let expected_memories : Array[@types.MemoryType] = []
   let expected_tables : Array[@types.TableType] = []
   let expected_globals : Array[@types.GlobalType] = []
   let expected_tags : Array[Int32] = []
-  for import_ in module_.imports {
+  for import_ in mod_imports {
     match import_.desc {
       Memory(type_) => expected_memories.push(type_)
       Table(type_) => expected_tables.push(type_)
@@ -307,14 +407,16 @@ pub fn Store::new_instance(
       Func(_) => ()
     }
   }
-  expected_memories.append(module_.memories)
-  for table in module_.tables {
+  for mem in mod_memories {
+    expected_memories.push(mem)
+  }
+  for table in mod_tables {
     expected_tables.push(table.type_)
   }
-  for global in module_.globals {
+  for global in mod_globals {
     expected_globals.push(global.type_)
   }
-  for tag in module_.tags {
+  for tag in mod_tags {
     expected_tags.push(tag.type_idx)
   }
   for index, expected in expected_memories {
@@ -332,26 +434,42 @@ pub fn Store::new_instance(
       expected.limits.import_mismatch(table.get_limits64()) is None else {
       raise TypeMismatch
     }
-    guard self.resource_value_type_matches(
-      Table(table_addrs[index]),
-      module_,
-      table.get_elem_type(),
-      expected.elem_type,
-      invariant=true,
-    ) else {
-      raise TypeMismatch
+    let elem_matches = if !expected.elem_type.is_reference() {
+      table.get_elem_type() == expected.elem_type
+    } else if table.binding.bind(b => b.type_instance) is None &&
+      table.get_elem_type() == expected.elem_type {
+      true
+    } else {
+      self.resource_value_type_matches(
+        Table(table_addrs[index]),
+        target_module(),
+        table.get_elem_type(),
+        expected.elem_type,
+        invariant=true,
+      )
     }
+    guard elem_matches else { raise TypeMismatch }
   }
   for index, expected in expected_globals {
     let actual = self.get_global(global_addrs[index]).get_type()
-    guard actual.mutable == expected.mutable &&
+    let val_matches = if !expected.value_type.is_reference() {
+      actual.value_type == expected.value_type
+    } else if self.globals[global_addrs[index]].binding.bind(b => {
+        b.type_instance
+      })
+      is None &&
+      actual.value_type == expected.value_type {
+      true
+    } else {
       self.resource_value_type_matches(
         Global(global_addrs[index]),
-        module_,
+        target_module(),
         actual.value_type,
         expected.value_type,
         invariant=expected.mutable,
-      ) else {
+      )
+    }
+    guard actual.mutable == expected.mutable && val_matches else {
       raise TypeMismatch
     }
   }
@@ -359,7 +477,7 @@ pub fn Store::new_instance(
     let addr = tag_addrs[index]
     guard self.tag_type_matches(
       addr,
-      module_,
+      target_module(),
       expected,
       self.get_tag_type(addr),
     ) else {
@@ -367,29 +485,28 @@ pub fn Store::new_instance(
     }
   }
   let instance = {
-    types: ReadOnlyArray::from_array(module_.types),
-    type_rec_groups: ReadOnlyArray::from_array(module_.type_rec_groups),
-    canonical_type_indices: ReadOnlyArray::from_array(
-      @types.compute_canonical_type_indices(
-        module_.types,
-        type_rec_groups=module_.type_rec_groups,
-      ),
-    ),
+    types: mod_types,
+    type_rec_groups: mod_rec_groups,
+    canonical_type_indices: validated.canonical_type_indices(),
     store_idx: -1,
     owner: None,
-    function_names: module_.func_names.copy(),
+    validated_names: ValidatedNamesRef(Some(validated)),
+    function_names: Map([]),
+    callable_mask: validated.callable_function_mask(),
+    local_func_base_addr: contiguous_local_base,
+    imported_func_count: imported_functions,
     func_addrs: ReadOnlyArray::from_array(func_addrs),
     func_type_indices: ReadOnlyArray::from_array(func_type_indices),
     table_addrs: ReadOnlyArray::from_array(table_addrs),
     mem_addrs: ReadOnlyArray::from_array(mem_addrs),
     global_addrs: ReadOnlyArray::from_array(global_addrs),
     tag_addrs: ReadOnlyArray::from_array(tag_addrs),
-    exports: ReadOnlyArray::from_array(module_.exports),
+    exports: mod_exports,
     elem_values: elem_values.map(fn(values) { values.copy() }),
-    elem_segments: ReadOnlyArray::from_array(module_.elems),
-    data_segments: ReadOnlyArray::from_array(module_.datas),
-    dropped_elems: FixedArray::make(module_.elems.length(), false),
-    dropped_datas: FixedArray::make(module_.datas.length(), false),
+    elem_segments: mod_elems,
+    data_segments: mod_datas,
+    dropped_elems: FixedArray::make(mod_elems.length(), false),
+    dropped_datas: FixedArray::make(mod_datas.length(), false),
   }
   let index = self.register_instance(instance, admission~)
   if !instance.types.is_empty() {
@@ -402,7 +519,7 @@ pub fn Store::new_instance(
       self.record_resource_origin(self.globals[address].binding, index)
     }
   }
-  for index, element in module_.elems {
+  for index, element in mod_elems {
     if element.mode is Declarative {
       instance.drop_element(index)
     }

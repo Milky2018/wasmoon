@@ -58,12 +58,14 @@ fn instantiate_fresh_module(
   validated : @validator.ValidatedModule,
   setup : CoreInstanceSetup,
 ) -> (@runtime.Store, @runtime.ModuleInstance) raise @runtime.RuntimeError {
-  let mod = validated.snapshot()
   let store = @runtime.Store()
   errdefer store.close()
-  let admission = store.reserve_instance(module_=mod)
+  let admission = store.reserve_instance(validated~)
   defer admission.cancel()
-  validate_continuation_gc_storage(mod)
+  if validated.uses_continuation_gc_storage() {
+    raise UnsupportedGcContinuationStorage
+  }
+  let mod = validated.declaration_snapshot()
   store.set_module_types(mod.types, rec_groups=mod.type_rec_groups)
   let instance = allocate_core_instance(
     store,
@@ -73,7 +75,7 @@ fn instantiate_fresh_module(
     CoreAddresses(),
     setup,
   )
-  if setup is Initialize && mod.start is Some(start) {
+  if setup is Initialize && validated.start() is Some(start) {
     let ctx = ExecContext(store, instance)
     (ctx.call_func(start, []) catch {
       BranchWith(_, _) | Return => raise Unreachable
@@ -698,14 +700,16 @@ fn instantiate_validated_module_with_imports_impl(
   imports : @runtime.Imports,
   admission? : @runtime.InstanceAdmission,
 ) -> @runtime.ModuleInstance raise @runtime.RuntimeError {
-  let mod = validated.snapshot()
   imports.check_store(store)
   let admission = admission.unwrap_or_else(() => {
-    store.reserve_instance(module_=mod)
+    store.reserve_instance(validated~)
   })
   store.check_instance_admission(admission, validated~)
   errdefer admission.cancel()
-  validate_continuation_gc_storage(mod)
+  if validated.uses_continuation_gc_storage() {
+    raise UnsupportedGcContinuationStorage
+  }
+  let mod = validated.declaration_snapshot()
   // Set module types for GC support
   store.set_module_types(mod.types, rec_groups=mod.type_rec_groups)
 
@@ -760,8 +764,10 @@ fn allocate_core_instance(
   addresses : CoreAddresses,
   setup : CoreInstanceSetup,
 ) -> @runtime.ModuleInstance raise @runtime.RuntimeError {
-  for i in 0..<mod.codes.length() {
-    addresses.functions.push(store.alloc_func(validated, i))
+  let local_count = validated.local_function_count()
+  let base_addr = store.alloc_module_funcs(validated)
+  for i in 0..<local_count {
+    addresses.functions.push(base_addr + i)
   }
   for memory in mod.memories {
     addresses.memories.push(

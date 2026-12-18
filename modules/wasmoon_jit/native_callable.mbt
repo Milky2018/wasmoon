@@ -73,10 +73,13 @@ pub struct NativeCallable {
 pub fn NativeJITContext::bind_callable(
   self : NativeJITContext,
   target : Int64,
+  code_quota~ : @jit_ffi.Quota? = None,
 ) -> NativeCallable raise JitInstallError {
   guard target != 0L else { raise TrampolineAllocationFailed(code_size=0) }
   let code = bound_entry_bytes(self.handle.address(), target)
-  let entry = JitCodeInstaller(fn(_) { None }).install_trampoline_bytes(code)
+  let entry = JitCodeInstaller(fn(_) { None }, code_quota~).install_trampoline_bytes(
+    code,
+  )
   { context: self, entry, }
 }
 
@@ -103,6 +106,73 @@ struct NativeCallableBatch {
 }
 
 ///|
+fn push_u32_le(code : Array[Byte], word : UInt32) -> Unit {
+  code.push((word & 0xffU).to_byte())
+  code.push(((word >> 8) & 0xffU).to_byte())
+  code.push(((word >> 16) & 0xffU).to_byte())
+  code.push(((word >> 24) & 0xffU).to_byte())
+}
+
+///|
+fn append_bound_entry_fast(
+  code : Array[Byte],
+  arch : NativeTarget,
+  template : Array[Byte],
+  target : Int64,
+) -> Int32 raise JitInstallError {
+  let entry_len = template.length()
+  let start_64 = (code.length().to_int64() + 15L) & -16L
+  if start_64 + entry_len.to_int64() > 2147483647L {
+    raise TrampolineAllocationFailed(code_size=entry_len)
+  }
+  let start = start_64.to_int()
+  while code.length() < start {
+    code.push(b'\x00')
+  }
+  match arch {
+    X64 => {
+      for i in 0..<12 {
+        code.push(template[i])
+      }
+      for shift in 0..<8 {
+        code.push(((target >> (8 * shift)) & 0xffL).to_int().to_byte())
+      }
+      for i in 20..<entry_len {
+        code.push(template[i])
+      }
+    }
+    AArch64 => {
+      for i in 0..<16 {
+        code.push(template[i])
+      }
+      for index in 0..<4 {
+        let imm16 = ((target >> (16 * index)) & 0xffffL)
+          .to_int()
+          .reinterpret_as_uint()
+        push_u32_le(
+          code,
+          @aarch64_target.encode_move_wide(
+            W64,
+            if index == 0 {
+              Movz
+            } else {
+              Movk
+            },
+            16,
+            index,
+            imm16,
+          ),
+        )
+      }
+      for i in 32..<entry_len {
+        code.push(template[i])
+      }
+    }
+  }
+  start
+}
+
+///|
 /// Preserve the standalone binding ABI while publishing all entries together.
 /// No executable page is shared with another batch or modified after publication.
 /// Target code is borrowed and must outlive these bindings, as with bind_callable.
@@ -110,20 +180,45 @@ pub fn NativeJITContext::bind_callables(
   self : NativeJITContext,
   targets : Array[Int64],
   entries~ : NativeEntryTable? = None,
+  callable_mask~ : ReadOnlyArray[Bool]? = None,
   code_quota~ : @jit_ffi.Quota? = None,
 ) -> NativeCallableBatch raise JitInstallError {
   let offsets = FixedArray::make(targets.length(), -1)
   let context = self.handle.address()
-  let code : Array[Byte] = match entries {
-    Some(table) => table.stubs(context, offsets)
-    None => []
-  }
+  let mut active_count = 0
   for index, target in targets {
     if target == 0L {
       continue
     }
-    let bytes = bound_entry_bytes(context, target)
-    offsets[index] = append_trampoline_bytes(code, bytes)
+    if entries is None &&
+      callable_mask is Some(mask) &&
+      index < mask.length() &&
+      !mask[index] {
+      continue
+    }
+    active_count += 1
+  }
+  let code : Array[Byte] = match entries {
+    Some(table) => table.stubs(context, offsets)
+    None => Array(capacity=active_count * 48)
+  }
+  if active_count > 0 {
+    let arch = host_native_target() catch {
+      error => raise PublicationFailed(message=error.to_string())
+    }
+    let template = bound_entry_bytes(context, 0L)
+    for index, target in targets {
+      if target == 0L {
+        continue
+      }
+      if entries is None &&
+        callable_mask is Some(mask) &&
+        index < mask.length() &&
+        !mask[index] {
+        continue
+      }
+      offsets[index] = append_bound_entry_fast(code, arch, template, target)
+    }
   }
   let entry = if code.is_empty() {
     None

@@ -47,10 +47,17 @@ struct InstalledFunction {
   code_size : Int32
   entry_offset : Int32
   frame_size : Int32
-  sources : Array[@code_object.SourceSite]
-  traps : Array[@code_object.TrapSite]
-  safepoints : Array[@code_object.SafepointSite]
-  unwind : Array[@code_object.UnwindDirective]
+  mut sources : Array[@code_object.SourceSite]
+  mut lazy_sources : (() -> Array[@code_object.SourceSite])?
+  mut lazy_diagnostics : (() -> (
+    Array[@code_object.SourceSite],
+    Array[@code_object.TrapSite],
+    Array[@code_object.SafepointSite],
+    Array[@code_object.UnwindDirective],
+  ))?
+  mut traps : Array[@code_object.TrapSite]
+  mut safepoints : Array[@code_object.SafepointSite]
+  mut unwind : Array[@code_object.UnwindDirective]
 }
 
 ///|
@@ -95,16 +102,61 @@ pub fn InstalledFunction::frame_size(self : InstalledFunction) -> Int32 {
 }
 
 ///|
+fn InstalledFunction::ensure_sources(
+  self : InstalledFunction,
+) -> Array[@code_object.SourceSite] {
+  if self.lazy_sources is Some(load) {
+    self.sources = load()
+    self.lazy_sources = None
+  }
+  self.sources
+}
+
+///|
 pub fn InstalledFunction::sources(
   self : InstalledFunction,
 ) -> Array[@code_object.SourceSite] {
-  self.sources.copy()
+  self.ensure_sources().copy()
+}
+
+///|
+/// Return non-empty source sites with byte offsets or inline origins without
+/// copying unaffected functions across an image.
+pub fn InstalledFunction::filtered_sources(
+  self : InstalledFunction,
+) -> Array[@code_object.SourceSite] {
+  let raw_sources = self.ensure_sources()
+  let filtered : Array[@code_object.SourceSite] = []
+  for site in raw_sources {
+    if site.length > 0 &&
+      (
+        site.source.byte_offset is Some(_) ||
+        site.source.inline_origin is Some(_)
+      ) {
+      filtered.push(site)
+    }
+  }
+  filtered
+}
+
+///|
+fn InstalledFunction::ensure_diagnostics(self : InstalledFunction) -> Unit {
+  if self.lazy_diagnostics is Some(load) {
+    let (sources, traps, safepoints, unwind) = load()
+    self.sources = sources
+    self.lazy_sources = None
+    self.traps = traps
+    self.safepoints = safepoints
+    self.unwind = unwind
+    self.lazy_diagnostics = None
+  }
 }
 
 ///|
 pub fn InstalledFunction::traps(
   self : InstalledFunction,
 ) -> Array[@code_object.TrapSite] {
+  self.ensure_diagnostics()
   self.traps.copy()
 }
 
@@ -112,6 +164,7 @@ pub fn InstalledFunction::traps(
 pub fn InstalledFunction::safepoints(
   self : InstalledFunction,
 ) -> Array[@code_object.SafepointSite] {
+  self.ensure_diagnostics()
   self.safepoints.copy()
 }
 
@@ -119,6 +172,7 @@ pub fn InstalledFunction::safepoints(
 pub fn InstalledFunction::unwind(
   self : InstalledFunction,
 ) -> Array[@code_object.UnwindDirective] {
+  self.ensure_diagnostics()
   self.unwind.copy()
 }
 
@@ -132,6 +186,7 @@ struct InstalledCode {
   executable_code : Array[ExecCode]
   imports : Array[InstalledImport]
   functions : Array[InstalledFunction]
+  by_func_index : FixedArray[Int32]
 }
 
 ///|
@@ -149,18 +204,41 @@ pub fn InstalledCode::functions(
 }
 
 ///|
+pub fn InstalledCode::functions_view(
+  self : InstalledCode,
+) -> ArrayView[InstalledFunction] {
+  self.executable_code.length() |> ignore
+  self.functions[:]
+}
+
+///|
+pub fn InstalledCode::function_by_wasm_index(
+  self : InstalledCode,
+  function_index : Int32,
+) -> InstalledFunction? {
+  self.executable_code.length() |> ignore
+  guard function_index >= 0 && function_index < self.by_func_index.length() else {
+    return None
+  }
+  let slot = self.by_func_index[function_index]
+  if slot >= 0 && slot < self.functions.length() {
+    Some(self.functions[slot])
+  } else {
+    None
+  }
+}
+
+///|
 pub fn InstalledCode::entry_address(
   self : InstalledCode,
   function_index : Int32,
 ) -> Int64? {
+  if self.function_by_wasm_index(function_index) is Some(function) {
+    return Some(function.entry_address)
+  }
   for import_ in self.imports {
     if import_.identity.function_index == function_index {
       return Some(import_.address)
-    }
-  }
-  for function in self.functions {
-    if function.identity.function_index == function_index {
-      return Some(function.entry_address)
     }
   }
   None
@@ -335,6 +413,24 @@ fn link_function(
 }
 
 ///|
+fn lookup_relocation_address(
+  target : @code_object.RelocationTarget,
+  default_code_addresses : FixedArray[Int64],
+  resolved : Map[@code_object.RelocationTarget, Int64],
+) -> Int64? {
+  if target is Code(symbol) &&
+    @artifact.parse_default_wasm_func_symbol(symbol.name) is Some(func_idx) &&
+    func_idx >= 0 &&
+    func_idx < default_code_addresses.length() {
+    let addr = default_code_addresses[func_idx]
+    if addr != 0L {
+      return Some(addr)
+    }
+  }
+  resolved.get(target)
+}
+
+///|
 /// Apply only the fields touched by the target linker. Offsets are relative
 /// to the function in both the read-only image and the private view.
 fn patch_mapped_function(
@@ -344,10 +440,12 @@ fn patch_mapped_function(
   resolved : Map[@code_object.RelocationTarget, Int64],
   read : (Int32) -> UInt32,
   write : (Int32, Int64, Int32) -> Unit,
+  default_code_addresses~ : FixedArray[Int64] = [],
 ) -> Unit raise JitInstallError {
   let function_index = function.identity.function_index
   for i, r in function.relocations {
-    guard resolved.get(r.target) is Some(symbol) else {
+    guard lookup_relocation_address(r.target, default_code_addresses, resolved)
+      is Some(symbol) else {
       raise RelocationFailed(
         function_index~,
         message="unresolved relocation \{i}",
@@ -505,6 +603,13 @@ fn build_installed_function(
   source : @artifact.FunctionCode,
   code_address : Int64,
   code_size : Int32,
+  lazy_sources~ : (() -> Array[@code_object.SourceSite])? = None,
+  lazy_diagnostics~ : (() -> (
+    Array[@code_object.SourceSite],
+    Array[@code_object.TrapSite],
+    Array[@code_object.SafepointSite],
+    Array[@code_object.UnwindDirective],
+  ))? = None,
 ) -> InstalledFunction raise JitInstallError {
   if source.entry_offset < 0 || source.entry_offset >= code_size {
     raise RegistrationFailed(
@@ -519,10 +624,12 @@ fn build_installed_function(
     code_size,
     entry_offset: source.entry_offset,
     frame_size: source.frame_size,
-    sources: source.sources.copy(),
-    traps: source.traps.copy(),
-    safepoints: source.safepoints.copy(),
-    unwind: source.unwind.copy(),
+    sources: source.sources,
+    lazy_sources,
+    lazy_diagnostics,
+    traps: source.traps,
+    safepoints: source.safepoints,
+    unwind: source.unwind,
   }
 }
 
@@ -574,7 +681,7 @@ fn install_artifact_with_failure(
   let { offsets, lengths, veneer_offsets, .. } = loaded.layout
   let staged : Array[ExecCode] = []
   errdefer release_staged_code(staged)
-  // A mapped v14 image has a fixed length. Keep its generated dispatch
+  // A mapped v15 image has a fixed length. Keep its generated dispatch
   // entries in a second allocation owned by the same installation.
   let mapped = loaded.file is Some(_)
   let buffer_start = if mapped { loaded.layout.size } else { 0 }
@@ -630,19 +737,52 @@ fn install_artifact_with_failure(
   } else {
     base
   }
+  let mut max_default_code_idx = -1
   for import_ in artifact.imports {
-    if dispatch_offsets.get(import_.symbol.name) is Some(offset) {
-      let address = dispatch_base + offset.to_int64()
-      resolved[External(import_.symbol)] = address
-      resolved[Code(CodeSymbol(import_.symbol.name))] = address
+    if @artifact.parse_default_wasm_func_symbol(import_.symbol.name)
+      is Some(idx) &&
+      idx > max_default_code_idx {
+      max_default_code_idx = idx
     }
   }
-  if artifact.functions.any(f => f.relocations.any(r => r.target is Code(_))) {
-    for index, source in artifact.functions {
-      let address = base +
-        offsets[index].to_int64() +
-        source.entry_offset.to_int64()
-      resolved[Code(source.identity.symbol)] = address
+  for source in artifact.functions {
+    if @artifact.parse_default_wasm_func_symbol(source.identity.symbol.name)
+      is Some(idx) &&
+      idx > max_default_code_idx {
+      max_default_code_idx = idx
+    }
+  }
+  let default_code_addresses : FixedArray[Int64] = if max_default_code_idx >= 0 {
+    FixedArray::make(max_default_code_idx + 1, 0L)
+  } else {
+    []
+  }
+  for import_ in artifact.imports {
+    let target_address = if dispatch_offsets.get(import_.symbol.name)
+      is Some(offset) {
+      let address = dispatch_base + offset.to_int64()
+      resolved[External(import_.symbol)] = address
+      Some(address)
+    } else {
+      resolved.get(External(import_.symbol))
+    }
+    if target_address is Some(address) {
+      match @artifact.parse_default_wasm_func_symbol(import_.symbol.name) {
+        Some(idx) if idx <= max_default_code_idx =>
+          default_code_addresses[idx] = address
+        _ => resolved[Code(CodeSymbol(import_.symbol.name))] = address
+      }
+    }
+  }
+  for index, source in artifact.functions {
+    let address = base +
+      offsets[index].to_int64() +
+      source.entry_offset.to_int64()
+    match
+      @artifact.parse_default_wasm_func_symbol(source.identity.symbol.name) {
+      Some(idx) if idx <= max_default_code_idx =>
+        default_code_addresses[idx] = address
+      _ => resolved[Code(source.identity.symbol)] = address
     }
   }
   if failure == Some(Relocation) {
@@ -668,6 +808,7 @@ fn install_artifact_with_failure(
             ok = false
           }
         },
+        default_code_addresses~,
       )
       if !ok {
         raise RelocationFailed(
@@ -682,7 +823,7 @@ fn install_artifact_with_failure(
       object.code()
     } else {
       link_function(object, function_index, base + offset.to_int64(), target => {
-        resolved.get(target)
+        lookup_relocation_address(target, default_code_addresses, resolved)
       })
     }
     if bytes.length() != lengths[index] {
@@ -696,15 +837,52 @@ fn install_artifact_with_failure(
   if failure == Some(Registration) {
     raise RegistrationFailed(function_index~, message="injected failure")
   }
-  let functions : Array[InstalledFunction] = []
+  let functions : Array[InstalledFunction] = Array(
+    capacity=artifact.functions.length(),
+  )
+  let mut max_func_index = -1
+  let has_mapped_cold = loaded.file is Some(_) &&
+    !loaded.layout.cold_slices.is_empty()
   for index, source in artifact.functions {
+    if source.identity.function_index > max_func_index {
+      max_func_index = source.identity.function_index
+    }
+    let has_cold_slice = has_mapped_cold &&
+      index < loaded.layout.cold_slices.length() &&
+      loaded.layout.cold_slices[index].length > 0
+    let lazy_sources = if has_cold_slice {
+      let slot = index
+      Some(() => loaded.load_cold_function_sources(slot))
+    } else {
+      None
+    }
+    let lazy_diagnostics = if has_cold_slice {
+      let slot = index
+      Some(() => loaded.load_cold_function_diagnostics(slot))
+    } else {
+      None
+    }
     functions.push(
       build_installed_function(
         source,
         base + offsets[index].to_int64(),
         lengths[index],
+        lazy_sources~,
+        lazy_diagnostics~,
       ),
     )
+  }
+  let by_func_index = if max_func_index >= 0 {
+    let table = FixedArray::make(max_func_index + 1, -1)
+    for slot, f in functions {
+      let idx = f.identity.function_index
+      if idx >= 0 {
+        table[idx] = slot
+      }
+    }
+    table
+  } else {
+    []
   }
   let imports = build_installed_imports(artifact, resolved)
   if failure == Some(Protection) {
@@ -715,7 +893,12 @@ fn install_artifact_with_failure(
       raise ProtectionFailed(function_index~)
     }
   }
-  let installed = { executable_code: staged, imports, functions, }
+  let installed = {
+    executable_code: staged,
+    imports,
+    functions,
+    by_func_index,
+  }
   if failure == Some(Publication) {
     raise PublicationFailed(message="injected failure")
   }

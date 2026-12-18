@@ -5,6 +5,9 @@
 pub fn validate_continuation_gc_storage(
   module_ : @types.Module,
 ) -> Unit raise @runtime.RuntimeError {
+  if !@validator.types_declare_continuation_gc_storage(module_.types[:]) {
+    return
+  }
   fn check(index : Int32) -> Unit raise @runtime.RuntimeError {
     guard module_.types.get(index) is Some(subtype) else { return }
     let fields = match subtype.composite {

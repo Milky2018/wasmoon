@@ -480,6 +480,7 @@ pub struct ModuleInstance {
 }
 pub fn ModuleInstance::ModuleInstance() -> Self
 pub fn[T : SegmentDropBinding] ModuleInstance::bind_native_segments(Self, T) -> Unit
+pub fn ModuleInstance::callable_function_mask(Self) -> ReadOnlyArray[Bool]
 pub fn ModuleInstance::data_dropped(Self, Int32) -> Bool
 pub fn ModuleInstance::drop_data(Self, Int32) -> Unit raise RuntimeError
 pub fn ModuleInstance::drop_element(Self, Int32) -> Unit raise RuntimeError
@@ -653,6 +654,7 @@ pub fn Store::alloc_global(Self, GlobalInstance) -> Int32 raise RuntimeError
 pub fn Store::alloc_host_func(Self, (Array[@types.Value]) -> Array[@types.Value] raise RuntimeError, func_type? : @types.FuncType, type_idx? : Int32) -> Int32 raise RuntimeError
 pub fn Store::alloc_host_func_with_caller(Self, (Caller, Array[@types.Value]) -> Array[@types.Value] raise RuntimeError, func_type? : @types.FuncType, type_idx? : Int32) -> Int32 raise RuntimeError
 pub fn Store::alloc_mem(Self, Memory) -> Int32 raise RuntimeError
+pub fn Store::alloc_module_funcs(Self, @validator.ValidatedModule) -> Int32 raise RuntimeError
 pub fn Store::alloc_shared_mem(Self, Memory) -> Int32 raise RuntimeError
 pub fn Store::alloc_struct(Self, Int32, Array[@types.Value], instance? : ModuleInstance) -> Int32 raise RuntimeError
 pub fn Store::alloc_table(Self, Table, use_jit? : Bool) -> Int32 raise RuntimeError
@@ -682,6 +684,7 @@ pub fn Store::decode_native_exception(Self, Int64) -> @types.Value raise Runtime
 pub fn Store::enable_c_heap(Self) -> Unit raise RuntimeError
 pub fn Store::encode_native_exception(Self, Int32) -> Int64 raise RuntimeError
 pub fn Store::end_gc_tracing(Self) -> Unit
+pub fn Store::ensure_native_funcref_registered(Self, Int32) -> Unit
 pub fn Store::enter_interpreter_boundary(Self) -> Unit raise RuntimeError
 pub fn Store::execution_scope(Self) -> ExecutionScope?
 pub fn Store::func_type_is_subtype(Self, Int32, ModuleInstance, Int32) -> Bool
@@ -741,11 +744,11 @@ pub fn Store::publish_core_instance(Self) -> Unit
 pub fn Store::put_guest_continuation(Self, GuestContinuationBody) -> Int64 raise RuntimeError
 pub fn Store::record_native_error(Self, Int64, RuntimeError) -> Unit
 pub fn Store::register_instance(Self, ModuleInstance, admission? : InstanceAdmission) -> Int32 raise RuntimeError
-pub fn Store::register_jit_funcrefs(Self, Array[StoreFuncrefEntry], release_owner? : () -> Unit) -> StoreFuncrefRegistration
+pub fn Store::register_jit_funcrefs(Self, Array[StoreFuncrefEntry], release_owner? : () -> Unit, lazy_resolve? : ((Int32) -> Int64)?) -> StoreFuncrefRegistration
 pub fn Store::register_suspended_execution(Self, () -> Unit) -> Int64 raise RuntimeError
 pub fn Store::release_suspended_execution(Self, Int64) -> Unit
 pub fn Store::reserve_gc_array_work(Self, Int32) -> (ResourceLease, ResourceLease)? raise RuntimeError
-pub fn Store::reserve_instance(Self, module_? : @types.Module) -> InstanceAdmission raise RuntimeError
+pub fn Store::reserve_instance(Self, module_? : @types.Module, validated? : @validator.ValidatedModule) -> InstanceAdmission raise RuntimeError
 pub fn Store::reserve_retained_resource(Self, ResourceKind, Int64) -> Unit raise RuntimeError
 pub fn Store::resource_value_type_matches(Self, @extern_val.ExternVal, @types.Module, @types.ValueType, @types.ValueType, invariant~ : Bool) -> Bool
 pub fn Store::retain_jit_callable_owner(Self, () -> Unit) -> Unit

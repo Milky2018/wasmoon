@@ -37,7 +37,7 @@ fn[F : FunctionView, S : AllocationSink] borrow_allocatable_register(
   resident_by_register : Array[Int32],
   segments : Array[AllocationSegment],
   segments_by_value : FixedArray[ValueSegments],
-  borrow_slots : Array[Int32?],
+  borrow_restores : Array[Int32?],
   restored_residents : Array[(Int32, Int32, Int32, Int32)],
   recent_value_by_register : Array[Int32],
   recent_use_tick_by_register : Array[Int32],
@@ -82,7 +82,7 @@ fn[F : FunctionView, S : AllocationSink] borrow_allocatable_register(
         }
       })
     }
-    borrow_slots.resize(function.value_count(), None)
+    borrow_restores.resize(function.value_count(), None)
   }
   let instruction = function.block_instruction_at(block, instruction_index)
   let point = operand_program_point(block, instruction_index, Early)
@@ -176,27 +176,48 @@ fn[F : FunctionView, S : AllocationSink] borrow_allocatable_register(
       recent_use_tick_by_register[index],
     ),
   )
-  let slot = match borrow_slots[occupant.id] {
-    Some(slot) => slot
-    None => {
-      let slot = plan.sink.create_spill_slot(
-        occupant.id,
-        function.value_spill_size(occupant.id),
-        function.value_spill_alignment(occupant.id),
-      )
-      borrow_slots[occupant.id] = Some(slot)
-      slot
+  // The last restore also identifies the occupant's private save slot.
+  // A late borrow can follow an early read of the occupant, which still
+  // needs the previous restore even when the two borrows are adjacent.
+  let mut save = true
+  let slot = match borrow_restores[occupant.id] {
+    Some(i) => {
+      let previous = plan.edits[i]
+      if instruction_index > 0 &&
+        previous.position ==
+        After(function.block_instruction_at(block, instruction_index - 1)) &&
+        previous.to == occupant_location &&
+        !function.instruction_reads_value_homes(instruction) &&
+        !function
+        .instruction_operands(instruction)
+        .any(op => op.vreg == occupant) {
+        // Keep edit indices stable until all operands have been assigned.
+        plan.edits[i] = { ..previous, to: previous.from, }
+        save = false
+      }
+      previous.from
     }
+    None =>
+      spill_location(
+        plan.sink.create_spill_slot(
+          occupant.id,
+          function.value_spill_size(occupant.id),
+          function.value_spill_alignment(occupant.id),
+        ),
+      )
   }
+  if save {
+    plan.edits.push({
+      value: occupant,
+      from: occupant_location,
+      to: slot,
+      position: Before(instruction),
+    })
+  }
+  borrow_restores[occupant.id] = Some(plan.edits.length())
   plan.edits.push({
     value: occupant,
-    from: occupant_location,
-    to: spill_location(slot),
-    position: Before(instruction),
-  })
-  plan.edits.push({
-    value: occupant,
-    from: spill_location(slot),
+    from: slot,
     to: occupant_location,
     position: After(instruction),
   })
@@ -356,7 +377,7 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
   if try_assign_home_operands(plan, function, segments) {
     return
   }
-  let borrow_slots : Array[Int32?] = []
+  let borrow_restores : Array[Int32?] = []
   let register_indexes = PhysicalRegisterIndex::for_session(
     session,
     environment.allocatable_regs,
@@ -1047,7 +1068,7 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
                         resident_by_register,
                         segments,
                         segments_by_value,
-                        borrow_slots,
+                        borrow_restores,
                         restored_residents,
                         recent_value_by_register,
                         recent_use_tick_by_register,
@@ -1205,6 +1226,9 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
         recent_use_tick_by_register[register] = recent_tick
       }
     }
+  }
+  if !borrow_restores.is_empty() {
+    plan.edits.retain(edit => edit.from != edit.to)
   }
   place_split_transfers(
     plan, function, environment, register_indexes, successors, has_predecessor, loop_depths,

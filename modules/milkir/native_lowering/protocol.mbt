@@ -184,6 +184,7 @@ struct TargetSink {
   supports_store_immediate : (@native.AccessWidth, UInt64) -> Bool
   supports_xor_rotate : Bool
   supports_multiply_accumulate : Bool
+  supports_mul_low32 : Bool
   supports_bitfield_ops : Bool
   supports_shifted_add : Bool
   supports_shifted_add_immediate : Bool
@@ -244,6 +245,7 @@ pub fn TargetSink::TargetSink(
   finish : () -> Unit,
   supports_xor_rotate~ : Bool = false,
   supports_multiply_accumulate~ : Bool = false,
+  supports_mul_low32~ : Bool = false,
   supports_bitfield_ops~ : Bool = false,
   supports_shifted_add~ : Bool = false,
   supports_shifted_add_immediate~ : Bool = false,
@@ -296,6 +298,7 @@ pub fn TargetSink::TargetSink(
     supports_store_immediate,
     supports_xor_rotate,
     supports_multiply_accumulate,
+    supports_mul_low32,
     supports_bitfield_ops,
     supports_shifted_add,
     supports_shifted_add_immediate,
@@ -328,6 +331,11 @@ pub fn TargetSink::TargetSink(
 /// Whether XOR can consume a constant-rotated operand directly.
 pub fn TargetSink::supports_xor_rotate(self : TargetSink) -> Bool {
   self.supports_xor_rotate
+}
+
+///|
+pub fn TargetSink::supports_mul_low32(self : TargetSink) -> Bool {
+  self.supports_mul_low32
 }
 
 ///|

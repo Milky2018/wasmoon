@@ -62,6 +62,8 @@ pub fn encode_register_branch(Int32, link? : Bool) -> UInt32
 
 pub fn encode_relative_branch_word(UInt32, Int32, Int32, Int32) -> UInt32 raise AArch64BranchError
 
+pub fn encode_shift_immediate(GprWidth, AArch64Shift, Int32, Int32, Int32) -> UInt32
+
 pub fn encode_three_register(UInt32, Int32, Int32, Int32) -> UInt32
 
 pub fn encode_unsigned_offset_mem(UnsignedOffsetClass, Int32, Int32, Int32, load? : Bool) -> UInt32?

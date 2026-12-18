@@ -5,6 +5,7 @@ import {
   "Milky2018/milkir",
   "Milky2018/milkir/code_object",
   "Milky2018/milkir/native_types",
+  "Milky2018/wasm_core/parser",
   "Milky2018/wasm_core/types",
   "Milky2018/wasm_core/validator",
   "Milky2018/wasmoon_compiler",
@@ -26,7 +27,7 @@ pub const EXCEPTION_REF_TAG : Int64 = 0x1000000000000000
 
 pub const NOVA_RESOLVE : Int32 = 0x7fffffff
 
-pub const WASMOON_CODEGEN_REVISION : String = "direct-vcode-90"
+pub const WASMOON_CODEGEN_REVISION : String = "direct-vcode-92"
 
 pub const WASMOON_JIT_ABI_VERSION : Int32 = 10
 
@@ -52,6 +53,8 @@ pub fn build_artifact_manifest(@wasmoon_compiler.NativeTarget, @artifact.Operati
 
 pub fn build_entry_trampoline_bytes(ArrayView[@types.ValueType], ArrayView[@types.ValueType], @wasmoon_compiler.NativeTarget) -> Array[Byte] raise HostcallImportTrampolineError
 
+pub fn build_explicit_jit_function_names(@types.Module) -> Map[Int32, String]
+
 pub fn build_host_artifact_manifest(module_identity~ : @artifact.ModuleIdentity, policy~ : @artifact.CompilationPolicy, required_cpu_features? : Array[@artifact.CpuFeature], context_shape? : @layout.ContextShape) -> @artifact.CompatibilityManifest raise @wasmoon_compiler.JitPipelineError
 
 pub fn build_hostcall_import_bytes(ArrayView[@types.ValueType], ArrayView[@types.ValueType], Int32, @wasmoon_compiler.NativeTarget) -> Array[Byte] raise HostcallImportTrampolineError
@@ -59,6 +62,8 @@ pub fn build_hostcall_import_bytes(ArrayView[@types.ValueType], ArrayView[@types
 pub fn build_jit_artifact_manifest(@types.Module, source_module? : Bytes?, instance_rewritten? : Bool, rewritten_binary? : Bytes?, actual_memory_max? : Int32?, Int32, local_compile_mask? : Array[Bool]?, force_subtype_indirect_check? : Bool?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool, closed_table? : Bool, target? : @wasmoon_compiler.NativeTarget?, identity_namespace? : String) -> @artifact.CompatibilityManifest raise @wasmoon_compiler.JitPipelineError
 
 pub fn build_jit_function_names(@types.Module) -> Array[String]
+
+pub fn build_jit_lookup_manifest_from_declarations(@types.Module, Bytes, Int32, actual_memory_max? : Int32?, local_compile_mask? : Array[Bool]?, force_subtype_indirect_check? : Bool?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool, closed_table? : Bool, identity_namespace? : String) -> @artifact.CompatibilityManifest raise @wasmoon_compiler.JitPipelineError
 
 pub fn cache_revision_file_tag(String) -> String
 
@@ -164,7 +169,11 @@ pub async fn load_jit_cache(String, @loader.ArtifactCompatibility, limits? : @ar
 
 pub async fn load_jit_cache_for_manifest(String, @artifact.CompatibilityManifest, @loader.ArtifactCompatibility, limits? : @artifact.DecodeLimits) -> LoadedArtifact? noraise
 
-pub async fn load_or_compile_validated_jit(@validator.ValidatedModule, source_module~ : Bytes?, instruction_sources~ : Array[Array[@types.InstructionSource]], cache_dir~ : String?, opt_level~ : Int32, actual_memory_max? : Int32?, local_compile_mask? : Array[Bool]?, force_subtype_indirect_check? : Bool?, instance_rewritten? : Bool, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool, closed_table? : Bool, dump_on_trap? : Bool, diagnostics? : @wasmoon_compiler.JitDiagnosticsObserver?, on_progress? : (@wasmoon_compiler.CompileProgress) -> Unit?, on_stage? : (JITCacheStage) -> Unit, on_debug? : ((String) -> Unit)?) -> JITCacheResult
+pub async fn load_or_compile_binary_jit(Bytes, cache_dir~ : String?, features? : @validator.WasmFeatures, parse_limits? : @parser.ParseLimits, admit_parse_work? : ((Int64) -> Bool)?, opt_level? : Int32, actual_memory_max? : Int32?, local_compile_mask? : Array[Bool]?, force_subtype_indirect_check? : Bool?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool, closed_table? : Bool, on_progress? : (@wasmoon_compiler.CompileProgress) -> Unit?, on_stage? : (JITCacheStage) -> Unit, on_debug? : ((String) -> Unit)?) -> CachedValidatedJIT
+
+pub async fn load_or_compile_skeleton_jit(@parser.ModuleSkeleton, cache_dir~ : String?, features? : @validator.WasmFeatures, opt_level? : Int32, actual_memory_max? : Int32?, local_compile_mask? : Array[Bool]?, force_subtype_indirect_check? : Bool?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool, closed_table? : Bool, on_progress? : (@wasmoon_compiler.CompileProgress) -> Unit?, on_stage? : (JITCacheStage) -> Unit, on_debug? : ((String) -> Unit)?) -> CachedValidatedJIT
+
+pub async fn load_or_compile_validated_jit(@validator.ValidatedModule, source_module~ : Bytes?, instruction_sources~ : Array[Array[@types.InstructionSource]], cache_dir~ : String?, opt_level~ : Int32, actual_memory_max? : Int32?, local_compile_mask? : Array[Bool]?, force_subtype_indirect_check? : Bool?, instance_rewritten? : Bool, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool, closed_table? : Bool, dump_on_trap? : Bool, skip_lookup? : Bool, diagnostics? : @wasmoon_compiler.JitDiagnosticsObserver?, on_progress? : (@wasmoon_compiler.CompileProgress) -> Unit?, on_stage? : (JITCacheStage) -> Unit, on_debug? : ((String) -> Unit)?) -> JITCacheResult
 
 pub fn memory_atomic_compare_exchange(@ffi.MemoryDescriptor, Int64, Int32, Int64, Int64) -> Int64
 
@@ -210,7 +219,7 @@ pub fn private_table_targets(@types.Module) -> Map[Int32, Int32]
 
 pub fn sanitize_debug_filename(String) -> String
 
-pub async fn save_jit_cache(String, @artifact.Artifact) -> Result[Unit, String] noraise
+pub async fn save_jit_cache(String, @artifact.Artifact, module_summary? : @artifact.ModuleCacheSummary) -> Result[Unit, String] noraise
 
 pub fn shaped_vmcontext_layout(@layout.ContextShape) -> @wasmoon_compiler.VMContextLayout
 
@@ -303,8 +312,17 @@ pub fn NativeSetupError::to_string(Self) -> String
 pub impl Show for NativeSetupError
 
 // Types and methods
+pub struct CachedValidatedJIT {
+  validated : @validator.ValidatedModule
+  loaded : LoadedArtifact
+  cache_hit : Bool
+  write_result : Result[Unit, String]?
+}
+
 type CompiledImageLease
+pub fn CompiledImageLease::function_by_wasm_index(Self, Int32) -> @installer.InstalledFunction?
 pub fn CompiledImageLease::functions(Self) -> Array[@installer.InstalledFunction]
+pub fn CompiledImageLease::functions_view(Self) -> ArrayView[@installer.InstalledFunction]
 pub fn CompiledImageLease::release(Self) -> Unit
 
 type EntryTrampolineBindings
@@ -472,9 +490,9 @@ pub fn NativeHostcallOutcome::to_repr(Self) -> @debug.Repr
 type NativeJITContext
 pub fn NativeJITContext::alloc_guarded_memory(Self, Int32, Int32?) -> @ffi.MemoryDescriptor
 pub fn NativeJITContext::alloc_indirect_table(Self, Int32) -> Bool
-pub fn NativeJITContext::bind_callable(Self, Int64) -> NativeCallable raise @installer.JitInstallError
+pub fn NativeJITContext::bind_callable(Self, Int64, code_quota? : @ffi.Quota?) -> NativeCallable raise @installer.JitInstallError
 pub fn NativeJITContext::bind_callable_registry(Self, @ffi.NativeCallableRegistry, Array[Int32], Array[Int32], functions? : Array[Int32]) -> Unit
-pub fn NativeJITContext::bind_callables(Self, Array[Int64], entries? : NativeEntryTable?, code_quota? : @ffi.Quota?) -> NativeCallableBatch raise @installer.JitInstallError
+pub fn NativeJITContext::bind_callables(Self, Array[Int64], entries? : NativeEntryTable?, callable_mask? : ReadOnlyArray[Bool]?, code_quota? : @ffi.Quota?) -> NativeCallableBatch raise @installer.JitInstallError
 pub fn NativeJITContext::bind_globals(Self, FixedArray[Int64], owners? : Array[FixedArray[Int64]]) -> Int64
 pub fn NativeJITContext::bind_segment_drop_flags(Self, FixedArray[Bool], FixedArray[Bool]) -> Unit
 pub fn NativeJITContext::call_trampoline(Self, Int64, Int64, FixedArray[Int64], Int32, Bool) -> Int32 raise NativeFiberError
@@ -626,6 +644,7 @@ pub fn ValidatedJITInput::cache_file(Self, cache_dir~ : String, opt_level? : Int
 pub fn ValidatedJITInput::cache_manifest(Self, opt_level? : Int32, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool) -> @artifact.CompatibilityManifest raise @wasmoon_compiler.JITCompileError
 pub fn ValidatedJITInput::compile(Self, opt_level? : Int32, on_progress? : (@wasmoon_compiler.CompileProgress) -> Unit?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool, closed_table? : Bool) -> @artifact.Artifact raise @wasmoon_compiler.JITCompileError
 pub async fn ValidatedJITInput::load_or_compile(Self, cache_dir~ : String, opt_level? : Int32, on_progress? : (@wasmoon_compiler.CompileProgress) -> Unit?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool) -> LoadedArtifact
+pub async fn ValidatedJITInput::load_or_compile_bytes(Bytes, cache_dir~ : String, features? : @validator.WasmFeatures, parse_limits? : @parser.ParseLimits, admit_parse_work? : ((Int64) -> Bool)?, opt_level? : Int32, on_progress? : (@wasmoon_compiler.CompileProgress) -> Unit?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool) -> CachedValidatedJIT
 pub fn ValidatedJITInput::parse(Bytes, features? : @validator.WasmFeatures) -> Self raise
 pub fn ValidatedJITInput::validated_module(Self) -> @validator.ValidatedModule
 

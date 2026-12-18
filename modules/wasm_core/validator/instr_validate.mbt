@@ -8,17 +8,21 @@ fn validate_leaf_instr(
   if validate_continuation_instruction(ctx, stack, instr) {
     return
   }
-  if !ctx.bulk_memory {
-    match instr {
-      MemoryInit(_, _)
-      | DataDrop(_)
-      | MemoryCopy(_, _)
-      | MemoryFill(_)
-      | TableInit(_, _)
-      | ElemDrop(_)
-      | TableCopy(_, _) => raise DisabledFeature("bulk-memory", None)
-      _ => ()
-    }
+  match instr {
+    MemoryInit(_, _)
+    | DataDrop(_)
+    | MemoryCopy(_, _)
+    | MemoryFill(_)
+    | TableInit(_, _)
+    | ElemDrop(_)
+    | TableCopy(_, _) =>
+      require_feature(
+        ctx.bulk_memory,
+        "bulk-memory",
+        used=Some(ctx.used_features),
+        bit=FEATURE_BIT_BULK_MEMORY,
+      )
+    _ => ()
   }
   match instr {
     // Constants

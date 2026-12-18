@@ -1,15 +1,401 @@
 ///|
+priv struct LazyValidatedBodies {
+  validation_ctx : ValidationContext
+  skeleton : @parser.ModuleSkeleton
+  decoded_codes : FixedArray[@types.FunctionCode?]
+  mut all_codes_materialized : Bool
+  mut names_materialized : Bool
+}
+
+///|
 /// Protected validation evidence over an independently owned module snapshot.
 /// Accessors return editable section copies, never the accepted backing arrays.
 struct ValidatedModule {
   module_ : @types.Module
   features : WasmFeatures
+  required_feature_bits : Int32
+  types_view : ReadOnlyArray[@types.SubType]
+  type_rec_groups_view : ReadOnlyArray[Int32]
+  canonical_type_indices_view : ReadOnlyArray[Int32]
+  imports_view : ReadOnlyArray[@types.Import]
+  funcs_view : ReadOnlyArray[Int32]
+  tables_view : ReadOnlyArray[@types.Table]
+  memories_view : ReadOnlyArray[@types.MemoryType]
+  globals_view : ReadOnlyArray[@types.Global]
+  exports_view : ReadOnlyArray[@types.Export]
+  elems_view : ReadOnlyArray[@types.Element]
+  datas_view : ReadOnlyArray[@types.Data]
+  tags_view : ReadOnlyArray[@types.TagType]
+  callable_mask_view : ReadOnlyArray[Bool]
+  export_func_names : Map[Int32, String]
+  mut uses_continuation_gc_storage : Bool
+  mut compilation_summary : (Int64, Int32)?
+  lazy_bodies : LazyValidatedBodies?
+}
+
+///|
+fn build_export_function_names(
+  exports : Array[@types.Export],
+) -> Map[Int32, String] {
+  let names : Map[Int32, String] = Map([])
+  for exp in exports {
+    if exp.desc is Func(idx) && !exp.name.is_empty() && !names.contains(idx) {
+      names[idx] = exp.name
+    }
+  }
+  names
+}
+
+///|
+/// Return true when any declared GC struct or array type contains a
+/// continuation-reference field or element.
+pub fn types_declare_continuation_gc_storage(
+  types : ArrayView[@types.SubType],
+) -> Bool {
+  for subtype in types {
+    match subtype.composite {
+      Struct(struct_) =>
+        for field in struct_.fields {
+          if field.storage_type is Val(ty) && ty.is_continuation_ref() {
+            return true
+          }
+        }
+      Array(array) =>
+        if array.element.storage_type is Val(ty) && ty.is_continuation_ref() {
+          return true
+        }
+      Func(_) | Cont(_) => ()
+    }
+  }
+  false
+}
+
+///|
+fn detect_continuation_gc_storage(module_ : @types.Module) -> Bool {
+  if !types_declare_continuation_gc_storage(module_.types[:]) {
+    return false
+  }
+  fn type_has_cont(index : Int32) -> Bool {
+    guard module_.types.get(index) is Some(subtype) else { return false }
+    match subtype.composite {
+      Struct(struct_) =>
+        struct_.fields.any(field => {
+          field.storage_type is Val(ty) && ty.is_continuation_ref()
+        })
+      Array(array) =>
+        array.element.storage_type is Val(ty) && ty.is_continuation_ref()
+      Func(_) | Cont(_) => false
+    }
+  }
+  fn body_uses_cont(body : ReadOnlyArray[@types.Instruction]) -> Bool {
+    let pending = [body]
+    while pending.pop() is Some(instructions) {
+      for instruction in instructions {
+        match instruction {
+          Block(_, inner) | Loop(_, inner) | TryTable(_, _, inner) =>
+            pending.push(inner)
+          If(_, yes, no) => {
+            pending.push(no)
+            pending.push(yes)
+          }
+          StructNew(index)
+          | StructNewDefault(index)
+          | StructGet(index, _)
+          | StructGetS(index, _)
+          | StructGetU(index, _)
+          | StructSet(index, _)
+          | ArrayNew(index)
+          | ArrayNewDefault(index)
+          | ArrayNewFixed(index, _)
+          | ArrayNewData(index, _)
+          | ArrayNewElem(index, _)
+          | ArrayGet(index)
+          | ArrayGetS(index)
+          | ArrayGetU(index)
+          | ArraySet(index)
+          | ArrayFill(index)
+          | ArrayInitData(index, _)
+          | ArrayInitElem(index, _) => if type_has_cont(index) { return true }
+          ArrayCopy(destination, source) =>
+            if type_has_cont(destination) || type_has_cont(source) {
+              return true
+            }
+          _ => ()
+        }
+      }
+    }
+    false
+  }
+  for code in module_.codes {
+    if body_uses_cont(code.body) {
+      return true
+    }
+  }
+  for global in module_.globals {
+    if body_uses_cont(global.init) {
+      return true
+    }
+  }
+  for table in module_.tables {
+    if table.init is Some(init) && body_uses_cont(init) {
+      return true
+    }
+  }
+  for element in module_.elems {
+    for init in element.init {
+      if body_uses_cont(init) {
+        return true
+      }
+    }
+  }
+  false
+}
+
+///|
+/// Compute `(compilation_units, max_nesting_depth)` matching `ResourceBudget`
+/// module admission accounting.
+pub fn measure_module_compilation_units(
+  module_ : @types.Module,
+) -> (Int64, Int32) {
+  let mut units = 0L
+  let mut max_depth = 0
+  fn charge(amount : Int32) -> Unit {
+    units += amount.to_int64()
+  }
+  fn expression(body : ReadOnlyArray[@types.Instruction]) -> Unit {
+    let stack : Array[(ReadOnlyArray[@types.Instruction], Int32, Int32)] = [
+      (body, 0, 0),
+    ]
+    while stack.pop() is Some((seq, index, depth)) {
+      if index >= seq.length() {
+        continue
+      }
+      charge(1)
+      stack.push((seq, index + 1, depth))
+      fn child(sub : ReadOnlyArray[@types.Instruction]) -> Unit {
+        let next_depth = depth + 1
+        if next_depth > max_depth {
+          max_depth = next_depth
+        }
+        stack.push((sub, 0, next_depth))
+      }
+      match seq[index] {
+        Block(_, sub) | Loop(_, sub) => child(sub)
+        If(_, yes, no) => {
+          child(no)
+          child(yes)
+        }
+        TryTable(_, handlers, sub) => {
+          charge(handlers.length())
+          child(sub)
+        }
+        BrTable(labels, _) => charge(labels.length())
+        SelectTyped(types) => charge(types.length())
+        Resume(_, handlers)
+        | ResumeThrow(_, _, handlers)
+        | ResumeThrowRef(_, handlers) => charge(handlers.length())
+        _ => ()
+      }
+    }
+  }
+  charge(module_.types.length())
+  charge(module_.type_rec_groups.length())
+  charge(module_.imports.length())
+  charge(module_.funcs.length())
+  charge(module_.tables.length())
+  charge(module_.memories.length())
+  charge(module_.globals.length())
+  charge(module_.exports.length())
+  charge(module_.elems.length())
+  charge(module_.codes.length())
+  charge(module_.datas.length())
+  charge(module_.tags.length())
+  charge(module_.func_names.length())
+  for type_ in module_.types {
+    charge(type_.supertypes.length())
+    match type_.composite {
+      Func(ft) => {
+        charge(ft.params.length())
+        charge(ft.results.length())
+      }
+      Struct(st) => charge(st.fields.length())
+      Array(_) | Cont(_) => charge(1)
+    }
+  }
+  for import_ in module_.imports {
+    charge(import_.mod_name.length())
+    charge(import_.name.length())
+  }
+  for export_ in module_.exports {
+    charge(export_.name.length())
+  }
+  for _, name in module_.func_names {
+    charge(name.length())
+  }
+  for table in module_.tables {
+    if table.init is Some(body) {
+      expression(body)
+    }
+  }
+  for global in module_.globals {
+    expression(global.init)
+  }
+  for element in module_.elems {
+    if element.mode is Active(_, offset) {
+      expression(offset)
+    }
+    charge(element.init.length())
+    for body in element.init {
+      expression(body)
+    }
+  }
+  for data in module_.datas {
+    charge(data.init.length())
+    expression(data.offset)
+  }
+  for code in module_.codes {
+    charge(code.locals.length())
+    expression(code.body)
+  }
+  (units, max_depth)
+}
+
+///|
+fn build_callable_function_mask(module_ : @types.Module) -> ReadOnlyArray[Bool] {
+  let num_imports = @types.count_func_imports(module_.imports)
+  let total_funcs = num_imports + module_.funcs.length()
+  let mask = Array::make(total_funcs, false)
+  for i in 0..<num_imports {
+    mask[i] = true
+  }
+  fn mark_expr(expr : ReadOnlyArray[@types.Instruction]) -> Unit {
+    for instr in expr {
+      if instr is RefFunc(func_idx) && func_idx >= 0 && func_idx < total_funcs {
+        mask[func_idx] = true
+      }
+    }
+  }
+  for elem in module_.elems {
+    for init in elem.init {
+      mark_expr(init)
+    }
+  }
+  for global in module_.globals {
+    mark_expr(global.init)
+  }
+  for table in module_.tables {
+    if table.init is Some(init) {
+      mark_expr(init)
+    }
+  }
+  for exp in module_.exports {
+    if exp.desc is Func(func_idx) && func_idx >= 0 && func_idx < total_funcs {
+      mask[func_idx] = true
+    }
+  }
+  if module_.start is Some(start_idx) &&
+    start_idx >= 0 &&
+    start_idx < total_funcs {
+    mask[start_idx] = true
+  }
+  ReadOnlyArray::from_array(mask)
+}
+
+///|
+fn make_validated_module(
+  module_ : @types.Module,
+  features : WasmFeatures,
+  required_feature_bits~ : Int32 = 0,
+  canonical? : ReadOnlyArray[Int32],
+  compilation_summary~ : (Int64, Int32)? = None,
+  uses_continuation_gc_storage_hint~ : Bool? = None,
+  lazy_bodies~ : LazyValidatedBodies? = None,
+) -> ValidatedModule raise ValidationError {
+  let canonical_type_indices_view = match canonical {
+    Some(c) => c
+    None =>
+      ReadOnlyArray::from_array(
+        @types.compute_canonical_type_indices(
+          module_.types,
+          type_rec_groups=module_.type_rec_groups,
+        ),
+      )
+  }
+  let validated : ValidatedModule = {
+    module_,
+    features,
+    required_feature_bits,
+    types_view: ReadOnlyArray::from_array(module_.types),
+    type_rec_groups_view: ReadOnlyArray::from_array(module_.type_rec_groups),
+    canonical_type_indices_view,
+    imports_view: ReadOnlyArray::from_array(module_.imports),
+    funcs_view: ReadOnlyArray::from_array(module_.funcs),
+    tables_view: ReadOnlyArray::from_array(module_.tables),
+    memories_view: ReadOnlyArray::from_array(module_.memories),
+    globals_view: ReadOnlyArray::from_array(module_.globals),
+    exports_view: ReadOnlyArray::from_array(module_.exports),
+    elems_view: ReadOnlyArray::from_array(module_.elems),
+    datas_view: ReadOnlyArray::from_array(module_.datas),
+    tags_view: ReadOnlyArray::from_array(module_.tags),
+    callable_mask_view: build_callable_function_mask(module_),
+    export_func_names: build_export_function_names(module_.exports),
+    uses_continuation_gc_storage: false,
+    compilation_summary,
+    lazy_bodies,
+  }
+  match uses_continuation_gc_storage_hint {
+    Some(flag) => validated.uses_continuation_gc_storage = flag
+    None =>
+      if lazy_bodies is Some(_) {
+        if types_declare_continuation_gc_storage(module_.types[:]) {
+          validated.materialize_all_codes_checked()
+          validated.uses_continuation_gc_storage = detect_continuation_gc_storage(
+            validated.module_,
+          )
+        }
+      } else {
+        validated.uses_continuation_gc_storage = detect_continuation_gc_storage(
+          module_,
+        )
+      }
+  }
+  validated
 }
 
 ///|
 /// The policy used to validate this snapshot.
 pub fn ValidatedModule::features(self : ValidatedModule) -> WasmFeatures {
   self.features
+}
+
+///|
+/// Section-10 proposal bits required by this module's function bodies.
+pub fn ValidatedModule::required_feature_bits(self : ValidatedModule) -> Int32 {
+  self.required_feature_bits
+}
+
+///|
+/// Return or compute `(compilation_units, max_nesting_depth)` for budget admission.
+pub fn ValidatedModule::compilation_summary(
+  self : ValidatedModule,
+) -> (Int64, Int32) raise ValidationError {
+  if self.compilation_summary is Some(summary) {
+    return summary
+  }
+  self.materialize_all_codes_checked()
+  self.materialize_all_names_checked()
+  let summary = measure_module_compilation_units(self.module_)
+  self.compilation_summary = Some(summary)
+  summary
+}
+
+///|
+/// Return a precomputed `(compilation_units, max_nesting_depth)` summary when
+/// already available without forcing deferred Section-10 decoding.
+pub fn ValidatedModule::cached_compilation_summary(
+  self : ValidatedModule,
+) -> (Int64, Int32)? {
+  self.compilation_summary
 }
 
 ///|
@@ -27,8 +413,12 @@ pub fn ValidatedModule::new(
   features~ : WasmFeatures = WasmFeatures(bulk_memory~, stack_switching~),
 ) -> ValidatedModule raise ValidationError {
   let module_ = module_.snapshot()
-  validate_module(module_, features~)
-  { module_, features, }
+  let required_feature_bits = validate_module_core(
+    module_,
+    features,
+    with_context=false,
+  )
+  make_validated_module(module_, features, required_feature_bits~)
 }
 
 ///|
@@ -41,13 +431,182 @@ pub fn ValidatedModule::new_with_context(
   features~ : WasmFeatures = WasmFeatures(bulk_memory~, stack_switching~),
 ) -> ValidatedModule raise ValidationError {
   let module_ = module_.snapshot()
-  validate_module_with_context(module_, features~)
-  { module_, features, }
+  let required_feature_bits = validate_module_core(
+    module_,
+    features,
+    with_context=true,
+  )
+  make_validated_module(module_, features, required_feature_bits~)
+}
+
+///|
+/// Validate module declarations without decoding Section-10 function bodies.
+pub fn validate_module_declarations_only(
+  declarations : @types.Module,
+  features~ : WasmFeatures = WasmFeatures(),
+) -> Unit raise ValidationError {
+  validate_declarations_and_context(declarations, features) |> ignore
+}
+
+///|
+/// Trusted-cache capability: construct `ValidatedModule` from a bounded
+/// `@parser.ModuleSkeleton` paired with a verified `.cwasm` cache hit whose
+/// cryptographic source digest and recorded `required_feature_bits` match the
+/// binary and active `WasmFeatures` policy. Any body subsequently accessed
+/// through `function()`, `function_checked()`, or `try_snapshot()` still
+/// enforces `ParseLimits` and `validate_function` before escaping.
+pub fn ValidatedModule::from_trusted_cache_skeleton(
+  skeleton : @parser.ModuleSkeleton,
+  features~ : WasmFeatures = WasmFeatures(),
+  required_feature_bits~ : Int32 = 0,
+  compilation_summary~ : (Int64, Int32)? = None,
+  uses_continuation_gc_storage~ : Bool? = None,
+) -> ValidatedModule raise ValidationError {
+  features.check_required_bits(required_feature_bits)
+  let module_ = { ..skeleton.declarations(), codes: [], func_names: Map([]), }
+  let validation_ctx = validate_declarations_and_context(module_, features)
+  let count = module_.funcs.length()
+  let lazy_bodies : LazyValidatedBodies = {
+    validation_ctx,
+    skeleton,
+    decoded_codes: FixedArray::make(count, None),
+    all_codes_materialized: count == 0,
+    names_materialized: false,
+  }
+  make_validated_module(
+    module_,
+    features,
+    required_feature_bits~,
+    compilation_summary~,
+    uses_continuation_gc_storage_hint=uses_continuation_gc_storage,
+    lazy_bodies=Some(lazy_bodies),
+  )
+}
+
+///|
+fn ValidatedModule::materialize_one_code_checked(
+  self : ValidatedModule,
+  index : Int32,
+) -> @types.FunctionCode raise ValidationError {
+  let count = self.funcs_view.length()
+  guard index >= 0 && index < count else { raise InvalidFunctionIndex(index) }
+  match self.lazy_bodies {
+    None =>
+      if index < self.module_.codes.length() {
+        self.module_.codes[index]
+      } else {
+        raise InvalidFunctionIndex(index)
+      }
+    Some(deferred) => {
+      if deferred.decoded_codes[index] is Some(code) {
+        return code
+      }
+      let code = deferred.skeleton.decode_function_body(index) catch {
+        err =>
+          raise TypeMismatch("malformed lazy function body \{index}: \{err}")
+      }
+      let type_idx = self.funcs_view[index]
+      let func_type = self.module_.validated_func_type_at(type_idx)
+      validate_function(deferred.validation_ctx, func_type, code)
+      deferred.decoded_codes[index] = Some(code)
+      code
+    }
+  }
+}
+
+///|
+fn ValidatedModule::materialize_all_codes_checked(
+  self : ValidatedModule,
+) -> Unit raise ValidationError {
+  guard self.lazy_bodies is Some(deferred) && !deferred.all_codes_materialized else {
+    return
+  }
+  let count = self.funcs_view.length()
+  let codes : Array[@types.FunctionCode] = Array(capacity=count)
+  for i in 0..<count {
+    codes.push(self.materialize_one_code_checked(i))
+  }
+  self.module_.codes.clear()
+  self.module_.codes.append(codes)
+  deferred.all_codes_materialized = true
+}
+
+///|
+fn ValidatedModule::materialize_all_names_checked(
+  self : ValidatedModule,
+) -> Unit raise ValidationError {
+  guard self.lazy_bodies is Some(deferred) && !deferred.names_materialized else {
+    return
+  }
+  let names = deferred.skeleton.decode_all_function_names() catch {
+    err => raise TypeMismatch("function name decoding limit exceeded: \{err}")
+  }
+  for index, name in names {
+    self.module_.func_names.set(index, name)
+  }
+  deferred.names_materialized = true
+}
+
+///|
+/// Materialize and return a complete detached `@types.Module` snapshot, raising
+/// `ValidationError` if any deferred function body or name slice violates
+/// `ParseLimits` or WebAssembly validation.
+pub fn ValidatedModule::try_snapshot(
+  self : ValidatedModule,
+) -> @types.Module raise ValidationError {
+  self.materialize_all_codes_checked()
+  self.materialize_all_names_checked()
+  self.module_.snapshot()
 }
 
 ///|
 pub fn ValidatedModule::snapshot(self : ValidatedModule) -> @types.Module {
-  self.module_.snapshot()
+  self.try_snapshot() catch {
+    _ => self.declaration_snapshot()
+  }
+}
+
+///|
+/// Copy module-level declarations without duplicating per-function code bodies
+/// or debug function-name maps.
+pub fn ValidatedModule::declaration_snapshot(
+  self : ValidatedModule,
+) -> @types.Module {
+  {
+    ..self.module_,
+    types: self.module_.types.copy(),
+    type_rec_groups: self.module_.type_rec_groups.copy(),
+    imports: self.module_.imports.copy(),
+    funcs: [],
+    tables: self.module_.tables.copy(),
+    memories: self.module_.memories.copy(),
+    globals: self.module_.globals.copy(),
+    exports: self.module_.exports.copy(),
+    elems: self.module_.elems.copy(),
+    codes: [],
+    datas: self.module_.datas.copy(),
+    tags: self.module_.tags.copy(),
+    func_names: Map([]),
+  }
+}
+
+///|
+pub fn ValidatedModule::uses_continuation_gc_storage(
+  self : ValidatedModule,
+) -> Bool {
+  self.uses_continuation_gc_storage
+}
+
+///|
+/// Checked lookup of a defined function's validated code and signature,
+/// propagating `ValidationError` when a deferred Section-10 body is invalid.
+pub fn ValidatedModule::function_checked(
+  self : ValidatedModule,
+  index : Int32,
+) -> (@types.FunctionCode, Int32, @types.FuncType) raise ValidationError {
+  let code = self.materialize_one_code_checked(index)
+  let type_index = self.funcs_view[index]
+  (code, type_index, self.module_.validated_func_type_at(type_index))
 }
 
 ///|
@@ -55,19 +614,162 @@ pub fn ValidatedModule::function(
   self : ValidatedModule,
   index : Int32,
 ) -> (@types.FunctionCode, Int32, @types.FuncType)? {
-  guard index >= 0 && index < self.module_.codes.length() else { return None }
-  let type_index = self.module_.funcs[index]
-  Some(
-    (
-      self.module_.codes[index],
-      type_index,
-      self.module_.validated_func_type_at(type_index),
-    ),
-  )
+  Some(self.function_checked(index)) catch {
+    _ => None
+  }
 }
 
 ///|
 /// The start index from the accepted snapshot, independent of host callbacks.
 pub fn ValidatedModule::start(self : ValidatedModule) -> Int32? {
   self.module_.start
+}
+
+///|
+pub fn ValidatedModule::local_function_count(self : ValidatedModule) -> Int32 {
+  self.funcs_view.length()
+}
+
+///|
+pub fn ValidatedModule::types(
+  self : ValidatedModule,
+) -> ReadOnlyArray[@types.SubType] {
+  self.types_view
+}
+
+///|
+pub fn ValidatedModule::type_rec_groups(
+  self : ValidatedModule,
+) -> ReadOnlyArray[Int32] {
+  self.type_rec_groups_view
+}
+
+///|
+pub fn ValidatedModule::canonical_type_indices(
+  self : ValidatedModule,
+) -> ReadOnlyArray[Int32] {
+  self.canonical_type_indices_view
+}
+
+///|
+pub fn ValidatedModule::imports(
+  self : ValidatedModule,
+) -> ReadOnlyArray[@types.Import] {
+  self.imports_view
+}
+
+///|
+pub fn ValidatedModule::funcs(self : ValidatedModule) -> ReadOnlyArray[Int32] {
+  self.funcs_view
+}
+
+///|
+pub fn ValidatedModule::tables(
+  self : ValidatedModule,
+) -> ReadOnlyArray[@types.Table] {
+  self.tables_view
+}
+
+///|
+pub fn ValidatedModule::memories(
+  self : ValidatedModule,
+) -> ReadOnlyArray[@types.MemoryType] {
+  self.memories_view
+}
+
+///|
+pub fn ValidatedModule::globals(
+  self : ValidatedModule,
+) -> ReadOnlyArray[@types.Global] {
+  self.globals_view
+}
+
+///|
+pub fn ValidatedModule::exports(
+  self : ValidatedModule,
+) -> ReadOnlyArray[@types.Export] {
+  self.exports_view
+}
+
+///|
+pub fn ValidatedModule::elems(
+  self : ValidatedModule,
+) -> ReadOnlyArray[@types.Element] {
+  self.elems_view
+}
+
+///|
+pub fn ValidatedModule::datas(
+  self : ValidatedModule,
+) -> ReadOnlyArray[@types.Data] {
+  self.datas_view
+}
+
+///|
+pub fn ValidatedModule::tags(
+  self : ValidatedModule,
+) -> ReadOnlyArray[@types.TagType] {
+  self.tags_view
+}
+
+///|
+/// Mask over total module function space (`imports + local funcs`) marking
+/// functions that may be referenced as callables (imports, exports, start,
+/// and `ref.func` declarations).
+pub fn ValidatedModule::callable_function_mask(
+  self : ValidatedModule,
+) -> ReadOnlyArray[Bool] {
+  self.callable_mask_view
+}
+
+///|
+pub fn ValidatedModule::copy_function_names(
+  self : ValidatedModule,
+) -> Map[Int32, String] {
+  self.materialize_all_names_checked() catch {
+    _ => ()
+  }
+  if self.module_.func_names.is_empty() {
+    Map([])
+  } else {
+    self.module_.func_names.copy()
+  }
+}
+
+///|
+pub fn ValidatedModule::function_name(
+  self : ValidatedModule,
+  index : Int32,
+) -> String? {
+  if self.lazy_bodies is Some(deferred) && !deferred.names_materialized {
+    return deferred.skeleton.lookup_function_name(index)
+  }
+  self.module_.func_names.get(index)
+}
+
+///|
+pub fn ValidatedModule::jit_function_name_opt(
+  self : ValidatedModule,
+  index : Int32,
+) -> String? {
+  if self.function_name(index) is Some(name) && !name.is_empty() {
+    return Some(name)
+  }
+  self.export_func_names.get(index)
+}
+
+///|
+pub fn ValidatedModule::jit_function_name(
+  self : ValidatedModule,
+  index : Int32,
+) -> String {
+  self.jit_function_name_opt(index).unwrap_or("func_\{index}")
+}
+
+///|
+pub fn ValidatedModule::validated_func_type_at(
+  self : ValidatedModule,
+  idx : Int32,
+) -> @types.FuncType {
+  self.module_.validated_func_type_at(idx)
 }

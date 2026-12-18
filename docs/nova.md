@@ -4,6 +4,10 @@ Nova is Wasmoon's experimental single-pass baseline compiler for AArch64 and x64
 Use `wasmoon run --engine nova` for Nova alone or `--engine tiered` to
 promote hot functions to the optimizing JIT.
 
+The [Nova performance history](nova-performance-history.md) traces the
+startup measurements, the `randombytes` backedge fix and the AArch64 loop
+experiments that followed.
+
 Before running the start function, Tiered probes the JIT cache independently
 for each binary preload and for a binary main module with an entry export.
 A hit runs cached JIT code, including any local start function. An imported
@@ -45,8 +49,10 @@ distance from its loop header plus 20. A return or tail call costs the byte
 offset in the body plus 1,020, including a 1,000-unit call allowance. The
 compiler caps each debit at `max(1, initial_budget / 4)`. The counter stops at zero.
 
-The first promotion builds the module's MilkIR translation and validation
-contexts. Later promotions reuse them and compile only the selected body.
+The first promotion builds the module's MilkIR contexts and indexes potential
+wide multiplication helpers. On a direct call, the optimizer simplifies the
+candidate once and caches the resulting inline template for later promotions.
+Only the selected function gets a new native entry.
 
 ### On-stack replacement
 
@@ -110,8 +116,10 @@ buffer, bypassing MilkIR, Target VCode and global register allocation.
   registers and frame slots. Validated instructions supply operand widths.
   A write spills any live aliases of the old local. Integer arithmetic can
   update the left operand in place using seven registers on AArch64 or
-  three on x64. Both targets cache four floating-point results. Adjacent
-  integer comparisons and branches share flags.
+  three on x64. Constant shifts and rotates use masked immediate counts.
+  Bitwise operations use immediate masks when the target can encode them.
+  Both targets cache four floating-point results. Adjacent integer
+  comparisons and branches share flags.
 - The [assembler](../modules/wasmoon_compiler/nova/assembler.mbt) handles immediates, fixed registers, labels and fixups
   through the [AArch64](../modules/aarch64_target/README.mbt.md) and
   [x64](../modules/x64_target/README.mbt.md) encoders. Patch the prologue
@@ -136,13 +144,22 @@ in increasing order preserves live inputs. A false `br_if` skips these moves.
 ### Runtime contracts
 
 - Both tiers use the [Wasm calling convention](jit-abi.md).
-  Preserve live caller-saved values, pass the callee's VMContext and move
-  arguments in parallel. On x64, save R12 before using it as the hidden
-  result pointer for a nested call. Host calls use the existing bridges.
+  Nova spills live values across calls and forwards integer arguments
+  directly to ABI registers, spilling sources that an earlier move would
+  overwrite. A single integer result stays in a register. Calls that
+  publish GC roots use frame slots across the runtime helpers. On x64,
+  save R12 before using it as the hidden result pointer for a nested call.
+  Host calls use the existing bridges.
 - Check frame limits, preserve integer wrapping, shift masks and
-  division traps, and record guest source locations. Check the exclusive
-  end against the current memory descriptor, including carry for memory64.
-  Check atomic alignment first. Wait and notify use the runtime queues.
+  division traps, and record guest source locations.
+- [Scalar accesses](../modules/wasmoon_compiler/nova/memory.mbt) use the
+  exclusive end minus the access width as the effective address. Nova
+  reloads the base from the current descriptor. For unshared memory32,
+  a constant within a defined memory's minimum or a covering check on the
+  same local can prove the access safe. Local writes, calls and control
+  flow joins invalidate the proof. Memory64 checks both offset overflow
+  and address carry. Atomics check alignment first. Wait and notify use
+  the runtime queues.
 - Cancellation polling is off by default. With `enable_cancellation=true`,
   both tiers poll at function entries and loop headers independently of heat.
 - [GC root frames](../modules/wasmoon_compiler/nova/roots.mbt) identify

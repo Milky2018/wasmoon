@@ -1,10 +1,10 @@
 import {
   "Milky2018/wasm_core/types",
+  "Milky2018/wasm_core/parser",
   "moonbitlang/core/hashset",
 }
 
 import {
   "Milky2018/wasm_core/wat",
   "Milky2018/wasm_core/encoder",
-  "Milky2018/wasm_core/parser",
 } for "test"

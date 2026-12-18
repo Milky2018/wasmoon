@@ -317,6 +317,7 @@ pub(all) enum Operation {
   IntBinaryImmediate(IntBinaryOp, UInt64)
   IntShiftImmediate(IntBinaryOp, Int32)
   IntMultiplyAdd
+  IntMulLow32
   IntMultiplySubtract
   IntAddUnsignedI32
   IntXorRotateRight(Int32)
@@ -413,7 +414,7 @@ pub fn SwitchCase::not_equal(Self, Self) -> Bool
 pub fn SwitchCase::to_repr(Self) -> @debug.Repr
 
 type TargetSink
-pub fn TargetSink::TargetSink(() -> Array[Int32], () -> Int32, (Array[@native_types.ValueType]) -> (Int32, Array[Int32]), (Int32, Int32) -> Int32, (Int32) -> Unit, (Int32, Operation, Array[Int32], Array[@native_types.ValueType], @native_types.SourceLocation?, Array[Int32], @native_types.StackMapMetadata?) -> Array[Int32], (Int32, TargetTerminator, TargetTerminatorMetadata) -> Unit, () -> Unit, supports_xor_rotate? : Bool, supports_multiply_accumulate? : Bool, supports_bitfield_ops? : Bool, supports_shifted_add? : Bool, supports_shifted_add_immediate? : Bool, supports_unsigned_extend_add? : Bool, supports_indexed_memory? : Bool, supports_arbitrary_address_scale? : Bool, supports_i64_indexed_memory? : Bool, supports_wide_multiply? : Bool, supports_memory_pairs? : Bool, supports_and_not? : Bool, supports_int_neg? : Bool, supports_reference_compare_fusion? : Bool, supports_float_branch_compare? : Bool, supports_bit_test_branch? : Bool, supports_bit_test_select? : Bool, supports_vector_shift_immediate? : Bool, borrows_emit_ids? : Bool, borrows_result_types? : Bool, folds_unsigned_index_into_memory? : Bool, supports_store_immediate? : (@native_types.AccessWidth, UInt64) -> Bool, supports_int_binary_immediate? : (IntBinaryOp, @native_types.ValueType, UInt64) -> Bool, supports_int_compare_immediate? : (@native_types.ValueType, UInt64) -> Bool, supports_bit_test_immediate? : (@native_types.ValueType, UInt64) -> Bool) -> Self
+pub fn TargetSink::TargetSink(() -> Array[Int32], () -> Int32, (Array[@native_types.ValueType]) -> (Int32, Array[Int32]), (Int32, Int32) -> Int32, (Int32) -> Unit, (Int32, Operation, Array[Int32], Array[@native_types.ValueType], @native_types.SourceLocation?, Array[Int32], @native_types.StackMapMetadata?) -> Array[Int32], (Int32, TargetTerminator, TargetTerminatorMetadata) -> Unit, () -> Unit, supports_xor_rotate? : Bool, supports_multiply_accumulate? : Bool, supports_mul_low32? : Bool, supports_bitfield_ops? : Bool, supports_shifted_add? : Bool, supports_shifted_add_immediate? : Bool, supports_unsigned_extend_add? : Bool, supports_indexed_memory? : Bool, supports_arbitrary_address_scale? : Bool, supports_i64_indexed_memory? : Bool, supports_wide_multiply? : Bool, supports_memory_pairs? : Bool, supports_and_not? : Bool, supports_int_neg? : Bool, supports_reference_compare_fusion? : Bool, supports_float_branch_compare? : Bool, supports_bit_test_branch? : Bool, supports_bit_test_select? : Bool, supports_vector_shift_immediate? : Bool, borrows_emit_ids? : Bool, borrows_result_types? : Bool, folds_unsigned_index_into_memory? : Bool, supports_store_immediate? : (@native_types.AccessWidth, UInt64) -> Bool, supports_int_binary_immediate? : (IntBinaryOp, @native_types.ValueType, UInt64) -> Bool, supports_int_compare_immediate? : (@native_types.ValueType, UInt64) -> Bool, supports_bit_test_immediate? : (@native_types.ValueType, UInt64) -> Bool) -> Self
 pub fn TargetSink::folds_unsigned_index_into_memory(Self) -> Bool
 pub fn TargetSink::supports_and_not(Self) -> Bool
 pub fn TargetSink::supports_arbitrary_address_scale(Self) -> Bool
@@ -428,6 +429,7 @@ pub fn TargetSink::supports_int_binary_immediate(Self, IntBinaryOp, @native_type
 pub fn TargetSink::supports_int_compare_immediate(Self, @native_types.ValueType, UInt64) -> Bool
 pub fn TargetSink::supports_int_neg(Self) -> Bool
 pub fn TargetSink::supports_memory_pairs(Self) -> Bool
+pub fn TargetSink::supports_mul_low32(Self) -> Bool
 pub fn TargetSink::supports_multiply_accumulate(Self) -> Bool
 pub fn TargetSink::supports_reference_compare_fusion(Self) -> Bool
 pub fn TargetSink::supports_shifted_add(Self) -> Bool

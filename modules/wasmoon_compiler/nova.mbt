@@ -10,6 +10,7 @@ pub struct NovaCompiler {
   priv mut frontend : (
     @wasm_frontend.TranslationContext,
     @wasm_milkir.WasmValidationContext,
+    ProductLeaves,
   )?
 }
 

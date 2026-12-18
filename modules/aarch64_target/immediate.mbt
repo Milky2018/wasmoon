@@ -129,3 +129,44 @@ pub fn encode_imm_binary(
   let rn = (source & 31).reinterpret_as_uint()
   base | encoded | (rn << 5) | rd
 }
+
+///|
+/// Encode a shift by an amount in 0..<bit_width.
+pub fn encode_shift_immediate(
+  width : GprWidth,
+  operation : AArch64Shift,
+  amount : Int32,
+  destination : Int32,
+  source : Int32,
+) -> UInt32 {
+  let bit_width = if width == W32 { 32 } else { 64 }
+  let rd = (destination & 31).reinterpret_as_uint()
+  let rn = (source & 31).reinterpret_as_uint()
+  let bits = match operation {
+    Lsl => {
+      let immr = (bit_width - amount) % bit_width
+      let imms = bit_width - 1 - amount
+      let base = if width == W32 { 0x53000000U } else { 0xD3400000U }
+      base |
+      (immr.reinterpret_as_uint() << 16) |
+      (imms.reinterpret_as_uint() << 10)
+    }
+    Lsr | Asr => {
+      let base = match (width, operation) {
+        (W32, Lsr) => 0x53000000U
+        (W64, Lsr) => 0xD3400000U
+        (W32, Asr) => 0x13000000U
+        (W64, Asr) => 0x93400000U
+        _ => abort("unreachable immediate shift operation")
+      }
+      base |
+      (amount.reinterpret_as_uint() << 16) |
+      ((bit_width - 1).reinterpret_as_uint() << 10)
+    }
+    Ror => {
+      let base = if width == W32 { 0x13800000U } else { 0x93C00000U }
+      base | (rn << 16) | (amount.reinterpret_as_uint() << 10)
+    }
+  }
+  bits | (rn << 5) | rd
+}

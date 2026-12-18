@@ -31,6 +31,7 @@ priv enum ScalarSelection {
   IntBinaryMask(@milkir.Value, UInt64)
   ShiftImmediate(@milkir.Value, @lowering.IntBinaryOp, Int32)
   MultiplyAccumulate(@milkir.Value, @milkir.Value, @milkir.Value, Bool)
+  AddLow32Product(@milkir.Value, @milkir.Value, @milkir.Value, Int32)
   AddUnsignedI32(@milkir.Value, @milkir.Value)
   XorRotated(@milkir.Value, @milkir.Value, Int32)
   AddShifted(@milkir.Value, @milkir.Value, Int32, Bool)
@@ -80,6 +81,7 @@ priv struct SelectionFacts {
   supports_store_immediate : (@native_types.AccessWidth, UInt64) -> Bool
   supports_xor_rotate : Bool
   supports_multiply_accumulate : Bool
+  supports_mul_low32 : Bool
   supports_bitfield_ops : Bool
   supports_shifted_add : Bool
   supports_shifted_add_immediate : Bool
@@ -761,6 +763,7 @@ fn build_selection_facts(
 ) -> SelectionFacts {
   let supports_xor_rotate = sink.supports_xor_rotate()
   let supports_multiply_accumulate = sink.supports_multiply_accumulate()
+  let supports_mul_low32 = sink.supports_mul_low32()
   let supports_bitfield_ops = sink.supports_bitfield_ops()
   let supports_shifted_add = sink.supports_shifted_add()
   let supports_shifted_add_immediate = sink.supports_shifted_add_immediate()
@@ -960,6 +963,7 @@ fn build_selection_facts(
     supports_store_immediate,
     supports_xor_rotate,
     supports_multiply_accumulate,
+    supports_mul_low32,
     supports_bitfield_ops,
     supports_shifted_add,
     supports_shifted_add_immediate,
@@ -1442,21 +1446,25 @@ fn compute_should_defer_instruction(
         false
       }
     Scalar(IntBinary(And)) =>
-      !(bit_test_fusion_for_mask(result, facts) is NotFused)
+      !(bit_test_fusion_for_mask(result, facts) is NotFused) ||
+      (
+        facts.supports_mul_low32 &&
+        result.ty is I64 &&
+        facts.consumers[result.id] >= 0 &&
+        facts.function.instruction_at(facts.consumers[result.id])
+        is { opcode: Scalar(IntBinary(Mul)), results: [product], .. } &&
+        // In (a*b) + (c*d) only the fused product loses its masks.
+        multiply_consumer_selection(product, facts)
+        is Some(AddLow32Product(acc, _, _, _)) &&
+        acc != product
+      )
     Scalar(IntBinary(Mul)) =>
       if facts.wide_multiply_partners[instruction.id] is Some(_) {
         false
       } else {
-        let composite = match facts.consumers[result.id] {
-          consumer_id if consumer_id >= 0 =>
-            select_scalar_lowering(
-              facts.function.instruction_at(consumer_id),
-              facts,
-            )
-            is Some(MultiplyAccumulate(_, _, _, _))
-          _ => false
-        }
-        composite || selected_by_memory_address(result, facts)
+        multiply_consumer_selection(result, facts)
+        is Some(MultiplyAccumulate(_, _, _, _) | AddLow32Product(_, _, _, _)) ||
+        selected_by_memory_address(result, facts)
       }
     Scalar(IntBinary(RotateLeft | RotateRight)) => {
       let consumer = facts.consumers[result.id]
@@ -1523,6 +1531,43 @@ fn compute_should_defer_instruction(
 }
 
 ///|
+fn multiply_consumer_selection(
+  product : @milkir.Value,
+  facts : SelectionFacts,
+) -> ScalarSelection? {
+  let consumer = facts.consumers[product.id]
+  guard consumer >= 0 else { return None }
+  select_scalar_lowering(facts.function.instruction_at(consumer), facts)
+}
+
+///|
+// Move the scale from one masked factor to the product. Modulo 2^64
+// multiplication permits this only after preserving the exact input field.
+fn low_word_factor(
+  value : @milkir.Value,
+  facts : SelectionFacts,
+) -> (@milkir.Value, Int32)? {
+  guard facts.uses[value.id] == 1 &&
+    facts.definitions[value.id]
+    is Some({ opcode: Scalar(IntBinary(And)), args: [a, b], .. }) else {
+    return None
+  }
+  let (input, mask) = match (facts.constants[a.id], facts.constants[b.id]) {
+    (None, Some(mask)) => (a, mask)
+    (Some(mask), None) => (b, mask)
+    _ => return None
+  }
+  if mask == 0xffffffffUL {
+    return Some((input, 0))
+  }
+  guard select_low_bits_shift(input, mask, facts)
+    is Some(LowBitsShiftedLeft(source, 32, shift)) else {
+    return None
+  }
+  Some((source, shift))
+}
+
+///|
 fn select_multiply_add(
   accumulator : @milkir.Value,
   product : @milkir.Value,
@@ -1536,6 +1581,16 @@ fn select_multiply_add(
     return None
   }
   guard multiply.args is [first, second] else { return None }
+  if facts.supports_mul_low32 &&
+    facts.supports_shifted_add &&
+    !subtract &&
+    product.ty is I64 &&
+    low_word_factor(first, facts) is Some((left, a)) &&
+    low_word_factor(second, facts) is Some((right, b)) &&
+    a + b > 0 &&
+    a + b < 64 {
+    return Some(AddLow32Product(accumulator, left, right, a + b))
+  }
   Some(MultiplyAccumulate(accumulator, first, second, subtract))
 }
 

@@ -155,6 +155,57 @@ fn bundle_span_runs_for_root(
 }
 
 ///|
+/// Ends are ordered within a run. Walk short gaps directly and search
+/// longer gaps in a window proportional to the distance skipped.
+#inline
+fn advance_bundle_spans(
+  spans : Array[BundlePlanSpan],
+  index : Int32,
+  start : ProgramPoint,
+) -> Int32 {
+  let mut probe = index + 1
+  let stop = (spans.length() - probe).min(8) + probe
+  while probe < stop {
+    if compare_bundle_span_point(spans[probe].end, start) >= 0 {
+      return probe
+    }
+    probe += 1
+  }
+  if probe == spans.length() {
+    return probe
+  }
+  search_bundle_spans(spans, probe, start)
+}
+
+///|
+fn search_bundle_spans(
+  spans : Array[BundlePlanSpan],
+  first : Int32,
+  start : ProgramPoint,
+) -> Int32 {
+  let last = spans.length() - 1
+  if compare_bundle_span_point(spans[last].end, start) < 0 {
+    return spans.length()
+  }
+  let mut lo = first
+  let mut hi = first
+  while compare_bundle_span_point(spans[hi].end, start) < 0 {
+    lo = hi + 1
+    hi += (lo - first).min(last - hi)
+  }
+  // Equal endpoints still conflict.
+  while lo < hi {
+    let mid = lo + (hi - lo) / 2
+    if compare_bundle_span_point(spans[mid].end, start) < 0 {
+      lo = mid + 1
+    } else {
+      hi = mid
+    }
+  }
+  lo
+}
+
+///|
 fn bundle_spans_conflict(
   lhs : Array[BundlePlanSpan],
   lhs_has_fixed_def : Bool,
@@ -177,9 +228,9 @@ fn bundle_spans_conflict(
       right.start
     }
     if compare_bundle_span_point(left_start, right.end) > 0 {
-      rhs_index += 1
+      rhs_index = advance_bundle_spans(rhs, rhs_index, left_start)
     } else if compare_bundle_span_point(right_start, left.end) > 0 {
-      lhs_index += 1
+      lhs_index = advance_bundle_spans(lhs, lhs_index, right_start)
     } else {
       return true
     }

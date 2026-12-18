@@ -155,7 +155,7 @@ test "artifact producer preserves symbolic imported and internal code targets" {
     content=(
       #|{
       #|  manifest: {
-      #|    format_version: 14,
+      #|    format_version: 15,
       #|    target: {
       #|      architecture: X64,
       #|      operating_system_abi: MacOS,

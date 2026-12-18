@@ -23,10 +23,22 @@ pub fn StoreFuncrefEntry::StoreFuncrefEntry(
 }
 
 ///|
+priv struct LazyFuncrefResolver {
+  registration : Int32
+  resolve : (Int32) -> Int64
+}
+
+///|
+impl Debug for LazyFuncrefResolver with fn to_repr(_self) {
+  Repr::literal("LazyFuncrefResolver")
+}
+
+///|
 #derive(Debug)
 priv struct StoreFuncrefRegistry {
   store_to_ptr : Map[Int32, Array[StoreFuncrefMappingOwner]]
   ptr_to_store : Map[Int64, Array[StoreFuncrefMappingOwner]]
+  lazy_resolvers : Array[LazyFuncrefResolver]
   next_registration : Ref[Int32]
   mut native : NativeCallableRegistryHandle?
   owners : Array[NativeCallableOwner]
@@ -46,6 +58,7 @@ fn StoreFuncrefRegistry::StoreFuncrefRegistry() -> StoreFuncrefRegistry {
   {
     store_to_ptr: Map([]),
     ptr_to_store: Map([]),
+    lazy_resolvers: [],
     next_registration: Ref(0),
     native: None,
     owners: [],
@@ -70,10 +83,12 @@ fn remove_store_funcref_owner(
 fn StoreFuncrefRegistry::register(
   self : StoreFuncrefRegistry,
   entries : Array[StoreFuncrefEntry],
+  lazy_resolve~ : ((Int32) -> Int64)? = None,
 ) -> StoreFuncrefRegistration {
   let registration = self.next_registration.val
   self.next_registration.val = registration + 1
-  for entry in entries {
+  let recorded = entries.copy()
+  for entry in recorded {
     let { store_addr, func_ptr, } = entry
     if store_addr < 0 || func_ptr == 0L {
       continue
@@ -88,8 +103,67 @@ fn StoreFuncrefRegistry::register(
       None => self.ptr_to_store.set(func_ptr, [owner])
     }
   }
+  let reg_handle : StoreFuncrefRegistration = {
+    registry: self,
+    registration,
+    entries: recorded,
+    active: Ref(true),
+  }
+  if lazy_resolve is Some(resolve) {
+    self.lazy_resolvers.push({
+      registration,
+      resolve: fn(store_addr) {
+        let ptr = resolve(store_addr)
+        if ptr != 0L && reg_handle.active.val {
+          reg_handle.append_lazy_entry(store_addr, ptr)
+        }
+        ptr
+      },
+    })
+  }
   self.publish_functions()
-  { registry: self, registration, entries, active: Ref(true), }
+  reg_handle
+}
+
+///|
+fn StoreFuncrefRegistration::append_lazy_entry(
+  self : StoreFuncrefRegistration,
+  store_addr : Int32,
+  func_ptr : Int64,
+) -> Unit {
+  if !self.active.val || store_addr < 0 || func_ptr == 0L {
+    return
+  }
+  let owner = { registration: self.registration, store_addr, func_ptr, }
+  self.entries.push({ store_addr, func_ptr, })
+  match self.registry.store_to_ptr.get(store_addr) {
+    Some(owners) => owners.push(owner)
+    None => self.registry.store_to_ptr.set(store_addr, [owner])
+  }
+  match self.registry.ptr_to_store.get(func_ptr) {
+    Some(owners) => owners.push(owner)
+    None => self.registry.ptr_to_store.set(func_ptr, [owner])
+  }
+  self.registry.publish_functions()
+}
+
+///|
+#cfg(target="native")
+fn StoreFuncrefRegistry::resolve_lazy_ptr(
+  self : StoreFuncrefRegistry,
+  store_addr : Int32,
+) -> Int64? {
+  if self.lookup_ptr(store_addr) is Some(ptr) {
+    return Some(ptr)
+  }
+  // Search newest registrations first to match overriding order.
+  for i = self.lazy_resolvers.length() - 1; i >= 0; i = i - 1 {
+    let ptr = (self.lazy_resolvers[i].resolve)(store_addr)
+    if ptr != 0L {
+      return Some(ptr)
+    }
+  }
+  None
 }
 
 ///|
@@ -100,6 +174,11 @@ pub fn StoreFuncrefRegistration::release(
     return
   }
   self.active.val = false
+  for i = self.registry.lazy_resolvers.length() - 1; i >= 0; i = i - 1 {
+    if self.registry.lazy_resolvers[i].registration == self.registration {
+      self.registry.lazy_resolvers.remove(i) |> ignore
+    }
+  }
   for entry in self.entries {
     let { store_addr, func_ptr, } = entry
     if self.registry.store_to_ptr.get(store_addr) is Some(owners) {
@@ -162,6 +241,10 @@ fn StoreFuncrefRegistry::entries(
 fn StoreFuncrefRegistry::clear(self : StoreFuncrefRegistry) -> Unit {
   self.store_to_ptr.clear()
   self.ptr_to_store.clear()
+  for resolver in self.lazy_resolvers {
+    resolver.resolve |> ignore
+  }
+  self.lazy_resolvers.clear()
   self.publish_functions()
   self.native = None
   self.bindings.close()
@@ -178,11 +261,12 @@ pub fn Store::register_jit_funcrefs(
   self : Store,
   entries : Array[StoreFuncrefEntry],
   release_owner? : () -> Unit,
+  lazy_resolve~ : ((Int32) -> Int64)? = None,
 ) -> StoreFuncrefRegistration {
   if release_owner is Some(release) {
     self.retain_jit_callable_owner(release)
   }
-  let registration = self.funcref_registry.register(entries)
+  let registration = self.funcref_registry.register(entries, lazy_resolve~)
   self.on_instantiation_rollback(fn() { registration.release() })
   registration
 }

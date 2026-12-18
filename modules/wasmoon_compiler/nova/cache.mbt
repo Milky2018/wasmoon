@@ -202,12 +202,16 @@ fn CacheState::merge_locals(self : CacheState, target : Int32) -> Unit {
 }
 
 ///|
-fn CacheState::sync(self : CacheState, keep_locals~ : Bool = false) -> Unit {
+fn CacheState::sync(
+  self : CacheState,
+  keep_locals~ : Bool = false,
+  count~ : Int32 = self.stack.length(),
+) -> Unit {
   if !keep_locals {
     self.merge_locals(0)
     self.dirty = 0
   }
-  for i in 0..<self.stack.length() {
+  for i in 0..<count {
     self.spill(i)
   }
 }
@@ -282,17 +286,12 @@ fn CacheState::binary(self : CacheState, op : Binary, wide : Bool) -> Unit {
     ignore(self.pop())
     self.reserve_result()
   }
-  if rhs is Const(k) && (op is Add || op is Sub) && k >= -4095L && k <= 4095L {
+  if rhs is Const(k) {
     self.read(lhs, dst)
-    self.out.add_immediate(
-      if op is Add {
-        k.to_int()
-      } else {
-        -k.to_int()
-      },
-      wide,
-      dst~,
-    )
+    if !self.out.binary_immediate(op, wide, dst, k) {
+      self.out.imm(1, k)
+      self.out.binary(op, wide, dst~)
+    }
   } else {
     let src = if rhs is Reg(r) &&
       r != dst &&
@@ -324,15 +323,20 @@ fn CacheState::transfer(self : CacheState, base : Int32, n : Int32) -> Unit {
 }
 
 ///|
+fn CacheState::truncate(self : CacheState, base : Int32) -> Unit {
+  while self.stack.length() > base {
+    ignore(self.pop())
+  }
+}
+
+///|
 fn CacheState::restore(
   self : CacheState,
   base : Int32,
   types : Array[@native.ValueType],
 ) -> Unit {
   self.dirty = 0
-  while self.stack.length() > base {
-    ignore(self.pop())
-  }
+  self.truncate(base)
   for ty in types {
     self.push_home(ty)
   }
@@ -346,6 +350,9 @@ fn CacheState::root_result(self : CacheState) -> Unit {
 
 ///|
 fn CacheState::spill_aliases(self : CacheState, dst : Int32) -> Unit {
+  if self.out.checked_local is Some((_, slot, _)) && slot == dst {
+    self.out.checked_local = None
+  }
   // A preceding local.get can still name this home across a local.set.
   for i, loc in self.stack {
     if loc is (Slot(_) | Root(_) | Vector(_)) && loc.slot() == dst {

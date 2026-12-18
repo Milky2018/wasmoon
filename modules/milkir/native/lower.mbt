@@ -1305,6 +1305,25 @@ fn lower_scalar_instruction(
     }
     Some(ShiftImmediate(input, operation, amount)) =>
       (IntShiftImmediate(operation, amount), [input])
+    Some(AddLow32Product(accumulator, left, right, shift)) => {
+      let source = instruction_source(instruction)
+      let product = builder.emit_value(
+        IntMulLow32,
+        demand_values(builder, values, value_types, facts, [left, right]),
+        I64,
+        source,
+      )
+      let base = demand_value(builder, values, value_types, facts, accumulator)
+      values[instruction.results[0].id] = Some(
+        builder.emit_value(
+          IntAddShiftedLeft(shift),
+          [base, product],
+          I64,
+          source,
+        ),
+      )
+      return
+    }
     Some(MultiplyAccumulate(accumulator, left, right, subtract)) =>
       (
         if subtract {

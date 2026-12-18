@@ -10,15 +10,23 @@ import {
 }
 
 // Values
-pub const FORMAT_VERSION : Int32 = 14
+pub const FORMAT_VERSION : Int32 = 15
 
 pub fn decode(Bytes, limits? : DecodeLimits) -> Artifact raise ArtifactDecodeError
 
+pub fn decode_cold_function_diagnostics(Bytes, Int32, Int32, Int32, Array[String], Array[@code_object.SafepointSite], limits? : DecodeLimits) -> (Array[@code_object.SourceSite], Array[@code_object.TrapSite], Array[@code_object.SafepointSite], Array[@code_object.UnwindDirective]) raise ArtifactDecodeError
+
+pub fn decode_cold_source_sites_only(Bytes, Int32, Array[String], limits? : DecodeLimits) -> Array[@code_object.SourceSite] raise ArtifactDecodeError
+
 pub fn decode_mapped(Int64, (Int32, Int32) -> Bytes, limits? : DecodeLimits) -> (Artifact, ImageLayout) raise ArtifactDecodeError
 
-pub fn encode(Artifact) -> Bytes raise ArtifactEncodeError
+pub fn encode(Artifact, module_summary? : ModuleCacheSummary) -> Bytes raise ArtifactEncodeError
 
 pub fn image_layout(Array[FunctionCode]) -> ImageLayout?
+
+pub fn parse_default_wasm_func_symbol(String) -> Int32?
+
+pub fn verify_cold_sources_digest(ImageLayout, (Int32, Int32) -> Bytes) -> Unit raise ArtifactDecodeError
 
 // Errors
 #derive(Eq, @debug.Debug)
@@ -73,6 +81,16 @@ pub(all) enum CodeModel {
 pub fn CodeModel::equal(Self, Self) -> Bool
 pub fn CodeModel::not_equal(Self, Self) -> Bool
 pub fn CodeModel::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub struct ColdFunctionSlice {
+  offset : Int32
+  length : Int32
+  source_count : Int32
+  trap_count : Int32
+  unwind_count : Int32
+}
+pub fn ColdFunctionSlice::ColdFunctionSlice(offset~ : Int32, length~ : Int32, source_count~ : Int32, trap_count~ : Int32, unwind_count~ : Int32) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) struct CompatibilityManifest {
@@ -175,6 +193,12 @@ pub struct ImageLayout {
   veneer_offsets : Array[Array[Int32]]
   size : Int32
   code_bytes : Int32
+  hot_metadata_size : Int32
+  cold_sources_size : Int32
+  cold_sources_digest : Digest?
+  module_summary : ModuleCacheSummary
+  source_files : Array[String]
+  cold_slices : Array[ColdFunctionSlice]
 }
 pub fn ImageLayout::copy(Self) -> Self
 
@@ -189,6 +213,16 @@ pub(all) struct ImportIdentity {
 pub fn ImportIdentity::equal(Self, Self) -> Bool
 pub fn ImportIdentity::not_equal(Self, Self) -> Bool
 pub fn ImportIdentity::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub struct ModuleCacheSummary {
+  required_wasm_features : Int32
+  compilation_units : Int64
+  max_compilation_depth : Int32
+  uses_continuation_gc_storage : Bool
+}
+pub fn ModuleCacheSummary::ModuleCacheSummary(required_wasm_features? : Int32, compilation_units? : Int64, max_compilation_depth? : Int32, uses_continuation_gc_storage? : Bool) -> Self
+pub fn ModuleCacheSummary::default() -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) struct ModuleIdentity {

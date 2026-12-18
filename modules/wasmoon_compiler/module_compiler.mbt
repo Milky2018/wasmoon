@@ -282,6 +282,74 @@ pub fn build_jit_artifact_manifest(
 }
 
 ///|
+/// Build the lookup manifest for a binary input from its declaration sections
+/// alone without decoding Section-10 function bodies.
+pub fn build_jit_lookup_manifest_from_declarations(
+  decl_mod : @types.Module,
+  source_module : Bytes,
+  opt_level : Int32,
+  actual_memory_max~ : Int32? = None,
+  local_compile_mask~ : Array[Bool]? = None,
+  force_subtype_indirect_check~ : Bool? = None,
+  enable_cancellation~ : Bool = false,
+  nan_canonicalization~ : Bool = false,
+  formbt~ : Bool = false,
+  closed_table~ : Bool = false,
+  identity_namespace~ : String = "wasm-module",
+) -> @artifact.CompatibilityManifest raise JitPipelineError {
+  let subtype_reason = match force_subtype_indirect_check {
+    Some(true) => Some("forced")
+    Some(false) => None
+    None => module_indirect_subtype_check_reason(decl_mod)
+  }
+  let selected = match local_compile_mask {
+    Some(mask) if mask.length() == decl_mod.funcs.length() =>
+      count_true_mask(mask)
+    _ => 0
+  }
+  let effective_compile_mask = if selected > 0 {
+    local_compile_mask.map(m => m.copy())
+  } else {
+    None
+  }
+  let opt_level = normalize_opt_level(opt_level)
+  let features = jit_semantic_feature_bytes(
+    actual_memory_max,
+    subtype_reason is Some(_),
+    effective_compile_mask,
+    formbt~,
+    closed_table~,
+  )
+  let identity = artifact_module_identity(
+    identity_namespace, source_module, features,
+  )
+  let policy = jit_artifact_policy(
+    opt_level,
+    enable_cancellation,
+    nan_canonicalization~,
+  )
+  let host_target = host_native_target()
+  let required_cpu_features = match host_target {
+    AArch64 => {
+      let shared = decl_mod.memories.any(memory => memory.is_shared) ||
+        decl_mod.imports.any(item => item.desc is Memory(m) && m.is_shared)
+      if shared {
+        host_cpu_features()
+      } else {
+        []
+      }
+    }
+    X64 => host_cpu_features()
+  }
+  build_host_artifact_manifest(
+    module_identity=identity,
+    context_shape=context_shape(decl_mod),
+    required_cpu_features~,
+    policy~,
+  )
+}
+
+///|
 /// A validated compilation owns the snapshot used for both cache identity
 /// and lowering. Callers can inspect the manifest before compiling.
 pub struct CompilationPlan {
@@ -489,6 +557,24 @@ fn indexed_function_names(mod_ : @types.Module) -> (Int32) -> String {
 }
 
 ///|
+pub fn build_explicit_jit_function_names(
+  mod_ : @types.Module,
+) -> Map[Int32, String] {
+  let names : Map[Int32, String] = Map([])
+  for index, name in mod_.func_names {
+    if !name.is_empty() {
+      names[index] = name
+    }
+  }
+  for exp in mod_.exports {
+    if exp.desc is Func(idx) && !exp.name.is_empty() && !names.contains(idx) {
+      names[idx] = exp.name
+    }
+  }
+  names
+}
+
+///|
 pub fn build_jit_function_names(mod_ : @types.Module) -> Array[String] {
   let total_funcs = @types.count_func_imports(mod_.imports) +
     mod_.funcs.length()
@@ -518,7 +604,7 @@ pub fn normalize_opt_level(opt_level : Int32) -> Int32 {
 }
 
 ///|
-/// Compile module bytes into a v14 JIT artifact and emit structured progress.
+/// Compile module bytes into a v15 JIT artifact and emit structured progress.
 /// Native builds default to the host. Other builds require an explicit
 /// architecture and use the Linux GNU ABI without optional host features.
 pub fn compile_module(
@@ -625,7 +711,7 @@ fn compile_validated_binary_to_jit(
 }
 
 ///|
-/// Compile a WASM module to a v14 JIT artifact in memory.
+/// Compile a WASM module to a v15 JIT artifact in memory.
 ///
 /// Decoded modules are untrusted at this public seam and are fully validated
 /// before frontend translation. `actual_memory_max` overrides the memory limit
@@ -892,6 +978,43 @@ fn compile_trusted_module_to_jit(
 }
 
 ///|
+priv struct ProductLeaves {
+  pending : Set[Int32]
+  templates : Map[Int32, @milkir.Function]
+}
+
+///|
+// Limb multiplication often exceeds the raw scalar leaf limit. Index
+// plausible bodies once, but only translate them on a direct call.
+fn ProductLeaves::collect(
+  module_ : @types.Module,
+  imports : Int32,
+  level : Int32,
+) -> ProductLeaves {
+  let pending = Set([])
+  if level >= 2 {
+    for i, code in module_.codes {
+      guard code.locals.length() <= 8 &&
+        code.body.length() <= 96 &&
+        code.body is [.., I64Store(_, _, _)] &&
+        code.body.any(op => op is (I64Mul | I64MulWideU)) &&
+        !code.body.any(op => {
+          op is (Block(_, _) | Loop(_, _) | If(_, _, _) | TryTable(_, _, _))
+        }) else {
+        continue
+      }
+      let ty = module_.validated_func_type_at(module_.funcs[i])
+      if ty.results.is_empty() &&
+        ty.params.all(p => p is (I32 | I64)) &&
+        @wasm_frontend.independent_scalar_body(code, ty, false) {
+        pending.insert(imports + i)
+      }
+    }
+  }
+  { pending, templates: Map([]), }
+}
+
+///|
 pub fn CompilationPlan::compile(
   self : CompilationPlan,
   preparation_us~ : Int64,
@@ -939,7 +1062,7 @@ pub fn CompilationPlan::compile(
       log_debug("JIT: indirect-call exact mode enabled (canonical type ids)")
     }
   }
-  let (translation_ctx, wasm_validation_context) = if promotion
+  let (translation_ctx, wasm_validation_context, products) = if promotion
     is Some((_, nova, _)) &&
     nova.frontend is Some(frontend) {
     frontend
@@ -952,7 +1075,8 @@ pub fn CompilationPlan::compile(
       ),
       memory_max_override=actual_memory_max,
     )
-    let frontend = (ctx, @wasm_frontend.wasm_validation_context(ctx))
+    let products = ProductLeaves::collect(mod_, num_imports, opt_level)
+    let frontend = (ctx, @wasm_frontend.wasm_validation_context(ctx), products)
     if promotion is Some((_, nova, _)) {
       nova.frontend = Some(frontend)
     }
@@ -966,7 +1090,7 @@ pub fn CompilationPlan::compile(
   let scalar_callees = if manifest.policy.call_binding is DirectBody &&
     (opt_level >= 2 || formbt) {
     // Private table specialization can inline a target with no direct callers.
-    translation_ctx.scalar_callees(
+    let leaves = translation_ctx.scalar_callees(
       mod_,
       local_compile_mask?=if immutable_tables.is_empty() {
         compile_mask
@@ -976,11 +1100,49 @@ pub fn CompilationPlan::compile(
       instruction_sources~,
       include_void_leaves=formbt && opt_level >= 2,
     )
+    if nan_canonicalization {
+      leaves.values().each(@optimize.canonicalize_nans)
+    }
+    leaves
   } else {
-    Map([])
+    products.templates
   }
-  if nan_canonicalization {
-    scalar_callees.values().each(@optimize.canonicalize_nans)
+  fn prepare_products(caller : @milkir.Function) -> Unit {
+    for block in caller.blocks {
+      for id in block.instruction_ids() {
+        guard caller.instruction_at(id).opcode is Ext(ext, _) &&
+          @wasm_milkir.decode(ext) is Some(WasmCall(index)) &&
+          products.pending.contains(index) else {
+          continue
+        }
+        products.pending.remove(index)
+        let i = index - num_imports
+        let code = mod_.codes[i]
+        let body = @wasm_frontend.translate_function_body(
+          translation_ctx,
+          "product_\{index}",
+          mod_.validated_func_type_at(mod_.funcs[i]),
+          code.locals,
+          code.body,
+          instruction_sources=instruction_sources.get(i).unwrap_or([]),
+        )
+        if nan_canonicalization {
+          @optimize.canonicalize_nans(body)
+        }
+        @optimize.optimize_with_level(body, O2) |> ignore
+        if body.blocks is [leaf] &&
+          leaf
+          .instruction_ids()
+          .any(j => {
+            body.instruction_at(j).opcode is Scalar(IntBinary(UnsignedMulHigh))
+          }) {
+          scalar_callees[index] = body
+        }
+        if products.pending.is_empty() {
+          return
+        }
+      }
+    }
   }
   let mut compiled_count = 0
   let imports : Array[@artifact.ImportIdentity] = []
@@ -1068,7 +1230,8 @@ pub fn CompilationPlan::compile(
     let function_preparation_us = function_preparation_tick.map(
       @perf.elapsed_us,
     )
-    let ir_func = if !closed_table &&
+    let ir_func = if promotion is None &&
+      !closed_table &&
       !dump_on_trap &&
       diagnostics is None &&
       order is None &&
@@ -1119,6 +1282,9 @@ pub fn CompilationPlan::compile(
         @perf.record_compile_subphase_us("frontend_translation", duration_us)
       }
       @perf.install_milkir_metrics_sink()
+    }
+    if !products.pending.is_empty() {
+      prepare_products(ir_func)
     }
     let _ = @wasm_optimize.optimize_with_level(
       ir_func,

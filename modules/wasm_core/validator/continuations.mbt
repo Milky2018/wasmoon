@@ -219,9 +219,12 @@ fn validate_continuation_instruction(
     | ResumeThrow(_, _, _)
     | ResumeThrowRef(_, _)
     | Switch(_, _) =>
-      if !ctx.stack_switching {
-        raise DisabledFeature("stack-switching", None)
-      }
+      require_feature(
+        ctx.stack_switching,
+        "stack-switching",
+        used=Some(ctx.used_features),
+        bit=FEATURE_BIT_STACK_SWITCHING,
+      )
     _ => return false
   }
   match instruction {

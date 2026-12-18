@@ -180,11 +180,13 @@ fn JITModule::publish_entry(
     end: body.code_address() + body.code_size().to_int64(),
     func_idx: index,
   })
-  if ordinal == 0 {
-    self.functions[index] = {
-      ..self.functions[index],
+  self.cached_code_ranges = None
+  if ordinal == 0 && self.func_store.get(index) is Some(current) {
+    self.func_store.overrides[index] = {
+      ..current,
       code_size: body.code_size(),
       source_ranges: sources,
+      lazy_sources: None,
     }
   }
   let ranges = self.native_code_ranges()

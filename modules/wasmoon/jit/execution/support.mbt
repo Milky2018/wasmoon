@@ -253,11 +253,26 @@ fn register_pending_funcrefs(
 ) -> FuncrefRegistration raise @runtime.RuntimeError {
   store.check_instance(instance)
   let entries : Array[@runtime.StoreFuncrefEntry] = []
+  let mut has_lazy_candidates = false
   for i, store_addr in instance.func_addrs {
     let func_ptr = jit_module.get_func_ptr(i)
-    if store_addr >= 0 && func_ptr != 0L {
-      entries.push(StoreFuncrefEntry(store_addr~, func_ptr~))
+    if store_addr >= 0 {
+      if func_ptr != 0L {
+        entries.push(StoreFuncrefEntry(store_addr~, func_ptr~))
+      } else {
+        has_lazy_candidates = true
+      }
     }
+  }
+  let lazy_resolve : ((Int32) -> Int64)? = if !has_lazy_candidates {
+    None
+  } else {
+    Some(fn(target_store_addr) {
+      match store_addr_to_module_func_idx(target_store_addr, instance) {
+        Some(func_idx) => jit_module.ensure_callable_ptr(func_idx)
+        None => 0L
+      }
+    })
   }
   jit_module.set_exception_arena(store.native_execution.exceptions())
   for tag in 0..<store.counts().tags {
@@ -277,7 +292,7 @@ fn register_pending_funcrefs(
     )
   }
   store.check_instance(instance)
-  { lease: store.register_jit_funcrefs(entries), }
+  { lease: store.register_jit_funcrefs(entries, lazy_resolve~), }
 }
 
 ///|
@@ -476,6 +491,65 @@ pub fn init_bulk_segments(
 }
 
 ///|
+fn assemble_readonly_func_signatures(
+  imports : ArrayView[@types.Import],
+  funcs : ArrayView[Int32],
+  type_count : Int32,
+  type_at : (Int32) -> @types.FuncType,
+) -> FixedArray[@types.FuncType] {
+  let mut num_imports = 0
+  for imp in imports {
+    if imp.desc is Func(_) {
+      num_imports += 1
+    }
+  }
+  let total_funcs = num_imports + funcs.length()
+  let signatures = FixedArray::make(total_funcs, @types.FuncType([], []))
+  let mut func_import_idx = 0
+  for imp in imports {
+    if imp.desc is Func(type_idx) {
+      if func_import_idx < total_funcs && type_idx >= 0 && type_idx < type_count {
+        signatures[func_import_idx] = type_at(type_idx)
+      }
+      func_import_idx += 1
+    }
+  }
+  for i, type_idx in funcs {
+    let func_idx = num_imports + i
+    if type_idx >= 0 && type_idx < type_count {
+      signatures[func_idx] = type_at(type_idx)
+    }
+  }
+  signatures
+}
+
+///|
+/// Build borrowed `FuncType` signatures for zero-copy `JITModule` loading.
+pub fn build_readonly_func_signatures(
+  mod_ : @types.Module,
+) -> FixedArray[@types.FuncType] {
+  assemble_readonly_func_signatures(
+    mod_.imports[:],
+    mod_.funcs[:],
+    mod_.types.length(),
+    type_idx => mod_.validated_func_type_at(type_idx),
+  )
+}
+
+///|
+/// Build borrowed `FuncType` signatures directly from `ValidatedModule`.
+pub fn build_validated_readonly_func_signatures(
+  validated : @validator.ValidatedModule,
+) -> FixedArray[@types.FuncType] {
+  assemble_readonly_func_signatures(
+    validated.imports()[:],
+    validated.funcs()[:],
+    validated.types().length(),
+    type_idx => validated.validated_func_type_at(type_idx),
+  )
+}
+
+///|
 /// Build func_signatures array for JIT module loading
 /// Returns Array[(param_types, result_types)] for each function
 pub fn build_func_signatures(
@@ -633,7 +707,8 @@ fn encode_store_funcref_for_jit(
 ) -> Int64 {
   match value {
     Null => NULL_REF
-    FuncRef(store_addr) =>
+    FuncRef(store_addr) => {
+      store.ensure_native_funcref_registered(store_addr)
       if jit_module.has_callable_metadata() {
         @wasmoon_jit.encode_store_funcref(store_addr)
       } else {
@@ -649,6 +724,7 @@ fn encode_store_funcref_for_jit(
             }
         }
       }
+    }
     _ => NULL_REF
   }
 }

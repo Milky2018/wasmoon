@@ -12,6 +12,8 @@ pub fn build(@disasm.Architecture, Array[Byte], inline_data? : Array[@disasm.Inl
 
 pub fn verify_range(@disasm.Architecture, Int32, (Int32) -> UInt32, relocations~ : Array[Relocation], sources~ : Array[SourceSite], traps~ : Array[TrapSite], safepoints~ : Array[SafepointSite], unwind~ : Array[UnwindDirective]) -> Unit raise CodeObjectVerifyError
 
+pub fn verify_sources(@disasm.Architecture, Int32, Array[SourceSite]) -> Unit raise CodeObjectVerifyError
+
 // Errors
 #derive(Eq, @debug.Debug)
 pub suberror CodeObjectVerifyError {
