@@ -1352,6 +1352,7 @@ fn encode_element_expressions(
 ///|
 /// Size in bytes of the canonical binary body, including locals and the
 /// terminating end instruction, excluding the section's length prefix.
+/// For text input, call `resolve_block_types` on the module first.
 pub fn encoded_body_size(code : @types.FunctionCode) -> Int32 {
   encode_body(code).length()
 }

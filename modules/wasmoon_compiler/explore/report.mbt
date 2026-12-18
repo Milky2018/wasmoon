@@ -36,6 +36,7 @@ priv struct FunctionReport {
 /// A single compilation. CLI filters select snapshots without changing the JIT plan.
 pub struct Report {
   priv module_ : @types.Module
+  priv binary_bodies : Array[@types.FunctionCode]
   priv path : String
   priv stages : Array[(String, String)]
   priv html : Bool
@@ -95,6 +96,13 @@ pub fn Report::Report(
   }
   {
     module_,
+    // Keep the original WAT for rendering, but measure its bodies with
+    // module-wide signature indices, independent of source annotations.
+    binary_bodies: if html || stages.is_empty() {
+      @encoder.resolve_block_types(module_).codes
+    } else {
+      module_.codes
+    },
     path,
     html,
     sources,
@@ -227,7 +235,7 @@ fn Report::record(
     native,
     error,
     wasm_size: if self.html || self.stages.is_empty() {
-      @encoder.encoded_body_size(self.module_.codes[body_index])
+      @encoder.encoded_body_size(self.binary_bodies[body_index])
     } else {
       0
     },
