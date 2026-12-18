@@ -48,8 +48,10 @@ distance from its loop header plus 20. A return or tail call costs the byte
 offset in the body plus 1,020, including a 1,000-unit call allowance. The
 compiler caps each debit at `max(1, initial_budget / 4)`. The counter stops at zero.
 
-The first promotion builds the module's MilkIR translation and validation
-contexts. Later promotions reuse them and compile only the selected body.
+The first promotion builds the module's MilkIR contexts and indexes potential
+wide multiplication helpers. On a direct call, the optimizer simplifies the
+candidate once and caches the resulting inline template for later promotions.
+Only the selected function gets a new native entry.
 
 <!-- TODO(OSR): Define live-value and frame transfer at loop headers. -->
 

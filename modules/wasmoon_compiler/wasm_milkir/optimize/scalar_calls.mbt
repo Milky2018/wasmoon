@@ -1,6 +1,7 @@
 ///|
 priv enum LeafKind {
   ScalarLeafBody
+  WideProduct
   LoopLoad(simple~ : Bool, accessor~ : Bool)
   Accessor
   IndirectWrapper(needs_store~ : Bool)
@@ -25,7 +26,7 @@ fn classify_leaf(
     return None
   }
   let returns_void = results.is_empty()
-  let mut accessor = expand_accessors &&
+  let mut accessor = (expand_accessors || returns_void) &&
     env.ty == I64 &&
     args.all(p => p.1 is (I32 | I64 | F32 | F64)) &&
     (
@@ -44,6 +45,8 @@ fn classify_leaf(
   let mut needs_store = true
   let mut cost = 0
   let mut accesses = 0
+  let mut product_stores = 0
+  let mut high_product = false
   let mut references_heap = false
   for id in block.instruction_ids() {
     let inst = function.instruction_by_id(id).unwrap()
@@ -57,6 +60,10 @@ fn classify_leaf(
       }
       Scalar(Convert(FloatToSignedInt | FloatToUnsignedInt)) => {
         accessor = false
+        1
+      }
+      Scalar(IntBinary(UnsignedMulHigh)) => {
+        high_product = true
         1
       }
       Scalar(_) => 1
@@ -76,6 +83,9 @@ fn classify_leaf(
       Memory(Store(_) | StoreAt(_, _) | StoreNarrow(_) | StoreNarrowAt(_, _)) if returns_void &&
         accessor => {
         accesses += 1
+        if inst.opcode is Memory(Store(I64) | StoreAt(I64, _)) {
+          product_stores += 1
+        }
         3
       }
       GlobalValue(g) if function.global_value_data(g)
@@ -124,6 +134,13 @@ fn classify_leaf(
       return None
     }
   }
+  if accessor &&
+    references_heap &&
+    high_product &&
+    product_stores == 2 &&
+    block.instruction_count() <= 12 {
+    return Some((cost, WideProduct))
+  }
   if indirect > 0 {
     return if accessor &&
       indirect <= 2 &&
@@ -149,7 +166,8 @@ fn classify_leaf(
   }
   // Expanded leaves may perform up to two ordered memory accesses. A void
   // leaf with no accesses may still carry a semantic entry poll.
-  if accessor &&
+  if expand_accessors &&
+    accessor &&
     references_heap == (accesses > 0) &&
     (returns_void || accesses > 0) {
     Some((cost.max(1), Accessor))
@@ -203,12 +221,13 @@ fn inline_leaf_calls(
   budget : Ref[Int32],
   sites? : Set[Int32],
   fresh_sites? : Set[Int32],
+  product_limit~ : Int32 = 0,
 ) -> Bool raise @milkir.VerifyError {
-  let has_memory_leaf = templates
+  let needs_loop_sizes = templates
     .values()
-    .any(leaf => !(leaf.kind is ScalarLeafBody))
+    .any(leaf => !(leaf.kind is (ScalarLeafBody | WideProduct)))
   let smallest_loop : Map[Int32, Int32] = Map([])
-  if has_memory_leaf {
+  if needs_loop_sizes {
     for loop_ in @milkir.CFG::build(function).find_loops() {
       let size = loop_.blocks.length()
       if !expand_accessors && size > SMALL_INLINE_LOOP_BLOCK_LIMIT {
@@ -220,6 +239,7 @@ fn inline_leaf_calls(
     }
   }
   let initial_budget = budget.val
+  let mut products_left = product_limit
   let mut inlined_memory = false
   let deferred : Array[@milkir.Block] = []
   fn inline_block(block : @milkir.Block, admit : (LeafKind) -> Bool) -> Unit {
@@ -236,7 +256,11 @@ fn inline_leaf_calls(
         !(sites is Some(eligible) && !eligible.contains(id)) &&
         templates.get(index) is Some({ body: callee, cost, kind, }) &&
         admit(kind) &&
-        cost <= budget.val &&
+        (if kind is WideProduct {
+          products_left > 0
+        } else {
+          cost <= budget.val
+        }) &&
         // A loaded closure slot needs a preceding store for local forwarding.
         (has_slot_store || !(kind is IndirectWrapper(needs_store=true))) &&
         (match (inst.results, callee.results) {
@@ -323,7 +347,11 @@ fn inline_leaf_calls(
               values[result.id] = results[i]
             }
           }
-          budget.val -= cost
+          if kind is WideProduct {
+            products_left -= 1
+          } else {
+            budget.val -= cost
+          }
           inlined_memory = inlined_memory || !(kind is ScalarLeafBody)
           if body.terminator is Some(Return([returned])) {
             inst.args.clear()
@@ -344,7 +372,7 @@ fn inline_leaf_calls(
       loop_size <= SMALL_INLINE_LOOP_BLOCK_LIMIT
     inline_block(block, kind => {
       match kind {
-        ScalarLeafBody => true
+        ScalarLeafBody | WideProduct => true
         LoopLoad(simple~, ..) => in_small_loop && (!inlined_memory || simple)
         Accessor | IndirectWrapper(..) => false
       }
@@ -384,5 +412,5 @@ fn inline_leaf_calls(
   if inlined_memory {
     @wasm_milkir.verify_function_with_context(function, context)
   }
-  budget.val < initial_budget
+  inlined_memory || budget.val < initial_budget
 }
