@@ -96,15 +96,6 @@ pub extern "c" fn finalize_exec_managed(
 ) -> Int32 = "wasmoon_jit_finalize_exec_managed"
 
 ///|
-#borrow(self, offsets)
-pub extern "c" fn ExecCodeHandle::retarget_nova_calls(
-  self : ExecCodeHandle,
-  offsets : FixedArray[Int32],
-  stub : Int64,
-  body : Int64,
-) -> Unit = "wasmoon_retarget_nova_calls"
-
-///|
 #borrow(exec_code)
 pub extern "c" fn release_exec_managed(exec_code : ExecCodeHandle) -> Int32 = "wasmoon_jit_release_exec_managed"
 

@@ -245,23 +245,6 @@ pub fn InstalledCode::entry_address(
 }
 
 ///|
-/// Retarget direct branches in a private, single-function Nova installation.
-/// The Store must be parked on its owner thread. Keep the original link
-/// metadata intact, including for branches that still need a veneer.
-pub fn InstalledCode::retarget_nova_calls(
-  self : InstalledCode,
-  offsets : FixedArray[Int32],
-  stub : Int64,
-  body : Int64,
-) -> Unit {
-  if self.executable_code is [code] &&
-    self.functions is [f] &&
-    f.code_address == code.ptr() {
-    code.0.retarget_nova_calls(offsets, stub, body)
-  }
-}
-
-///|
 /// Release every executable mapping owned by this installation.
 ///
 /// The embedding must ensure that no invocation or continuation can still

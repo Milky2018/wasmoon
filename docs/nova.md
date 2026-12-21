@@ -49,11 +49,10 @@ distance from its loop header plus 20. A return or tail call costs the byte
 offset in the body plus 1,020, including a 1,000-unit call allowance. The
 compiler caps each debit at `max(1, initial_budget / 4)`. The counter stops at zero.
 
-The first promotion builds the module's MilkIR contexts and indexes scalar
-leaves and wide multiplication helpers. The compiler translates referenced
-candidates on demand and caches their inline templates. Private OSR bodies
-exclude allocating templates. Only the selected function gets a new native
-entry.
+The first promotion builds the module's MilkIR contexts and indexes potential
+wide multiplication helpers. On a direct call, the optimizer simplifies the
+candidate once and caches the resulting inline template for later promotions.
+Only the selected function gets a new native entry.
 
 ### On-stack replacement
 
@@ -187,26 +186,11 @@ dispatcher restores the instance and checks the target and budget.
 The installer resolves the stubs' symbolic addresses. Both tiers load
 the budget and target arrays through VMContext, which retains their storage.
 
-Each local target slot starts at the stable entry and switches to the final
-body on promotion, or on first publication in baseline-only mode. Baseline
-callers load mutable slots inline. A final body can call itself directly.
-Recursive calls from private OSR code always use the ordinary target slot.
-
-Optimized callers, including OSR continuations, link calls and tail calls to
-the final body when available. Otherwise they branch to the stable entry.
-The [entry table](../modules/wasmoon_jit/nova.mbt) groups those relocation
-offsets by callee and caller. Publishing the ordinary final body redirects
-the recorded branches once. Publishing a private continuation leaves them
-alone.
-
-The resolver runs on the Store's owner thread while guest execution is
-parked. The [patcher](../modules/wasmoon_jit/native/ffi/exec_mem.c) checks
-the original branch and target, updates only the displacement, restores
-execute permissions and synchronizes the instruction cache before resuming.
-Return addresses, stack maps and code ranges stay valid. Veneers, out-of-range
-destinations and pages that cannot be opened for writing retain the stable
-entry. This operation is limited to private Nova images. Shared compiled
-artifacts and callable stubs stay immutable.
+Local calls and tail calls use a separate target array. Each slot starts
+at the stable entry and switches to the final body on promotion, or on
+first publication in baseline-only mode. Callers compiled before that
+switch load the slot inline. Later callers link directly to the body,
+as do recursive calls inside a final body. Published code stays immutable.
 
 1. The resolver preserves arguments, return area and VMContext. Allow one
    compilation in flight per function.

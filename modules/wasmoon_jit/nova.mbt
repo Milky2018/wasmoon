@@ -26,7 +26,6 @@ pub struct NativeEntryTable {
   priv first : Int32
   priv cells : FixedArray[Int64]
   priv targets : FixedArray[Int64]
-  priv callers : Map[Int32, Array[(InstalledCode, FixedArray[Int32])]]
   priv runtime : RuntimeSymbolResolver
   priv bridge : InstalledTrampoline
   priv slow : InstalledTrampoline
@@ -67,7 +66,6 @@ pub fn NativeEntryTable::new(
     first,
     cells,
     targets: FixedArray::make(count, 0L),
-    callers: Map([]),
     bridge,
     slow,
     arm,
@@ -88,9 +86,8 @@ fn NativeEntryTable::bind(
 }
 
 ///|
-/// Baseline callers follow mutable slots. Optimized callers link directly to
-/// either the stable stub or the final entry. OSR recursion keeps its slot
-/// because the private continuation has a different signature.
+/// Keep an unresolved edge mutable even if the caller reaches its final
+/// tier first. A final recursive edge can bind to the image being installed.
 pub fn NativeEntryTable::install(
   self : NativeEntryTable,
   compiler : @compiler.NovaCompiler,
@@ -113,7 +110,6 @@ pub fn NativeEntryTable::install(
     optimize~,
     osr_ordinal~,
     mutable_callee=Some(fn(i) {
-      !optimize &&
       i >= self.first &&
       !(i == index && budget is None) &&
       self.cells[2 * i + 1] >= 0L
@@ -125,6 +121,8 @@ pub fn NativeEntryTable::install(
   let compatibility = jit_artifact_compatibility(artifact.manifest)
   compatibility.runtime_symbols.push(ExternalSymbol("nova.bridge"))
   let loaded = @artifact_loader.verify_artifact(artifact, compatibility)
+  // Only imports and final bodies have symbolic edges. Mutable callees
+  // use slots, so no cached binding can go stale after a promotion.
   let runtime = self.runtime
   for imp in artifact.imports {
     runtime.add_symbol(imp.symbol.name, self.targets[imp.function_index])
@@ -138,29 +136,7 @@ pub fn NativeEntryTable::install(
     },
     code_quota~,
   )
-  let image = installer.install(loaded)
-  if optimize && !artifact.imports.is_empty() {
-    // Group by callee so promotion requires one write window per caller.
-    let sites : Map[Int32, Array[Int32]] = Map([])
-    for r in artifact.functions[0].relocations {
-      guard r.kind is (AArch64Call26 | AArch64Jump26 | X64PcRelative32) &&
-        r.addend == 0L &&
-        r.target is Code(symbol) &&
-        @artifact.parse_default_wasm_func_symbol(symbol.name) is Some(i) &&
-        i >= self.first &&
-        i != index &&
-        self.cells[2 * i + 1] >= 0L else {
-        continue
-      }
-      sites.get_or_init(i, () => []).push(r.offset)
-    }
-    for i, offsets in sites {
-      self.callers
-      .get_or_init(i, () => [])
-      .push((image, FixedArray::from_array(offsets)))
-    }
-  }
-  image
+  installer.install(loaded)
 }
 
 ///|
@@ -198,20 +174,12 @@ pub fn NativeEntryTable::publish(
   self.cells[2 * index] = body
   self.cells[2 * index + 1] = budget
   if budget < 0L {
-    let stub = self.targets[index]
     self.targets[index] = body
-    if self.callers.get(index) is Some(callers) {
-      self.callers.remove(index)
-      for (caller, offsets) in callers {
-        caller.retarget_nova_calls(offsets, stub, body)
-      }
-    }
   }
 }
 
 ///|
 pub fn NativeEntryTable::release(self : NativeEntryTable) -> Unit {
-  self.callers.clear()
   self.slow.release()
   self.bridge.release()
 }

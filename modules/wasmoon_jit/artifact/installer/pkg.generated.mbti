@@ -38,7 +38,6 @@ pub fn InstalledCode::functions(Self) -> Array[InstalledFunction]
 pub fn InstalledCode::functions_view(Self) -> ArrayView[InstalledFunction]
 pub fn InstalledCode::imports(Self) -> Array[InstalledImport]
 pub fn InstalledCode::release(Self) -> Unit
-pub fn InstalledCode::retarget_nova_calls(Self, FixedArray[Int32], Int64, Int64) -> Unit
 
 type InstalledFunction
 pub fn InstalledFunction::code_address(Self) -> Int64
