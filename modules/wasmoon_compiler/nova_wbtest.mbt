@@ -152,6 +152,29 @@ test "Nova updates cached integer results in place on both targets" {
 }
 
 ///|
+test "Nova consumes a tee result without reloading its frame slot" {
+  let source =
+    #|(module (func (param i32) (result i32) (local i32 i32 i32 i32 i32)
+    #|  i32.const 3 local.set 0
+    #|  local.get 0 i32.const 5 i32.shl
+    #|  local.tee 5 i32.const 7 i32.add))
+  let validated = @validator.ValidatedModule::new(@core_wat.parse(source))
+  for target in [NativeTarget::AArch64, X64] {
+    let body = NovaCompiler::prepare(validated, target).compile_function(0)
+    let add = body.sources.iter().find_first(s => s.source.line == 8).unwrap()
+    assert_eq(add.length, 4)
+    if target is AArch64 {
+      // The shift reads the cached local without first copying it.
+      let shift = body.sources
+        .iter()
+        .find_first(s => s.source.line == 5)
+        .unwrap()
+      assert_eq(shift.length, 4)
+    }
+  }
+}
+
+///|
 test "Nova passes cached integers directly and uses single immediate instructions" {
   let source =
     #|(module

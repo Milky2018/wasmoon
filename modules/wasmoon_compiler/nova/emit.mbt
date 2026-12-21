@@ -457,8 +457,8 @@ fn Compiler::emit(self : Compiler, op : @types.Instruction) -> Unit raise Error 
     F32Store(m, _, k) => cache.access(self.ctx, m, k, 4, store=true)
     F64Store(m, _, k) => cache.access(self.ctx, m, k, 8, store=true)
     I32Eqz | I64Eqz => {
-      cache.take(0)
-      out.test_zero(0, wide=op is I64Eqz)
+      let reg = cache.read_reg(cache.pop(), 0)
+      out.test_zero(reg, wide=op is I64Eqz)
       self.condition_result(RawEq)
     }
     I32Add | I32Sub =>

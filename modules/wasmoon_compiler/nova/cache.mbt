@@ -108,7 +108,12 @@ fn CacheState::read(self : CacheState, loc : Location, dst : Int32) -> Unit {
       } else {
         self.out.x.x86_emit_movd_r32_xmm(dst, r)
       }
-    Slot(i) if self.cached(i) => self.out.mov(dst, self.local_reg(i))
+    Slot(i) if self.cached(i) => {
+      let src = self.local_reg(i)
+      if src != dst {
+        self.out.mov(dst, src)
+      }
+    }
     Slot(i) | Root(i) => self.out.load(dst, self.out.sp, i * 8)
     Vector(i) => self.out.vector_slot(dst, i * 8, false)
   }
@@ -244,9 +249,16 @@ fn CacheState::write_local(
   index : Int32,
   keep : Bool,
 ) -> Unit {
-  let value = self.pop()
   let target = self.locals[index + 1]
   let dst = target.slot()
+  // An uncached local needs a store, but local.tee can leave its result
+  // in the original operand register, with the same owner and home.
+  if keep && !self.can_cache(dst) && self.stack.last() is Some(Reg(r)) {
+    self.spill_aliases(dst)
+    self.out.store(r, dst * 8)
+    return
+  }
+  let value = self.pop()
   self.spill_aliases(dst)
   if target is Slot(_) && self.can_cache(dst) {
     self.read(value, self.local_reg(dst))
@@ -275,8 +287,7 @@ fn CacheState::binary(self : CacheState, op : Binary, wide : Bool) -> Unit {
     self.result()
     return
   }
-  // A cached left operand already owns the result slot. Otherwise the
-  // destination may reuse the right register, so read the right side first.
+  // A register on the operand stack already owns the result slot.
   let lhs = self.stack[self.stack.length() - 1]
   let dst = if lhs is Reg(r) {
     r
@@ -285,16 +296,32 @@ fn CacheState::binary(self : CacheState, op : Binary, wide : Bool) -> Unit {
     self.reserve_result()
   }
   if rhs is Const(k) {
-    self.read(lhs, dst)
-    if !self.out.binary_immediate(op, wide, dst, k) {
-      self.out.imm(1, k)
-      self.out.binary(op, wide, dst~)
+    let left = if self.out.arm {
+      self.read_reg(lhs, dst)
+    } else {
+      self.read(lhs, dst)
+      dst
     }
+    if !self.out.binary_immediate(op, wide, dst, left, k) {
+      self.out.imm(1, k)
+      self.out.binary(op, wide, dst~, left~)
+    }
+  } else if self.out.arm {
+    // The destination may alias the right operand. Use distinct scratch
+    // registers for uncached inputs. ROL negates its count in place.
+    let left = self.read_reg(lhs, 0)
+    let src = if op is Rol {
+      self.read(rhs, 1)
+      1
+    } else {
+      self.read_reg(rhs, 1)
+    }
+    self.out.binary(op, wide, dst~, left~, src~)
   } else {
-    let src = if rhs is Reg(r) &&
-      r != dst &&
-      (self.out.arm || op is (Add | Sub | Mul | And | Or | Xor)) {
-      r
+    // x64 overwrites the left input, and shifts require CL.
+    let src = if op is (Add | Sub | Mul | And | Or | Xor) &&
+      !(rhs is Reg(r) && r == dst) {
+      self.read_reg(rhs, 1)
     } else {
       self.read(rhs, 1)
       1
