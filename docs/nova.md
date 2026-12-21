@@ -80,9 +80,11 @@ buffer, bypassing MilkIR, Target VCode and global register allocation.
 
 - [CacheState](../modules/wasmoon_compiler/nova/cache.mbt) tracks constants,
   registers and frame slots. Validated instructions supply operand widths.
-  A write spills any live aliases of the old local. Integer arithmetic can
-  update the left operand in place using seven registers on AArch64 or
-  three on x64. Constant shifts and rotates use masked immediate counts.
+  A write spills live aliases of the old local. A scalar `local.tee` can
+  store a register into a frame slot and keep the register as its result.
+  Integer operands use seven registers on AArch64 and three on x64.
+  AArch64 arithmetic can read cached locals directly into a separate result.
+  Constant shifts and rotates use masked immediate counts.
   Bitwise operations use immediate masks when the target can encode them.
   Both targets cache four floating-point results. Adjacent integer
   comparisons and branches share flags.
@@ -118,9 +120,11 @@ in increasing order preserves live inputs. A false `br_if` skips these moves.
   Host calls use the existing bridges.
 - Check frame limits, preserve integer wrapping, shift masks and
   division traps, and record guest source locations.
-- [Scalar accesses](../modules/wasmoon_compiler/nova/memory.mbt) use the
-  exclusive end minus the access width as the effective address. Nova
-  reloads the base from the current descriptor. For unshared memory32,
+- [Scalar accesses](../modules/wasmoon_compiler/nova/memory.mbt) check the
+  exclusive end. AArch64 caches one unshared memory's base and length in
+  X16 and X17 until a call, control-flow join or scratch register clobber.
+  Zero-offset memory32 operations can index the base directly with the
+  zero-extended address register. For unshared memory32,
   a constant within a defined memory's minimum or a covering check on the
   same local can prove the access safe. Local writes, calls and control
   flow joins invalidate the proof. Memory64 checks both offset overflow

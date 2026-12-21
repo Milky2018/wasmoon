@@ -52,6 +52,38 @@ test "Nova reuses integer operands across spills, shifts and local writes" {
 }
 
 ///|
+test "Nova keeps cached inputs live across destructive and three-register operations" {
+  let wat =
+    #|(module (func (export "run") (param i64 i64) (result i64 i64 i64 i64 i64 i64)
+    #|  local.get 0 i64.const 7 i64.add local.set 0
+    #|  local.get 1 i64.const 3 i64.sub local.set 1
+    #|  local.get 0 local.get 1 i64.rotl
+    #|  local.get 1 local.get 1 i64.rotl
+    #|  local.get 0 i64.const 63 i64.and
+    #|  local.get 0 local.get 1 i64.const 5 i64.shr_u i64.sub
+    #|  local.get 0 local.get 1))
+  inspect(
+    @testsuite.compare_jit_interp(wat, "run", [I64(-44L), I64(70L)], nova=true),
+    content="matched",
+  )
+}
+
+///|
+test "Nova preserves old local aliases and a live tee result across another write" {
+  let wat =
+    #|(module (func (export "run") (result i32 i32 i32) (local i32 i32 i32 i32 i32 i32)
+    #|  i32.const 9 local.set 5
+    #|  local.get 5
+    #|  i32.const 40 i32.const 2 i32.add local.tee 5
+    #|  local.get 5 i32.const 1 i32.add local.set 5
+    #|  local.get 5))
+  inspect(
+    @testsuite.compare_jit_interp(wat, "run", [], nova=true),
+    content="matched",
+  )
+}
+
+///|
 test "Nova masks constant shift counts and preserves logical immediate widths" {
   for ty in ["i32", "i64"] {
     for op in ["shl", "shr_s", "shr_u", "rotl", "rotr", "and", "or", "xor"] {
@@ -202,6 +234,48 @@ test "Nova checks uncovered memory32 ranges after changes to address or control 
     assert_true(
       @testsuite.compare_result_errors_contain(result, "out of bounds"),
     )
+  }
+}
+
+///|
+test "Nova keeps indexed memory32 loads and stores correct across growth and calls" {
+  let wat =
+    #|(module (memory 1 2) (memory 1)
+    #|  (func $grow i32.const 1 memory.grow drop)
+    #|  (func (export "run") (param i64) (result i64 i64 i32 i32) (local i32)
+    #|    local.get 0 i32.wrap_i64 local.tee 1
+    #|    local.get 1 i64.load i64.const -128 i64.add i64.store
+    #|    local.get 1 i64.load8_s
+    #|    local.get 1 i64.load16_s
+    #|    local.get 1 local.get 1 i32.store8 1
+    #|    local.get 1 i32.load8_u 1
+    #|    local.get 1 i32.load drop
+    #|    call $grow
+    #|    local.get 1 i32.const 8 i32.add local.tee 1
+    #|    i32.const 42 i32.store
+    #|    local.get 1 i32.load))
+  inspect(
+    @testsuite.compare_jit_interp(wat, "run", [I64(4295032824L)], nova=true),
+    content="matched",
+  )
+}
+
+///|
+test "Nova reloads memory bounds at control joins and after vector spills" {
+  for
+    setup in [
+      // Only the skipped path loads the descriptor of memory 0.
+      "local.get 0 i32.load 1 drop i32.const 0 if local.get 0 i32.load drop end",
+      // The vector local in slot 3 needs X17 for its unaligned frame address.
+       "local.get 0 i32.load drop v128.const i32x4 1 2 3 4 local.set 2",
+    ] {
+    let wat =
+      $|(module (memory 1) (memory 2)
+      $|  (func (export "run") (param i32) (result i32) (local i32 v128)
+      $|    \{setup}
+      $|    local.get 0 i32.const 65536 i32.add i32.load))
+    let trap = @testsuite.compare_jit_interp(wat, "run", [I32(0)], nova=true)
+    assert_true(@testsuite.compare_result_errors_contain(trap, "out of bounds"))
   }
 }
 

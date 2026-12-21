@@ -11,11 +11,17 @@ fn Asm::indexed_load(self : Asm, base : Int32, index : Int32) -> Unit {
 
 ///|
 /// Fold the memory32 zero extension into the move or frame load.
-fn CacheState::address32(self : CacheState, addr : Location) -> Unit {
+fn CacheState::address32(
+  self : CacheState,
+  addr : Location,
+  reg : Int32,
+) -> Unit {
   let out = self.out
+  if reg >= 0 {
+    out.mov(0, reg, wide=false)
+    return
+  }
   match addr {
-    Reg(r) => out.mov(0, r, wide=false)
-    Slot(i) if self.cached(i) => out.mov(0, self.local_reg(i), wide=false)
     Slot(i) if !out.arm || i < 2048 =>
       if out.arm {
         out.arm_mem(0xb9400000U, 0, out.sp, i * 2)
@@ -40,12 +46,11 @@ fn CacheState::access(
   signed~ : Bool = false,
 ) -> Unit {
   let out = self.out
-  if store {
-    self.take(11)
-  }
+  let value = if store { self.read_reg(self.pop(), 11) } else { -1 }
   let addr = self.pop()
   let end = offset + bytes.to_int64()
-  if ctx.memory64[index] {
+  let mut address_reg = -1
+  let base = if ctx.memory64[index] {
     self.read(addr, 0)
     out.compute_end(true, offset, end)
     out.memory_base(ctx, index, check=true)
@@ -63,25 +68,32 @@ fn CacheState::access(
     }
     out.memory_base(ctx, index, check=!proven)
   } else {
-    self.address32(addr)
-    out.compute_end(false, offset, end)
     // Operand homes can be reused. Only an unchanged local identifies the
     // same address, and a shared memory must still acquire its current length.
-    if addr is Slot(slot) && slot < self.base && !ctx.shared[index] {
+    let check = if addr is Slot(slot) && slot < self.base && !ctx.shared[index] {
       let covered = out.checked_local is Some((m, s, bound)) &&
         m == index &&
         s == slot &&
         end <= bound
-      out.memory_base(ctx, index, check=!covered)
       if !covered {
         out.checked_local = Some((index, slot, end))
       }
+      !covered
     } else {
-      out.memory_base(ctx, index, check=true)
+      true
     }
+    let reg = self.resident_reg(addr)
+    if out.arm && offset == 0L {
+      address_reg = reg
+    }
+    if check || address_reg < 0 {
+      self.address32(addr, reg)
+      out.compute_end(false, offset, end)
+    }
+    out.memory_base(ctx, index, check~)
   }
-  let reg = if store { 11 } else { self.reserve_result() }
-  out.scalar_end(bytes, store, signed, reg)
+  let reg = if store { value } else { self.reserve_result() }
+  out.scalar_end(bytes, store, signed, reg, base, address_reg)
 }
 
 ///|
@@ -97,9 +109,9 @@ fn Asm::checked_address(
     out.mov(0, 0, wide=false)
   }
   out.compute_end(wide, offset, offset + bytes.to_int64())
-  out.memory_base(ctx, index, check=true)
+  let base = out.memory_base(ctx, index, check=true)
   out.add_immediate(-bytes, true)
-  out.binary(Add, true)
+  out.binary(Add, true, src=base)
 }
 
 ///|
@@ -126,14 +138,21 @@ fn Asm::compute_end(
 }
 
 ///|
-/// Register 0 holds the exclusive end. Always reload the base into register 1
-/// from the current descriptor, even when the bounds check is redundant.
+/// Return the base register after checking the exclusive end in register 0.
+/// Shared memories always acquire their current length.
 fn Asm::memory_base(
   out : Asm,
   ctx : Context,
   index : Int32,
   check~ : Bool,
-) -> Unit {
+) -> Int32 {
+  if out.cached_memory == index {
+    if check {
+      out.cmp(0, 17)
+      out.check(RawLs, MemoryOutOfBounds)
+    }
+    return 16
+  }
   out.load(2, out.sp, 0)
   if index == 0 {
     out.load(2, 2, ctx.memory0_offset)
@@ -144,12 +163,15 @@ fn Asm::memory_base(
   let base = @layout.NativeLayoutField::MemoryBase.offset()
   if !check {
     out.load(1, 2, base)
-    return
+    return 1
   }
   let length = @layout.NativeLayoutField::MemoryCurrentLength.offset()
   if out.arm && !ctx.shared[index] && base == 0 && length == 8 {
-    out.a.emit_word(0xa9400841U) // ldp x1, x2, [x2]
-    out.cmp(0, 2)
+    out.a.emit_word(0xa9404450U) // ldp x16, x17, [x2]
+    out.cached_memory = index
+    out.cmp(0, 17)
+    out.check(RawLs, MemoryOutOfBounds)
+    return 16
   } else {
     if out.arm && ctx.shared[index] {
       out.mov(1, 2)
@@ -162,6 +184,7 @@ fn Asm::memory_base(
     out.load(1, 2, base)
   }
   out.check(RawLs, MemoryOutOfBounds)
+  1
 }
 
 ///|
@@ -173,9 +196,10 @@ fn Asm::scalar_end(
   store : Bool,
   signed : Bool,
   reg : Int32,
+  base : Int32,
+  address_reg : Int32,
 ) -> Unit {
   if out.arm {
-    out.binary(Add, true)
     let size = match bytes {
       1 => 0x38000000U
       2 => 0x78000000U
@@ -183,6 +207,20 @@ fn Asm::scalar_end(
       _ => 0xf8000000U
     }
     let op = if store { 0U } else if signed { 0x800000U } else { 0x400000U }
+    if address_reg >= 0 {
+      // [base, Wm, UXTW] uses the original memory32 address even if its
+      // upper bits are dirty. The checked end is only needed by the guard.
+      out.a.emit_word(
+        size |
+        op |
+        0x204800U |
+        (address_reg.reinterpret_as_uint() << 16) |
+        (base.reinterpret_as_uint() << 5) |
+        reg.reinterpret_as_uint(),
+      )
+      return
+    }
+    out.binary(Add, true, src=base)
     let disp = (-bytes & 511).reinterpret_as_uint()
     out.a.emit_word(size | op | (disp << 12) | reg.reinterpret_as_uint())
   } else if store {

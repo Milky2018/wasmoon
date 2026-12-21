@@ -15,14 +15,15 @@ priv enum Binary {
 }
 
 ///|
-/// Division uses fixed scratch registers. Other operations
-/// overwrite the left operand. The right operand is dead after the operation.
+/// Division uses fixed scratch registers. AArch64 can take a separate
+/// left operand. Only a variable rotate-left destroys the right operand.
 fn Asm::binary(
   self : Asm,
   op : Binary,
   wide : Bool,
   dst~ : Int32 = 0,
   src~ : Int32 = 1,
+  left~ : Int32 = dst,
 ) -> Unit {
   if op is Div(signed, rem) {
     self.divide(wide, signed, rem)
@@ -53,7 +54,7 @@ fn Asm::binary(
       opcode |
       (if wide { 0x80000000U } else { 0U }) |
       (rm << 16) |
-      (rd << 5) |
+      (left.reinterpret_as_uint() << 5) |
       rd,
     )
   } else {
@@ -82,6 +83,7 @@ fn Asm::binary_immediate(
   op : Binary,
   wide : Bool,
   dst : Int32,
+  left : Int32,
   k : Int64,
 ) -> Bool {
   match op {
@@ -98,7 +100,7 @@ fn Asm::binary_immediate(
         }
         let count = if op is Rol { -amount & mask } else { amount }
         self.a.emit_word(
-          @a64.encode_shift_immediate(width, shift, count, dst, dst),
+          @a64.encode_shift_immediate(width, shift, count, dst, left),
         )
       } else {
         let width : @x64.GprEncodingWidth = if wide { R64 } else { R32 }
@@ -114,7 +116,7 @@ fn Asm::binary_immediate(
     }
     Add | Sub if k >= -4095L && k <= 4095L => {
       let delta = if op is Add { k.to_int() } else { -k.to_int() }
-      self.add_immediate(delta, wide, dst~)
+      self.add_immediate(delta, wide, dst~, left~)
     }
     And | Or | Xor =>
       if self.arm {
@@ -126,7 +128,9 @@ fn Asm::binary_immediate(
         }
         let bits = k.reinterpret_as_uint64()
         guard @a64.valid_imm_binary(width, logical, bits) else { return false }
-        self.a.emit_word(@a64.encode_imm_binary(width, logical, bits, dst, dst))
+        self.a.emit_word(
+          @a64.encode_imm_binary(width, logical, bits, dst, left),
+        )
       } else {
         // The 64-bit encoding sign-extends imm32.
         guard !wide || k.to_int().to_int64() == k else { return false }
@@ -201,6 +205,7 @@ fn Asm::add_immediate(
   n : Int32,
   wide : Bool,
   dst~ : Int32 = 0,
+  left~ : Int32 = dst,
   flags~ : Bool = false,
 ) -> Unit {
   if self.arm {
@@ -210,7 +215,7 @@ fn Asm::add_immediate(
       (if flags { 0x20000000U } else { 0U }) |
       (if wide { 0x80000000U } else { 0U }) |
       (n.abs().reinterpret_as_uint() << 10) |
-      (dst.reinterpret_as_uint() << 5) |
+      (left.reinterpret_as_uint() << 5) |
       dst.reinterpret_as_uint(),
     )
   } else {
@@ -341,19 +346,17 @@ fn Compiler::counter_update(self : Compiler, subtract : Bool) -> Bool {
 }
 
 ///|
-fn CacheState::compare_reg(
+fn CacheState::read_reg(
   self : CacheState,
   value : Location,
   scratch : Int32,
 ) -> Int32 {
-  match value {
-    Reg(r) => r
-    Slot(i) if self.cached(i) => self.local_reg(i)
-    _ => {
-      self.read(value, scratch)
-      scratch
-    }
+  let reg = self.resident_reg(value)
+  if reg >= 0 {
+    return reg
   }
+  self.read(value, scratch)
+  scratch
 }
 
 ///|
@@ -366,7 +369,7 @@ fn Compiler::compare(
   let out = cache.out
   let rhs = cache.pop()
   let lhs = cache.pop()
-  let left = cache.compare_reg(lhs, 0)
+  let left = cache.read_reg(lhs, 0)
   if rhs is Const(0L) {
     out.test_zero(left, wide~)
   } else if out.arm && rhs is Const(k) && k >= 0L && k <= 4095L {
@@ -378,7 +381,7 @@ fn Compiler::compare(
   } else if !out.arm && rhs is Const(k) && k == k.to_int().to_int64() {
     out.x.x86_emit_gpr_imm(Cmp, if wide { R64 } else { R32 }, left, k.to_int())
   } else {
-    let right = cache.compare_reg(rhs, 1)
+    let right = cache.read_reg(rhs, 1)
     out.cmp(left, right, wide~)
   }
   self.condition_result(cond)
@@ -403,7 +406,7 @@ fn Compiler::condition_result(
 ///|
 fn Compiler::false_condition(self : Compiler) -> @x64.RawCondition {
   guard self.condition is Some(cond) else {
-    let reg = self.cache.compare_reg(self.cache.pop(), 0)
+    let reg = self.cache.read_reg(self.cache.pop(), 0)
     self.cache.out.test_zero(reg)
     return RawEq
   }

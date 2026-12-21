@@ -30,6 +30,7 @@ fn Asm::vector_slot(
     if offset % 16 == 0 {
       self.arm_mem(op, reg, 31, offset / 16)
     } else {
+      self.cached_memory = -1
       self.stack_address(17, offset)
       self.arm_mem(op, reg, 17, 0)
     }
@@ -48,6 +49,7 @@ fn CacheState::vector_result(self : CacheState, reg : Int32) -> Unit {
 
 ///|
 fn Asm::vector_op(self : Asm, op : @lowering.VectorOp) -> Unit raise Error {
+  self.cached_memory = -1
   let emit = match self.encode_vector {
     Some(emit) => emit
     None => {

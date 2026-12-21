@@ -152,6 +152,29 @@ test "Nova updates cached integer results in place on both targets" {
 }
 
 ///|
+test "Nova consumes a tee result without reloading its frame slot" {
+  let source =
+    #|(module (func (param i32) (result i32) (local i32 i32 i32 i32 i32)
+    #|  i32.const 3 local.set 0
+    #|  local.get 0 i32.const 5 i32.shl
+    #|  local.tee 5 i32.const 7 i32.add))
+  let validated = @validator.ValidatedModule::new(@core_wat.parse(source))
+  for target in [NativeTarget::AArch64, X64] {
+    let body = NovaCompiler::prepare(validated, target).compile_function(0)
+    let add = body.sources.iter().find_first(s => s.source.line == 8).unwrap()
+    assert_eq(add.length, 4)
+    if target is AArch64 {
+      // The shift reads the cached local without first copying it.
+      let shift = body.sources
+        .iter()
+        .find_first(s => s.source.line == 5)
+        .unwrap()
+      assert_eq(shift.length, 4)
+    }
+  }
+}
+
+///|
 test "Nova passes cached integers directly and uses single immediate instructions" {
   let source =
     #|(module
@@ -172,6 +195,40 @@ test "Nova passes cached integers directly and uses single immediate instruction
         .find_first(s => s.source.line == line)
         .unwrap()
       assert_eq(op.length, 4)
+    }
+  }
+}
+
+///|
+test "Nova skips a fixed trap and reuses the checked memory32 address" {
+  let source =
+    #|(module (memory 1) (func (param i32)
+    #|  local.get 0 i32.const 1 i32.add local.tee 0
+    #|  local.get 0 i64.load i64.const 1 i64.add i64.store))
+  let validated = @validator.ValidatedModule::new(@core_wat.parse(source))
+  for target in [NativeTarget::AArch64, X64] {
+    let body = NovaCompiler::prepare(validated, target).compile_function(0)
+    let traps = body.traps.filter(t => t.reason is MemoryOutOfBounds)
+    assert_eq(traps.length(), 1)
+    let pc = traps[0].offset
+    if target is AArch64 {
+      // b.ls .+8 skips BRK. The store can use [X16, W3, UXTW] directly.
+      assert_eq(body.code[pc - 4:pc].to_owned(), [0x49, 0, 0, 0x54])
+      for line in [6, 9] {
+        let access = body.sources
+          .iter()
+          .find_first(s => s.source.line == line)
+          .unwrap()
+        if line == 9 {
+          assert_eq(access.length, 4)
+        }
+        // Both LDR and STR must use an unscaled Wm index (UXTW, S = 0).
+        let end = access.offset + access.length
+        assert_eq(body.code[end - 3].to_int() & 0xfc, 0x48)
+      }
+    } else {
+      // jbe +3 skips the trap and its payload.
+      assert_eq(body.code[pc - 2:pc].to_owned(), [0x76, 0x03])
     }
   }
 }
