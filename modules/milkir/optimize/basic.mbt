@@ -426,6 +426,9 @@ fn fold_srem(
       get_const(inst.operands[0], constants),
       get_const(inst.operands[1], constants),
     ) {
+    // MIN % -1 is zero in Wasm, but the host division can overflow.
+    (Some(I32(_)), Some(I32(-1))) => Some(I32(0))
+    (Some(I64(_)), Some(I64(-1L))) => Some(I64(0L))
     (Some(I32(a)), Some(I32(b))) => if b == 0 { None } else { Some(I32(a % b)) }
     (Some(I64(a)), Some(I64(b))) =>
       if b == 0L {

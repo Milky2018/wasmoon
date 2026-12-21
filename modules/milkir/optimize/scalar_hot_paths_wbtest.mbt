@@ -8,6 +8,21 @@ fn contains_scalar_op(f : @milkir.Function, op : @milkir.ScalarOp) -> Bool {
 }
 
 ///|
+test "constant folding handles signed remainder when the quotient overflows" {
+  for ty in ([I32, I64] : Array[@milkir.Type]) {
+    let min = if ty == I32 { -2147483648L } else { -9223372036854775808L }
+    let f = @milkir.FunctionBuilder("minimum_remainder")
+    f.add_result(ty)
+    f.return_([f.srem(f.iconst(ty, min), f.iconst(ty, -1L))])
+    let func = f.finalize()
+    cleanup(func) |> ignore
+    func.verify()
+    assert_false(contains_scalar_op(func, IntBinary(SignedRem)))
+    assert_eq(migration_eval(func, []), 0L)
+  }
+}
+
+///|
 test "complementary dynamic counts rotate modulo operand width" {
   for ty in ([I32, I64] : Array[@milkir.Type]) {
     let width = if ty == I32 { 32L } else { 64L }
