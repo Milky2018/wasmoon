@@ -132,15 +132,18 @@ test "standalone Nova resolves calls without a host callback" {
 test "Nova preserves lazy compilation errors after a suspended host call" {
   let source =
     #|(module (import "env" "wait" (func $wait))
-    $|  (func $unsupported (local \{"i32 ".repeat(4096)}))
-    #|  (func call $wait call $unsupported))
+    #|  (func $unsupported call $large unreachable)
+    #|  (func call $wait call $unsupported)
+    $|  (func $large (result \{"i64 ".repeat(4112)}) unreachable))
   let compiler = @compiler.NovaCompiler::prepare(
     @validator.ValidatedModule::new(@wat.parse(source)),
     @compiler.host_native_target(),
   )
-  let jm = JITModule::load_nova(compiler, [([], []), ([], []), ([], [])], _ => {
-    HostImportFunctionAddr(0)
-  })
+  let jm = JITModule::load_nova(
+    compiler,
+    [([], []), ([], []), ([], []), ([], Array::make(4112, I64))],
+    _ => HostImportFunctionAddr(0),
+  )
   defer jm.close()
   let mut ready = false
   jm.set_hostcall_frame_callback(_ => {
@@ -157,7 +160,7 @@ test "Nova preserves lazy compilation errors after a suspended host call" {
   ready = true
   try continuation.continue_execution() catch {
     JITTrap(BackendFailure, message) =>
-      inspect(message.contains("too many locals"), content="true")
+      inspect(message.contains("stack argument area too large"), content="true")
     e => fail("unexpected failure: \{e}")
   } noraise {
     _ => fail("expected a compilation failure on resume")
@@ -167,13 +170,16 @@ test "Nova preserves lazy compilation errors after a suspended host call" {
 ///|
 test "Nova fibers preserve compiler diagnostics across successive calls" {
   let jm = lazy_module(
-    "(module (func (local \{"i32 ".repeat(4096)})) (func unreachable))",
+    "(module (func call 2 unreachable) (func unreachable) (func (result \{"i64 ".repeat(4112)}) unreachable))",
   )
   defer jm.close()
   for i in [1, 0, 1] {
     try jm.start_continuation_call(jm.get_func(i).unwrap(), []) catch {
       JITTrap(BackendFailure, message) if i == 0 =>
-        inspect(message.contains("too many locals"), content="true")
+        inspect(
+          message.contains("stack argument area too large"),
+          content="true",
+        )
       JITTrap(Unreachable, _) if i == 1 => ()
       e => fail("unexpected failure: \{e}")
     } noraise {
@@ -433,13 +439,16 @@ test "Nova handles target and budget offsets beyond the AArch64 load immediate" 
 ///|
 test "Nova standalone calls distinguish compilation failures from guest traps" {
   let jm = lazy_module(
-    "(module (func (local \{"i32 ".repeat(4096)})) (func unreachable))",
+    "(module (func call 2 unreachable) (func unreachable) (func (result \{"i64 ".repeat(4112)}) unreachable))",
   )
   defer jm.close()
   for i in 0..<2 {
     try jm.call_with_context(jm.get_func(i).unwrap(), []) catch {
       JITTrap(BackendFailure, message) if i == 0 =>
-        inspect(message.contains("too many locals"), content="true")
+        inspect(
+          message.contains("stack argument area too large"),
+          content="true",
+        )
       JITTrap(Unreachable, _) if i == 1 => ()
       e => fail("unexpected trap: \{e}")
     } noraise {

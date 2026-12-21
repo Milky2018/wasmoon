@@ -134,10 +134,7 @@ fn CacheState::enter(self : CacheState, plan : @abi.InternalCallPlan) -> Unit {
     }
   }
   if self.locals.length() > plan.arguments.length() {
-    out.imm(0, 0L)
-    for i in self.locals[plan.arguments.length()].slot()..<self.base {
-      out.store(0, i * 8)
-    }
+    out.zero_locals(self.locals[plan.arguments.length()].slot(), self.base)
   }
   if plan.result_area_register() is Some(r) {
     out.store(r.id, (self.base - 1) * 8)
@@ -276,7 +273,7 @@ fn CacheState::invoke(
   index : Int32?,
   layout : (@abi.InternalCallPlan, @native.Signature),
   tail~ : Int32? = None,
-) -> Unit raise Error {
+) -> Unit {
   let out = self.out
   let (plan, sig) = layout
   out.invalidate_memory_cache()
@@ -293,9 +290,6 @@ fn CacheState::invoke(
   let mut result_end = self.homes[first]
   for ty in sig.results {
     result_end += if ty is V128 { 2 } else { 1 }
-  }
-  guard self.next() * 8 + total <= 32768 && result_end * 8 + area <= 32768 else {
-    raise CompileError("outgoing frame too large")
   }
   let roots = if tail is None {
     self.enter_roots(result_end, indirect=index is None)

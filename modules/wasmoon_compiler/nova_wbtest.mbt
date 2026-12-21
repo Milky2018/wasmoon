@@ -383,6 +383,20 @@ test "Nova keeps both loop locals in registers on the backedge" {
 }
 
 ///|
+test "Nova initializes large frames with bounded code on both targets" {
+  let source =
+    $|(module (func (result i32) (local \{"i32 ".repeat(6145)})
+    #|  i32.const 42 local.set 6144 local.get 6144))
+  let input = @validator.ValidatedModule::new(@core_wat.parse(source))
+  for target in [NativeTarget::AArch64, X64] {
+    let body = NovaCompiler::prepare(input, target).compile_function(0)
+    assert_true(body.frame_size >= 6146 * 8)
+    // Allow for one probe per page, but not one store per local.
+    assert_true(body.code.length() < 512)
+  }
+}
+
+///|
 test "Nova cold loop overhead is independent of the number of locals" {
   fn size(
     target : NativeTarget,

@@ -1,4 +1,32 @@
 ///|
+/// Parameters are already in their homes. Preserve the hidden result
+/// pointer (x8 or R12) until the caller's result area is saved.
+fn Asm::zero_locals(self : Asm, first : Int32, end : Int32) -> Unit {
+  let count = end - first
+  if count <= 8 {
+    self.imm(0, 0L)
+    for i in first..<end {
+      self.store(0, i * 8)
+    }
+  } else if self.arm {
+    self.stack_address(0, first * 8)
+    self.imm(1, count.to_int64())
+    let again = self.label()
+    self.bind(again)
+    self.a.emit_word(0xf800841fU) // str xzr, [x0], #8
+    self.add_immediate(-1, true, dst=1, flags=true)
+    self.jump(again, cond=RawNe)
+  } else {
+    self.stack_address(7, first * 8)
+    self.imm(1, count.to_int64())
+    self.imm(0, 0L)
+    self.x.emit_byte(0xf3) // rep stosq
+    self.x.emit_byte(0x48)
+    self.x.emit_byte(0xab)
+  }
+}
+
+///|
 /// Slot 0 holds VMContext. The callee removes its aligned stack arguments.
 fn Asm::ret(self : Asm, pop : Int32) -> Unit {
   if self.arm {
