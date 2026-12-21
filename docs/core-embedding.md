@@ -169,7 +169,7 @@ for shared memory. Create one native Component session per Store.
 
 See the [executable embedding example](../modules/wasmoon/executor/README.mbt.md).
 
-On `main` after `0.24.0`, the legacy negative-pointer native import shims
+As of `0.25.0`, the legacy negative-pointer native import shims
 (`JITModule::load_artifact_with_imports` and `build_external_imports_for_jit`),
 frameless `JITModule::set_hostcall_callback`, deprecated `alloc_wasm_stack` /
 `has_wasm_stack` aliases, and unused WAST `builtin_jit_modules`,
