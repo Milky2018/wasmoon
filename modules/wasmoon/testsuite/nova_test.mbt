@@ -717,6 +717,50 @@ test "OSR comparison excludes continuations installed by the start function" {
 }
 
 ///|
+test "OSR discards temporaries from an unreachable else arm before a loop" {
+  let wat =
+    #|(module (func (export "run") (result i32) (local i32)
+    #|  i32.const 1
+    #|  if
+    #|  else
+    #|    i32.const 4 i32.const 5 unreachable
+    #|  end
+    #|  loop
+    #|    local.get 0 i32.const 1 i32.add local.tee 0
+    #|    i32.const 2 i32.lt_u br_if 0
+    #|  end
+    #|  local.get 0))
+  inspect(
+    @testsuite.compare_jit_interp(wat, "run", [], osr=true),
+    content="matched",
+  )
+}
+
+///|
+test "OSR keeps the stack prefix and if result after an else branch to end" {
+  let wat =
+    #|(module (func (export "run") (param i32) (result i32)
+    #|  i32.const 37
+    #|  local.get 0
+    #|  if (result i32)
+    #|    i32.const 3
+    #|  else
+    #|    i32.const 98 i32.const 99 i32.const 5 br 0
+    #|  end
+    #|  i32.const 2 local.set 0
+    #|  loop
+    #|    local.get 0 i32.const 1 i32.sub local.tee 0 br_if 0
+    #|  end
+    #|  i32.add))
+  for cond in [0, 1] {
+    inspect(
+      @testsuite.compare_jit_interp(wat, "run", [I32(cond)], osr=true),
+      content="matched",
+    )
+  }
+}
+
+///|
 test "OSR preserves memory on a taken br_table" {
   let wat =
     #|(module (memory 1)

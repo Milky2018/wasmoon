@@ -166,6 +166,9 @@ fn Translator::translate_if(
     self.builder.trap(Unreachable, message="unreachable if else branch")
   }
 
+  // A terminating else arm can leave temporaries above the shared prefix.
+  self.value_stack.truncate(frame.stack_height)
+
   let continuation_reachable = self.block_stack[frame_idx].has_predecessor
 
   // Pop frame
