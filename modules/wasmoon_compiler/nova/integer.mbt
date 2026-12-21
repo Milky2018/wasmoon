@@ -351,14 +351,12 @@ fn CacheState::read_reg(
   value : Location,
   scratch : Int32,
 ) -> Int32 {
-  match value {
-    Reg(r) => r
-    Slot(i) if self.cached(i) => self.local_reg(i)
-    _ => {
-      self.read(value, scratch)
-      scratch
-    }
+  let reg = self.resident_reg(value)
+  if reg >= 0 {
+    return reg
   }
+  self.read(value, scratch)
+  scratch
 }
 
 ///|

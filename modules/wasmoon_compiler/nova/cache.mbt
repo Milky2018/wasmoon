@@ -93,6 +93,16 @@ fn CacheState::push_home(self : CacheState, ty : @native.ValueType) -> Unit {
 }
 
 ///|
+/// Return the current integer register, or -1 without emitting a load.
+fn CacheState::resident_reg(self : CacheState, value : Location) -> Int32 {
+  match value {
+    Reg(r) => r
+    Slot(i) if self.cached(i) => self.local_reg(i)
+    _ => -1
+  }
+}
+
+///|
 fn CacheState::read(self : CacheState, loc : Location, dst : Int32) -> Unit {
   match loc {
     Reg(r) => if r != dst { self.out.mov(dst, r) }

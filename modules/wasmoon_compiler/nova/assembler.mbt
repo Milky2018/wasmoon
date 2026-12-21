@@ -75,9 +75,14 @@ fn Asm::label(self : Asm) -> Int32 {
 }
 
 ///|
-fn Asm::bind(self : Asm, label : Int32) -> Unit {
+fn Asm::invalidate_memory_cache(self : Asm) -> Unit {
   self.checked_local = None
   self.cached_memory = -1
+}
+
+///|
+fn Asm::bind(self : Asm, label : Int32) -> Unit {
+  self.invalidate_memory_cache()
   if self.arm {
     self.a.bind_label(label)
   } else {
@@ -129,8 +134,7 @@ fn arm_condition(c : @x64.RawCondition) -> UInt32 {
 
 ///|
 fn Asm::call(self : Asm, target : @obj.RelocationTarget) -> Unit {
-  self.checked_local = None
-  self.cached_memory = -1
+  self.invalidate_memory_cache()
   if self.arm {
     self.relocations.push(Relocation(self.pc(), AArch64Call26, target))
     self.a.emit_word(0x94000000U)

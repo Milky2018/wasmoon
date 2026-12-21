@@ -214,11 +214,18 @@ test "Nova skips a fixed trap and reuses the checked memory32 address" {
     if target is AArch64 {
       // b.ls .+8 skips BRK. The store can use [X16, W3, UXTW] directly.
       assert_eq(body.code[pc - 4:pc].to_owned(), [0x49, 0, 0, 0x54])
-      let store = body.sources
-        .iter()
-        .find_first(s => s.source.line == 9)
-        .unwrap()
-      assert_eq(store.length, 4)
+      for line in [6, 9] {
+        let access = body.sources
+          .iter()
+          .find_first(s => s.source.line == line)
+          .unwrap()
+        if line == 9 {
+          assert_eq(access.length, 4)
+        }
+        // Both LDR and STR must use an unscaled Wm index (UXTW, S = 0).
+        let end = access.offset + access.length
+        assert_eq(body.code[end - 3].to_int() & 0xfc, 0x48)
+      }
     } else {
       // jbe +3 skips the trap and its payload.
       assert_eq(body.code[pc - 2:pc].to_owned(), [0x76, 0x03])

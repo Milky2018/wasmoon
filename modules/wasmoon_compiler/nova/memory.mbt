@@ -11,11 +11,17 @@ fn Asm::indexed_load(self : Asm, base : Int32, index : Int32) -> Unit {
 
 ///|
 /// Fold the memory32 zero extension into the move or frame load.
-fn CacheState::address32(self : CacheState, addr : Location) -> Unit {
+fn CacheState::address32(
+  self : CacheState,
+  addr : Location,
+  reg : Int32,
+) -> Unit {
   let out = self.out
+  if reg >= 0 {
+    out.mov(0, reg, wide=false)
+    return
+  }
   match addr {
-    Reg(r) => out.mov(0, r, wide=false)
-    Slot(i) if self.cached(i) => out.mov(0, self.local_reg(i), wide=false)
     Slot(i) if !out.arm || i < 2048 =>
       if out.arm {
         out.arm_mem(0xb9400000U, 0, out.sp, i * 2)
@@ -76,15 +82,12 @@ fn CacheState::access(
     } else {
       true
     }
+    let reg = self.resident_reg(addr)
     if out.arm && offset == 0L {
-      address_reg = match addr {
-        Reg(r) => r
-        Slot(i) if self.cached(i) => self.local_reg(i)
-        _ => -1
-      }
+      address_reg = reg
     }
     if check || address_reg < 0 {
-      self.address32(addr)
+      self.address32(addr, reg)
       out.compute_end(false, offset, end)
     }
     out.memory_base(ctx, index, check~)
