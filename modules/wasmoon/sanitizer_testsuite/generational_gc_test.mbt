@@ -396,57 +396,47 @@ test "compiled and interpreted reference mutations feed the same young collector
   @validator.validate_module(module_) catch {
     error => fail("mutator validation: \{error}")
   }
-  for opt_level in [0, 2, 3] {
-    for native in [false, true] {
-      let store = @runtime.Store::with_c_heap()
-      defer store.close()
-      let heap = store.native_heap().unwrap()
-      let promote = store.alloc_host_func(fn(_) {
-        store.collect_garbage() |> ignore
-        []
-      })
-      let collected = Ref(-1)
-      let young = store.alloc_host_func(fn(_) {
-        collected.val = generation_collection(heap.get_ptr(), [])
-        []
-      })
-      let imports = @runtime.Imports(store)
-      imports.add_func("h", "promote", promote)
-      imports.add_func("h", "young", young)
-      let instance = @executor.instantiate_module_with_imports(
-        store, module_, imports,
-      ) catch {
-        error => fail("mutator instantiation: \{error}")
-      }
-      // This host callback deliberately invokes the allocation collector.
-      // Keep its Store root provider installed for the interpreter as well.
-      store.begin_gc_tracing()
-      defer store.end_gc_tracing()
-      let result = try {
-        if native {
-          let context = build_gc_root_context(
-            module_,
-            instance,
-            store,
-            opt_level~,
-          )
-          defer context.close()
-          context.install_hostcall_dispatcher(store, instance)
-          context.call_core_func(store, instance, 2, [])
-        } else {
-          @executor.call_exported_func(store, instance, "probe", [])
-        }
-      } catch {
-        error =>
-          fail(
-            "mutator execution native=\{native}, level=\{opt_level}: \{error}",
-          )
-      }
-      assert_eq(result, [I32(170)], msg="native=\{native}, level=\{opt_level}")
-      assert_true(collected.val >= 0)
-      assert_eq(generation_minor_count(heap.get_ptr()), 1)
-      assert_true(heap.verify())
+  for native in [false, true] {
+    let store = @runtime.Store::with_c_heap()
+    defer store.close()
+    let heap = store.native_heap().unwrap()
+    let promote = store.alloc_host_func(fn(_) {
+      store.collect_garbage() |> ignore
+      []
+    })
+    let collected = Ref(-1)
+    let young = store.alloc_host_func(fn(_) {
+      collected.val = generation_collection(heap.get_ptr(), [])
+      []
+    })
+    let imports = @runtime.Imports(store)
+    imports.add_func("h", "promote", promote)
+    imports.add_func("h", "young", young)
+    let instance = @executor.instantiate_module_with_imports(
+      store, module_, imports,
+    ) catch {
+      error => fail("mutator instantiation: \{error}")
     }
+    // This host callback deliberately invokes the allocation collector.
+    // Keep its Store root provider installed for the interpreter as well.
+    store.begin_gc_tracing()
+    defer store.end_gc_tracing()
+    let result = try {
+      if native {
+        let context = build_gc_root_context(module_, instance, store)
+        defer context.close()
+        context.install_hostcall_dispatcher(store, instance)
+        context.call_core_func(store, instance, 2, [])
+      } else {
+        @executor.call_exported_func(store, instance, "probe", [])
+      }
+    } catch {
+      error => fail("mutator execution native=\{native}: \{error}")
+    }
+    assert_eq(result, [I32(170)], msg="native=\{native}")
+    assert_true(collected.val >= 0)
+    assert_eq(generation_minor_count(heap.get_ptr()), 1)
+    assert_true(heap.verify())
   }
 }
 

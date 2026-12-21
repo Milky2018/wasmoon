@@ -42,7 +42,7 @@ test "single-use materialization sinks without cloning multi-use values" {
   builder.return_([shared])
   let func = builder.get_function()
 
-  inspect(optimize_with_level(func, O2).changed, content="true")
+  inspect(optimize(func).changed, content="true")
   inspect(
     func.print(),
     content=(
@@ -88,7 +88,7 @@ test "sinking preserves each block prefix and places clones before their uses" {
 }
 
 ///|
-test "O2 keeps repeated cheap address recipes local" {
+test "keeps repeated cheap address recipes local" {
   let builder = @milkir.FunctionBuilder("local_address_recipes")
   builder.add_result(I64)
   builder.add_result(I64)
@@ -97,7 +97,7 @@ test "O2 keeps repeated cheap address recipes local" {
   builder.return_([first, second])
   let func = builder.get_function()
 
-  optimize_with_level(func, O2) |> ignore
+  optimize(func) |> ignore
   inspect(
     func.print(),
     content=(

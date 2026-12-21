@@ -6,7 +6,7 @@ test "folded bulk lengths keep both complete bounds checks and source offsets" {
     #| (func (export "copy") (param i32 i32) local.get 0 local.get 1 call $len memory.copy)
     #| (func (export "read") (param i32) (result i32) local.get 0 i32.load8_u))
   let bytes = @encoder.encode_bytes(@core_wat.parse(wat))
-  let artifact = compile_module(bytes, opt_level=2)
+  let artifact = compile_module(bytes)
   for i in [1, 2] {
     assert_true(artifact.functions[i].relocations.is_empty())
   }

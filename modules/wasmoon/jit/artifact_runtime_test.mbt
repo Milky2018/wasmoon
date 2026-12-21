@@ -1,7 +1,6 @@
 ///|
 fn runtime_artifact_manifest() -> @artifact.CompatibilityManifest raise @wasmoon_jit.JitPipelineError {
   let policy : @artifact.CompilationPolicy = {
-    optimization_level: O2,
     code_model: Small,
     call_binding: DirectBody,
     nan_canonicalization: false,

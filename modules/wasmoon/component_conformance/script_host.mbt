@@ -7,7 +7,7 @@ fn create_script_host(
 ) -> ScriptHost raise @runtime_impl.ComponentRuntimeError {
   let linker = if use_jit {
     @runtime_impl.ComponentLinker::with_core_execution_engine(
-      @component_native.open_native_component_session(opt_level=0, formbt~),
+      @component_native.open_native_component_session(formbt~),
     )
   } else {
     ComponentLinker()

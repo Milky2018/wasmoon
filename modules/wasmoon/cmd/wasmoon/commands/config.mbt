@@ -29,7 +29,7 @@ pub fn run_config(action : String) -> Int32 {
       println("")
       println("# Wasmoon configuration file")
       println("[optimization]")
-      println("level = 2  # 0=none, 1=basic, 2=default, 3=aggressive")
+      println("formbt = false")
       println("")
       println("Example only. Configuration files are not loaded or written.")
       println("Use command-line flags for full control.")

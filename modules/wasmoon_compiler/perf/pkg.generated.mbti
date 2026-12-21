@@ -6,7 +6,7 @@ import {
 }
 
 // Values
-pub fn begin_function(Int32, String, Int32, Int32) -> Unit
+pub fn begin_function(Int32, String, Int32) -> Unit
 
 pub fn clear_milkir_metrics_sink() -> Unit
 
@@ -72,7 +72,6 @@ pub(all) enum FunctionCompileStage {
 pub struct FunctionMetrics {
   func_idx : Int32
   func_name : String
-  opt_level : Int32
   ir_insts_before : Int32
   mut ir_insts_after : Int32
   mut function_compile_us : Int64

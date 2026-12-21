@@ -229,12 +229,10 @@ test "dense switches preserve all case results, high index bits and default edge
   for index in [-1L, 0L, 1L, 2L, 3L, 4L, 5L, 6L, 7L, 8L, 0x100000007L] {
     assert_true(
       @testsuite.compare_result_is_match(
-        @testsuite.compare_jit_interp_with_opt_level(
-          small_source,
-          "dispatch",
-          [I64(index), I32(123)],
-          2,
-        ),
+        @testsuite.compare_jit_interp(small_source, "dispatch", [
+          I64(index),
+          I32(123),
+        ]),
       ),
     )
   }
@@ -279,22 +277,19 @@ test "dense switches preserve all case results, high index bits and default edge
     ] {
     assert_true(
       @testsuite.compare_result_is_match(
-        @testsuite.compare_jit_interp_with_opt_level(
-          dense_source,
-          "dispatch",
-          [I64(index), I32(123)],
-          2,
-        ),
+        @testsuite.compare_jit_interp(dense_source, "dispatch", [
+          I64(index),
+          I32(123),
+        ]),
       ),
     )
     assert_true(
       @testsuite.compare_result_is_match(
-        @testsuite.compare_jit_interp_with_opt_level(
-          dense_source,
-          "dispatch_edits",
-          [I64(index), I32(17), I32(29)],
-          2,
-        ),
+        @testsuite.compare_jit_interp(dense_source, "dispatch_edits", [
+          I64(index),
+          I32(17),
+          I32(29),
+        ]),
       ),
     )
   }

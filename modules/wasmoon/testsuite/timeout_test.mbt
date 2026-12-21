@@ -52,7 +52,6 @@ fn timeout_jit(instrumented : Bool) -> @jit.JITModule raise {
     mod_,
     debug=false,
     dump_on_trap=false,
-    opt_level=0,
     enable_cancellation=instrumented,
   )
   @jit.JITModule::load_artifact(

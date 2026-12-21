@@ -47,18 +47,11 @@ test "loop GC read motion preserves zero-trip nulls traps and alias mutation" {
       #|  (type $s (struct (field (mut i32)) (field (mut i32))))
       $|  (func (export "test") (result i32) \{body})
       #|)
-    for level in [0, 2, 3] {
-      let result = @testsuite.compare_jit_interp_with_opt_level(
-        wat,
-        "test",
-        [],
-        level,
-      )
-      assert_true(@testsuite.compare_result_is_match(result))
-      assert_eq(@testsuite.run_interp_only(wat, "test", []).unwrap(), [
-        I32(expected),
-      ])
-    }
+    let result = @testsuite.compare_jit_interp(wat, "test", [])
+    assert_true(@testsuite.compare_result_is_match(result))
+    assert_eq(@testsuite.run_interp_only(wat, "test", []).unwrap(), [
+      I32(expected),
+    ])
   }
 }
 
@@ -79,21 +72,14 @@ test "loop length caching keeps first-use null checks and conditional execution"
       $|  local.get $sum local.get $a array.len i32.add local.set $sum
       $|  local.get $i i32.const 1 i32.add local.set $i
       $|  br $again)) local.get $sum))
-    for level in [0, 2, 3] {
-      let comparison = @testsuite.compare_jit_interp_with_opt_level(
-        wat,
-        "test",
-        [],
-        level,
-      )
-      assert_true(
-        @testsuite.compare_result_is_match(comparison),
-        msg="O\{level} \{limit}: \{comparison}",
-      )
-      assert_eq(@testsuite.run_interp_only(wat, "test", []).unwrap(), [
-        I32(expected),
-      ])
-    }
+    let comparison = @testsuite.compare_jit_interp(wat, "test", [])
+    assert_true(
+      @testsuite.compare_result_is_match(comparison),
+      msg="\{limit}: \{comparison}",
+    )
+    assert_eq(@testsuite.run_interp_only(wat, "test", []).unwrap(), [
+      I32(expected),
+    ])
   }
   // The original null check is after a potentially trapping division. Moving
   // the query to the loop preheader would change which trap the guest sees.
@@ -102,14 +88,12 @@ test "loop length caching keeps first-use null checks and conditional execution"
     #| (func (export "test") (result i32) (local $a (ref null $a))
     #| (loop $again i32.const 1 i32.const 0 i32.div_s drop
     #|  local.get $a array.len drop br $again) i32.const 42))
-  for level in [0, 2, 3] {
-    assert_true(
-      @testsuite.compare_result_errors_contain(
-        @testsuite.compare_jit_interp_with_opt_level(wat, "test", [], level),
-        "divide by zero",
-      ),
-    )
-  }
+  assert_true(
+    @testsuite.compare_result_errors_contain(
+      @testsuite.compare_jit_interp(wat, "test", []),
+      "divide by zero",
+    ),
+  )
 }
 
 ///|
@@ -123,27 +107,13 @@ test "guarded first-iteration checks preserve dynamic zero-trip null behaviour" 
     #|   local.get $p struct.get $s 0 drop
     #|   local.get $i i32.const 1 i32.add local.set $i br $again))
     #|  i32.const 42))
-  for level in [0, 2, 3] {
-    assert_true(
-      @testsuite.compare_jit_interp_with_opt_level(
-        source,
-        "test",
-        [I32(0)],
-        level,
-      ).matched(),
-    )
-    assert_true(
-      @testsuite.compare_result_errors_contain(
-        @testsuite.compare_jit_interp_with_opt_level(
-          source,
-          "test",
-          [I32(1)],
-          level,
-        ),
-        "null reference",
-      ),
-    )
-  }
+  assert_true(@testsuite.compare_jit_interp(source, "test", [I32(0)]).matched())
+  assert_true(
+    @testsuite.compare_result_errors_contain(
+      @testsuite.compare_jit_interp(source, "test", [I32(1)]),
+      "null reference",
+    ),
+  )
 }
 
 ///|
@@ -163,36 +133,31 @@ test "merged loop entries preserve initial values zero trips and alias writes" {
     #|   local.get $p local.get $i struct.set $s 1
     #|   local.get $i i32.const 1 i32.sub local.set $i br $again))
     #|  local.get $sum))
-  for level in [0, 2, 3] {
-    for
-      (left, limit, null_, expected) in [
-        (1, 0, 1, 0),
-        (0, -1, 1, 0),
-        (1, 3, 0, 21),
-        (0, 3, 0, 28),
-      ] {
-      let args : Array[@types.Value] = [I32(left), I32(limit), I32(null_)]
-      let result = @testsuite.compare_jit_interp_with_opt_level(
-        source, "test", args, level,
-      )
-      assert_true(result.matched(), msg="O\{level}: \{result}")
-      assert_eq(@testsuite.run_interp_only(source, "test", args).unwrap(), [
-        I32(expected),
-      ])
-    }
-    for left in [0, 1] {
-      assert_true(
-        @testsuite.compare_result_errors_contain(
-          @testsuite.compare_jit_interp_with_opt_level(
-            source,
-            "test",
-            [I32(left), I32(1), I32(1)],
-            level,
-          ),
-          "null reference",
-        ),
-      )
-    }
+  for
+    (left, limit, null_, expected) in [
+      (1, 0, 1, 0),
+      (0, -1, 1, 0),
+      (1, 3, 0, 21),
+      (0, 3, 0, 28),
+    ] {
+    let args : Array[@types.Value] = [I32(left), I32(limit), I32(null_)]
+    let result = @testsuite.compare_jit_interp(source, "test", args)
+    assert_true(result.matched(), msg="\{result}")
+    assert_eq(@testsuite.run_interp_only(source, "test", args).unwrap(), [
+      I32(expected),
+    ])
+  }
+  for left in [0, 1] {
+    assert_true(
+      @testsuite.compare_result_errors_contain(
+        @testsuite.compare_jit_interp(source, "test", [
+          I32(left),
+          I32(1),
+          I32(1),
+        ]),
+        "null reference",
+      ),
+    )
   }
 }
 
@@ -214,20 +179,16 @@ test "dynamic GC loops preserve every exit and ordered array update" {
     #|  local.get $a i32.const 0 array.get $a i32.add))
   for count in [0, 1, 2, 3, 7, 12, 13] {
     for stop in [-1, 0, 1, 2, 9] {
-      for level in [0, 2, 3] {
-        let comparison = @testsuite.compare_jit_interp_with_opt_level(
-          source,
-          "test",
-          [I32(count), I32(stop)],
-          level,
+      let comparison = @testsuite.compare_jit_interp(source, "test", [
+        I32(count),
+        I32(stop),
+      ])
+      if count == 13 && stop == -1 {
+        assert_true(
+          @testsuite.compare_result_errors_contain(comparison, "bounds"),
         )
-        if count == 13 && stop == -1 {
-          assert_true(
-            @testsuite.compare_result_errors_contain(comparison, "bounds"),
-          )
-        } else {
-          assert_true(@testsuite.compare_result_is_match(comparison))
-        }
+      } else {
+        assert_true(@testsuite.compare_result_is_match(comparison))
       }
     }
   }
@@ -256,11 +217,9 @@ test "private reference box SSA carries fresh objects through calls and backedge
   assert_eq(@testsuite.run_interp_only(source, "test", []).unwrap(), [
     I32(566784),
   ])
-  for level in [0, 2, 3] {
-    assert_true(
-      @testsuite.compare_result_is_match(
-        @testsuite.compare_jit_interp_with_opt_level(source, "test", [], level),
-      ),
-    )
-  }
+  assert_true(
+    @testsuite.compare_result_is_match(
+      @testsuite.compare_jit_interp(source, "test", []),
+    ),
+  )
 }

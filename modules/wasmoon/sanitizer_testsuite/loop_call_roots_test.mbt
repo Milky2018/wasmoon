@@ -27,55 +27,51 @@ test "collecting loop calls retain escaping references and mutable field writes"
     ),
   )
   @validator.validate_module(module_)
-  for level in [0, 2, 3] {
-    for polling in [false, true] {
-      let store = @runtime.Store::with_c_heap()
-      defer store.close()
-      let observed : Array[Int32] = []
-      // The unknown writer makes this object escape scalar promotion. The
-      // guest must read its changed payload after the collecting host call.
-      let collect = store.alloc_host_func(
-        args => {
-          guard args is [StructRef(child)] else { raise TypeMismatch }
-          observed.push(store.collect_garbage())
-          guard store.struct_get(child, 0) is I64(value) else {
-            raise TypeMismatch
-          }
-          store.struct_set(child, 0, I64(value + 100L))
-          []
-        },
-        func_type={ params: [RefStruct(1)], results: [], },
-      )
-      let imports = @runtime.Imports(store)
-      imports.add_func("h", "collect", collect)
-      let instance = @executor.instantiate_module_with_imports(
-        store, module_, imports,
-      )
-      let context = build_gc_root_context(
-        module_,
-        instance,
-        store,
-        opt_level=level,
-        enable_cancellation=polling,
-      )
-      defer context.close()
-      context.install_hostcall_dispatcher(store, instance)
-      let object = store.alloc_struct(0, [I64(0L)], instance~)
-      let lease = store.pin_gc_roots([StructRef(object)])
-      defer lease.release()
-      let heap = store.native_heap().unwrap()
-      let before = heap.get_total_allocations()
-      assert_eq(
-        context.call_core_func(store, instance, 2, [StructRef(object)]),
-        [I64(290L)],
-      )
-      assert_eq(heap.get_total_allocations() - before, 6)
-      assert_eq(observed, [0, 1, 1, 1, 1, 1])
-      assert_eq(store.struct_get(object, 0), I64(6L))
-      assert_eq(store.collect_garbage(), 1)
-      assert_true(heap.verify())
-      lease.release()
-      assert_eq(store.collect_garbage(), 1)
-    }
+  for polling in [false, true] {
+    let store = @runtime.Store::with_c_heap()
+    defer store.close()
+    let observed : Array[Int32] = []
+    // The unknown writer makes this object escape scalar promotion. The
+    // guest must read its changed payload after the collecting host call.
+    let collect = store.alloc_host_func(
+      args => {
+        guard args is [StructRef(child)] else { raise TypeMismatch }
+        observed.push(store.collect_garbage())
+        guard store.struct_get(child, 0) is I64(value) else {
+          raise TypeMismatch
+        }
+        store.struct_set(child, 0, I64(value + 100L))
+        []
+      },
+      func_type={ params: [RefStruct(1)], results: [], },
+    )
+    let imports = @runtime.Imports(store)
+    imports.add_func("h", "collect", collect)
+    let instance = @executor.instantiate_module_with_imports(
+      store, module_, imports,
+    )
+    let context = build_gc_root_context(
+      module_,
+      instance,
+      store,
+      enable_cancellation=polling,
+    )
+    defer context.close()
+    context.install_hostcall_dispatcher(store, instance)
+    let object = store.alloc_struct(0, [I64(0L)], instance~)
+    let lease = store.pin_gc_roots([StructRef(object)])
+    defer lease.release()
+    let heap = store.native_heap().unwrap()
+    let before = heap.get_total_allocations()
+    assert_eq(context.call_core_func(store, instance, 2, [StructRef(object)]), [
+      I64(290L),
+    ])
+    assert_eq(heap.get_total_allocations() - before, 6)
+    assert_eq(observed, [0, 1, 1, 1, 1, 1])
+    assert_eq(store.struct_get(object, 0), I64(6L))
+    assert_eq(store.collect_garbage(), 1)
+    assert_true(heap.verify())
+    lease.release()
+    assert_eq(store.collect_garbage(), 1)
   }
 }

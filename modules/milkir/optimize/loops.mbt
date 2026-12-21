@@ -107,22 +107,25 @@ fn hoist_single_block_arithmetic(
     let (has_call, may_write_context) = short_loop_effect_flags(
       func, loop_blocks,
     )
-    if loop_blocks.length() > 1 && has_call {
-      continue
-    }
+    // Counted loops need their bound and step in the preheader even across calls.
+    let constants_only = loop_blocks.length() > 1 && has_call
     for loop_block in loop_blocks {
       let mut i = 0
       while i < loop_block.instruction_count() {
         let inst = func
           .instruction_by_id(loop_block.instruction_ids()[i])
           .unwrap()
-        let can_hoist_op = (
+        let can_hoist_op = if constants_only {
+          inst.opcode is Scalar(IntConst(_))
+        } else {
+          (
             inst.opcode is (Scalar(_) | Vector(_)) &&
             opcode_semantics(inst.opcode).can_stage_as_pure_candidate()
           ) ||
           can_hoist_short_loop_global_value(
             func, inst, has_call, may_write_context,
           )
+        }
         if can_hoist_op &&
           inst.operands.all(value => {
             let def_block = defined_in[value.id]
@@ -409,199 +412,4 @@ fn hoist_from_loop(
     }
   }
   any_hoisted
-}
-
-// ============ Strength Reduction ============
-
-///|
-/// Strength Reduction
-/// Replaces expensive operations with cheaper equivalents
-/// Examples: multiplication by power of 2 -> shift, division by power of 2 -> shift
-fn reduce_strength(func : @milkir.Function) -> OptResult {
-  let result = OptResult()
-
-  // Build constant map
-  let constants : @hashmap.HashMap[Int32, ConstValue] = HashMap([])
-  for block in func.blocks {
-    for inst_id in block.instruction_ids() {
-      let inst = func.instruction_by_id(inst_id).unwrap()
-      if inst.opcode is Scalar(IntConst(v)) && inst.first_result() is Some(r) {
-        if r.ty is I32 {
-          constants.set(r.id, I32(v.to_int()))
-        } else {
-          constants.set(r.id, I64(v))
-        }
-      }
-    }
-  }
-
-  // Apply strength reduction
-  for block in func.blocks {
-    let rewritten : Array[@milkir.Inst] = []
-    for inst_id in block.instruction_ids() {
-      let inst = func.instruction_by_id(inst_id).unwrap()
-      match inst.opcode {
-        // Multiplication by power of 2 -> left shift
-        Scalar(IntBinary(Mul)) =>
-          if inst.operands.length() == 2 {
-            let (const_idx, shift_amount) = find_power_of_two_operand(
-              inst.operands,
-              constants,
-            )
-            if const_idx >= 0 && shift_amount >= 0 {
-              // Save the non-constant operand before modifying
-              let other_idx = if const_idx == 0 { 1 } else { 0 }
-              let other_operand = inst.operands[other_idx]
-              let const_operand = inst.operands[const_idx]
-              let shift_operand = append_iconst(
-                rewritten,
-                func,
-                const_operand.ty,
-                shift_amount.to_int64(),
-              )
-              // Replace imul with ishl
-              inst.set_opcode(Scalar(IntBinary(ShiftLeft)))
-              inst.operands.clear()
-              inst.operands.push(other_operand)
-              inst.operands.push(shift_operand)
-              result.mark_changed()
-            }
-          }
-        // Division by power of 2 -> right shift (for unsigned)
-        Scalar(IntBinary(UnsignedDiv)) =>
-          if inst.operands.length() == 2 {
-            let (const_idx, shift_amount) = find_power_of_two_operand(
-              inst.operands,
-              constants,
-            )
-            if const_idx == 1 && shift_amount >= 0 {
-              let dividend = inst.operands[0]
-              let divisor = inst.operands[1]
-              let shift_operand = append_iconst(
-                rewritten,
-                func,
-                divisor.ty,
-                shift_amount.to_int64(),
-              )
-              // Only reduce if divisor is constant power of 2
-              // Replace udiv with ushr (logical right shift)
-              inst.set_opcode(Scalar(IntBinary(UnsignedShiftRight)))
-              inst.operands.clear()
-              inst.operands.push(dividend)
-              inst.operands.push(shift_operand)
-              result.mark_changed()
-            }
-          }
-        // Modulo by power of 2 -> bitwise AND
-        Scalar(IntBinary(UnsignedRem)) =>
-          if inst.operands.length() == 2 {
-            let (const_idx, shift_amount) = find_power_of_two_operand(
-              inst.operands,
-              constants,
-            )
-            if const_idx == 1 &&
-              shift_amount >= 0 &&
-              power_of_two_mask(inst.operands[1], constants) is Some(mask) {
-              let dividend = inst.operands[0]
-              let divisor = inst.operands[1]
-              let mask_operand = append_iconst(
-                rewritten,
-                func,
-                divisor.ty,
-                mask,
-              )
-              // x % (2^n) == x & (2^n - 1)
-              inst.set_opcode(Scalar(IntBinary(And)))
-              inst.operands.clear()
-              inst.operands.push(dividend)
-              inst.operands.push(mask_operand)
-              result.mark_changed()
-            }
-          }
-        _ => ()
-      }
-      rewritten.push(inst)
-    }
-    block.set_instructions(rewritten)
-  }
-  result
-}
-
-///|
-fn append_iconst(
-  instructions : Array[@milkir.Inst],
-  func : @milkir.Function,
-  ty : @milkir.Type,
-  value : Int64,
-) -> @milkir.Value {
-  let result = func.new_value(ty)
-  instructions.push(func.new_inst(Scalar(IntConst(value)), [], [result]))
-  result
-}
-
-///|
-fn power_of_two_mask(
-  value : @milkir.Value,
-  constants : @hashmap.HashMap[Int32, ConstValue],
-) -> Int64? {
-  match constants.get(value.id) {
-    Some(I32(v)) => Some((v - 1).to_int64())
-    Some(I64(v)) => Some(v - 1L)
-    _ => None
-  }
-}
-
-///|
-/// Find an operand that is a power of 2, returns (operand_index, log2_value) or (-1, -1)
-fn find_power_of_two_operand(
-  operands : Array[@milkir.Value],
-  constants : @hashmap.HashMap[Int32, ConstValue],
-) -> (Int32, Int32) {
-  for i, op in operands {
-    match constants.get(op.id) {
-      Some(I32(v)) => if v > 0 && is_power_of_two(v) { return (i, log2_int(v)) }
-      Some(I64(v)) =>
-        if v > 0L && is_power_of_two_64(v) {
-          return (i, log2_int64(v))
-        }
-      _ => ()
-    }
-  }
-  (-1, -1)
-}
-
-///|
-/// Check if an integer is a power of 2
-fn is_power_of_two(n : Int32) -> Bool {
-  n > 0 && (n & (n - 1)) == 0
-}
-
-///|
-/// Check if a 64-bit integer is a power of 2
-fn is_power_of_two_64(n : Int64) -> Bool {
-  n > 0L && (n & (n - 1L)) == 0L
-}
-
-///|
-/// Compute log2 of a power of 2
-fn log2_int(n : Int32) -> Int32 {
-  let mut v = n
-  let mut r = 0
-  while v > 1 {
-    v = v / 2
-    r = r + 1
-  }
-  r
-}
-
-///|
-/// Compute log2 of a 64-bit power of 2
-fn log2_int64(n : Int64) -> Int32 {
-  let mut v = n
-  let mut r = 0
-  while v > 1L {
-    v = v / 2L
-    r = r + 1
-  }
-  r
 }

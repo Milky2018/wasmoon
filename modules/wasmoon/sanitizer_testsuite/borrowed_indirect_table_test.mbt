@@ -15,7 +15,6 @@ test "low-level indirect setter honors borrowed Store representation" {
     module_,
     debug=false,
     dump_on_trap=false,
-    opt_level=0,
   )
   let jm = @jit.JITModule::load_artifact(
     @wasmoon_jit.verify_compiled_jit_artifact(artifact),

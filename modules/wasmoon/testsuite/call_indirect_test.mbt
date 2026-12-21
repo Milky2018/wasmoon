@@ -107,10 +107,7 @@ test "call_indirect uses live table bounds after grow" {
     #|    table.set 0
     #|    i32.const 1
     #|    call_indirect (type $result-i32)))
-  inspect(
-    @testsuite.compare_jit_interp_with_opt_level(source, "test", [], 2),
-    content="matched",
-  )
+  inspect(@testsuite.compare_jit_interp(source, "test", []), content="matched")
 }
 
 ///|
@@ -122,12 +119,7 @@ test "call_indirect traps on the live table bound" {
     #|  (func (export "test") (result i32)
     #|    i32.const 1
     #|    call_indirect (type $result-i32)))
-  let result = @testsuite.compare_jit_interp_with_opt_level(
-    source,
-    "test",
-    [],
-    2,
-  )
+  let result = @testsuite.compare_jit_interp(source, "test", [])
   inspect(
     @testsuite.compare_result_errors_contain(result, "undefined element"),
     content="true",

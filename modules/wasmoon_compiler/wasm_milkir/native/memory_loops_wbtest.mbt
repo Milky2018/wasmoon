@@ -40,7 +40,7 @@ test "a checked object read leaves the loop without speculating its null check" 
   b.switch_to_block(exit)
   b.return_([result])
   let function = b.get_function()
-  optimize_memory_test(function, loop_read_context(), O2) |> ignore
+  optimize_memory_test(function, loop_read_context()) |> ignore
   prepare_gc_memory(function, loop_read_context())
   let cfg = @milkir.CFG::build(function)
   let mut reads = 0
@@ -93,7 +93,7 @@ test "loop read motion respects barriers and guards an initially unchecked read"
     b.switch_to_block(exit)
     b.return_([])
     let function = b.get_function()
-    optimize_memory_test(function, loop_read_context(), O2) |> ignore
+    optimize_memory_test(function, loop_read_context()) |> ignore
     let cfg = @milkir.CFG::build(function)
     let mut reads = 0
     for loop_ in cfg.find_loops() {

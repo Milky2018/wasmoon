@@ -30,7 +30,7 @@ test "error context debug output validates its complete descriptor before storin
         ComponentValidationConfig(false),
       )
       let engine = if native {
-        open_native_component_session(opt_level=0)
+        open_native_component_session()
       } else {
         @runtime_impl.interpreter_core_execution_engine()
       }

@@ -27,52 +27,48 @@ test "conditional scalar boxes reset each iteration and retain allocation quotas
   )
   @validator.validate_module(module_)
   defer @wasmoon_jit.gc_debug_set_fail_alloc(0)
-  for opt_level in [0, 2, 3] {
-    for objects in [3L, 32L] {
-      let budget = @runtime.ResourceBudget::new(
-        gc_bytes=4096L,
-        gc_objects=objects,
-      )
-      let store = @runtime.Store::with_c_heap(resource_budget=Some(budget))
-      defer store.close()
-      let instance = @executor.instantiate_module_with_imports(
-        store,
-        module_,
-        Imports(store),
-      )
-      @wasmoon_jit.gc_debug_set_fail_alloc(0)
-      let context = build_gc_root_context(module_, instance, store, opt_level~)
-      defer context.close()
-      assert_eq(context.call_core_func(store, instance, 0, [I32(0)]), [I32(0)])
-      assert_eq(budget.used(GcObjects), 0L)
-      if objects == 3L {
-        try context.call_core_func(store, instance, 0, [I32(8)]) catch {
-          HostInvocation(ResourceLimitExceeded(GcObjects)) => ()
-          error => fail(error.to_string())
-        } noraise {
-          _ => fail("scalarization removed dynamic allocations")
-        }
-        assert_eq(budget.used(GcObjects), 3L)
-      } else {
-        assert_eq(context.call_core_func(store, instance, 0, [I32(8)]), [
-          I32(40),
-        ])
-        assert_eq(budget.used(GcObjects), 4L)
-        assert_eq(context.call_core_func(store, instance, 0, [I32(2)]), [I32(4)])
-        assert_eq(budget.used(GcObjects), 5L)
-        @wasmoon_jit.gc_debug_set_fail_alloc(0, fail_every=1)
-        assert_eq(context.call_core_func(store, instance, 0, [I32(0)]), [I32(0)])
-        try context.call_core_func(store, instance, 0, [I32(1)]) catch {
-          Trap(_, message) => assert_eq(message, "out of memory")
-          error => fail(error.to_string())
-        } noraise {
-          _ => fail("scalarization removed injected allocation failure")
-        }
-        assert_eq(budget.used(GcObjects), 5L)
-        @wasmoon_jit.gc_debug_set_fail_alloc(0)
-        assert_eq(context.call_core_func(store, instance, 0, [I32(1)]), [I32(3)])
-        assert_eq(budget.used(GcObjects), 6L)
+  for objects in [3L, 32L] {
+    let budget = @runtime.ResourceBudget::new(
+      gc_bytes=4096L,
+      gc_objects=objects,
+    )
+    let store = @runtime.Store::with_c_heap(resource_budget=Some(budget))
+    defer store.close()
+    let instance = @executor.instantiate_module_with_imports(
+      store,
+      module_,
+      Imports(store),
+    )
+    @wasmoon_jit.gc_debug_set_fail_alloc(0)
+    let context = build_gc_root_context(module_, instance, store)
+    defer context.close()
+    assert_eq(context.call_core_func(store, instance, 0, [I32(0)]), [I32(0)])
+    assert_eq(budget.used(GcObjects), 0L)
+    if objects == 3L {
+      try context.call_core_func(store, instance, 0, [I32(8)]) catch {
+        HostInvocation(ResourceLimitExceeded(GcObjects)) => ()
+        error => fail(error.to_string())
+      } noraise {
+        _ => fail("scalarization removed dynamic allocations")
       }
+      assert_eq(budget.used(GcObjects), 3L)
+    } else {
+      assert_eq(context.call_core_func(store, instance, 0, [I32(8)]), [I32(40)])
+      assert_eq(budget.used(GcObjects), 4L)
+      assert_eq(context.call_core_func(store, instance, 0, [I32(2)]), [I32(4)])
+      assert_eq(budget.used(GcObjects), 5L)
+      @wasmoon_jit.gc_debug_set_fail_alloc(0, fail_every=1)
+      assert_eq(context.call_core_func(store, instance, 0, [I32(0)]), [I32(0)])
+      try context.call_core_func(store, instance, 0, [I32(1)]) catch {
+        Trap(_, message) => assert_eq(message, "out of memory")
+        error => fail(error.to_string())
+      } noraise {
+        _ => fail("scalarization removed injected allocation failure")
+      }
+      assert_eq(budget.used(GcObjects), 5L)
+      @wasmoon_jit.gc_debug_set_fail_alloc(0)
+      assert_eq(context.call_core_func(store, instance, 0, [I32(1)]), [I32(3)])
+      assert_eq(budget.used(GcObjects), 6L)
     }
   }
 }

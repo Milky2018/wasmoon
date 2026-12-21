@@ -7,7 +7,6 @@ test "reports retain diagnostics after an error and only deduplicate the origina
     ["mc"],
     html=true,
     entry=None,
-    opt_level=2,
     formbt=false,
     closed_table=false,
     memory_max=None,
@@ -28,7 +27,6 @@ test "reports retain diagnostics after an error and only deduplicate the origina
     target=Some(X64),
     debug=false,
     dump_on_trap=false,
-    opt_level=2,
     diagnostics=Some(report.observer(Some(1))),
   )
   report.failed(LoweringFailed(0, "expected failure"))

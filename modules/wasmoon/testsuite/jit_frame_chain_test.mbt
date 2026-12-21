@@ -36,38 +36,33 @@ fn trigger_frame_chain(
 
 ///|
 test "resumable traps own every non-tail guest caller including leaf frames" {
-  for level in [0, 2] {
-    let module_ = frame_chain_module()
-    let store = @runtime.Store::with_c_heap()
-    defer store.close()
-    let instance = @executor.instantiate_module_with_imports(
-      store,
-      module_,
-      Imports(store),
-    )
-    let context = prepare_async_jit_context(
-      module_,
-      instance,
-      store,
-      cooperative=true,
-      opt_level=level,
-    )
-    defer context.close()
-    assert_true(context.jit_module.configure_native_fiber_stack_size(16777216L))
-    let dwarf = context.jit_module.register_dwarf()
-    defer dwarf.destroy()
-    let report = trigger_frame_chain(context, store, instance, 3)
-    assert_eq(report.wasm_frames.map(frame => frame.func_idx), [0, 1, 2, 3])
-    let backtrace = dwarf
-      .capture_backtrace()
-      .filter(frame => frame.func_idx >= 0)
-    assert_eq(backtrace.map(frame => frame.func_idx), [0, 1, 2, 3])
-    context.close()
-    store.close()
-    assert_eq(report.wasm_frames.map(frame => frame.func_name), [
-      "leaf", "middle", "outer", "run",
-    ])
-  }
+  let module_ = frame_chain_module()
+  let store = @runtime.Store::with_c_heap()
+  defer store.close()
+  let instance = @executor.instantiate_module_with_imports(
+    store,
+    module_,
+    Imports(store),
+  )
+  let context = prepare_async_jit_context(
+    module_,
+    instance,
+    store,
+    cooperative=true,
+  )
+  defer context.close()
+  assert_true(context.jit_module.configure_native_fiber_stack_size(16777216L))
+  let dwarf = context.jit_module.register_dwarf()
+  defer dwarf.destroy()
+  let report = trigger_frame_chain(context, store, instance, 3)
+  assert_eq(report.wasm_frames.map(frame => frame.func_idx), [0, 1, 2, 3])
+  let backtrace = dwarf.capture_backtrace().filter(frame => frame.func_idx >= 0)
+  assert_eq(backtrace.map(frame => frame.func_idx), [0, 1, 2, 3])
+  context.close()
+  store.close()
+  assert_eq(report.wasm_frames.map(frame => frame.func_name), [
+    "leaf", "middle", "outer", "run",
+  ])
 }
 
 ///|
@@ -146,7 +141,6 @@ test "guard-page recursion keeps repeated guest frames and a reusable context" {
       instance,
       store,
       cooperative=true,
-      opt_level=2,
     )
     defer context.close()
     assert_true(context.jit_module.configure_native_fiber_stack_size(65536L))
@@ -208,7 +202,6 @@ async test "native callers survive cooperative and async host suspension before 
     instance,
     store,
     cooperative=true,
-    opt_level=2,
   )
   defer context.close()
   context.install_hostcall_dispatcher(store, instance)

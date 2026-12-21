@@ -21,23 +21,21 @@ test "native entry trampolines retain large argument frames and overflow results
       $|  (func (export "f") (param \{params}) (result \{returns}) \{body})
       #|)
       $|(assert_return (invoke "f" \{arguments}) \{expected})
-    for opt_level in [0, 2] {
-      let compiler = @wast.JITCompiler(fn(module_, instance, store) {
-        Ok(build_gc_root_context(module_, instance, store, opt_level~)) catch {
-          error => Err(error.to_string())
-        }
-      })
-      for native in [false, true] {
-        let result = @wast.run_wast_commands(
-          @wast.parse(source),
-          use_jit=native,
-          show_success=false,
-          jit_compiler=Some(compiler),
-        )
-        assert_eq(result.failed, 0, msg=result.failures.join("\n"))
-        assert_eq(result.passed, 1)
-        assert_eq(result.skipped, 0)
+    let compiler = @wast.JITCompiler(fn(module_, instance, store) {
+      Ok(build_gc_root_context(module_, instance, store)) catch {
+        error => Err(error.to_string())
       }
+    })
+    for native in [false, true] {
+      let result = @wast.run_wast_commands(
+        @wast.parse(source),
+        use_jit=native,
+        show_success=false,
+        jit_compiler=Some(compiler),
+      )
+      assert_eq(result.failed, 0, msg=result.failures.join("\n"))
+      assert_eq(result.passed, 1)
+      assert_eq(result.skipped, 0)
     }
   }
 }

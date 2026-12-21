@@ -55,7 +55,6 @@ pub fn Report::Report(
   stages : Array[String],
   html~ : Bool,
   entry~ : String?,
-  opt_level~ : Int32,
   formbt~ : Bool,
   closed_table~ : Bool,
   memory_max~ : Int32?,
@@ -72,7 +71,6 @@ pub fn Report::Report(
     } else {
       "Offline"
     },
-    "O\{opt_level}",
     if entry is Some(name) {
       "entry \{name}"
     } else {

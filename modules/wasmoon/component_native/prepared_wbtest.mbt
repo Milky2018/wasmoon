@@ -22,11 +22,10 @@ test "prepared code avoids compilation across independent live Stores" {
       #| (func (export "next") (result u32) (canon lift (core func $m "next"))))
     ),
   )
-  let code = prepare_native_component_code([component], opt_level=0)
+  let code = prepare_native_component_code([component])
   let compilations = Ref(0)
   fn session() -> @runtime_impl.ComponentLinker raise {
     let (engine, _) = native_component_session_with_contexts(
-      0,
       fn(_) { () },
       prepared_code=Some(code),
       on_compile=fn() { compilations.val += 1 },
@@ -59,7 +58,7 @@ test "prepared code does not execute guest start or retain failed instances" {
       #| (core instance $m (instantiate $M)))
     ),
   )
-  let code = prepare_native_component_code([component], opt_level=0)
+  let code = prepare_native_component_code([component])
   for _ in 0..<2 {
     let linker = @runtime_impl.ComponentLinker::with_core_execution_engine(
       code.open_session(),
@@ -98,11 +97,10 @@ test "prepared code rejects reuse when imported globals become aliases" {
       $|  (export "y" (global $p "\{second}"))))))
       $| (func (export "run") (result u32) (canon lift (core func $c "run"))))
     let component = prepared_test_component(source)
-    let code = prepare_native_component_code([component], opt_level=0)
+    let code = prepare_native_component_code([component])
     let size = code.artifacts.length()
     let compilations = Ref(0)
     let (engine, _) = native_component_session_with_contexts(
-      0,
       fn(_) { () },
       prepared_code=Some(code),
       on_compile=fn() { compilations.val += 1 },
@@ -137,10 +135,9 @@ test "prepared code matches actual imported memory maximum before reuse" {
       $| (func (export "grow") (param "pages" u32) (result u32)
       $|  (canon lift (core func $c "grow"))))
     let component = prepared_test_component(source)
-    let code = prepare_native_component_code([component], opt_level=0)
+    let code = prepare_native_component_code([component])
     let compilations = Ref(0)
     let (engine, _) = native_component_session_with_contexts(
-      0,
       fn(_) { () },
       prepared_code=Some(code),
       on_compile=fn() { compilations.val += 1 },
@@ -168,7 +165,7 @@ test "prepared code retains installation quotas and failure rollback" {
       #| (func (export "run") (canon lift (core func $m "run"))))
     ),
   )
-  let code = prepare_native_component_code([component], opt_level=0)
+  let code = prepare_native_component_code([component])
   let budget = @runtime.ResourceBudget::new(code_bytes=0L)
   let denied = @runtime_impl.ComponentLinker::with_core_execution_engine(
     code.open_session(),
@@ -214,11 +211,10 @@ test "prepared code covers nested definitions with bounded immutable storage" {
       #| (export "run" (func $run)))
     ),
   )
-  let code = prepare_native_component_code([component, component], opt_level=0)
+  let code = prepare_native_component_code([component, component])
   assert_eq(code.artifacts.length(), 1)
   let compilations = Ref(0)
   let (engine, _) = native_component_session_with_contexts(
-    0,
     fn(_) { () },
     prepared_code=Some(code),
     on_compile=fn() { compilations.val += 1 },
@@ -241,11 +237,11 @@ test "prepared code cannot override the session compilation policy" {
       #| (func (export "run") (result u32) (canon lift (core func $m "run"))))
     ),
   )
-  let code = prepare_native_component_code([component], opt_level=0)
+  let code = prepare_native_component_code([component])
   let compilations = Ref(0)
   let (engine, _) = native_component_session_with_contexts(
-    1,
     fn(_) { () },
+    formbt=true,
     prepared_code=Some(code),
     on_compile=fn() { compilations.val += 1 },
   )
@@ -274,7 +270,6 @@ test "component compilation reentry cannot replace the owned core module" {
     instance,
     store,
     @wasmoon_jit.host_native_target(),
-    2,
     fn(_) { false },
     on_compile=fn() {
       module_.codes[0] = replacement.codes[0]
@@ -288,7 +283,7 @@ test "component compilation reentry cannot replace the owned core module" {
 }
 
 ///|
-test "component preparation applies the range-check profile at O0" {
+test "component preparation applies the range-check profile" {
   let component = prepared_test_component(
     (
       #|(component (core module $M
@@ -304,11 +299,7 @@ test "component preparation applies the range-check profile at O0" {
     ),
   )
   for formbt in [false, true] {
-    let prepared = prepare_native_component_code(
-      [component],
-      opt_level=0,
-      formbt~,
-    )
+    let prepared = prepare_native_component_code([component], formbt~)
     guard prepared.artifacts.values().to_array() is [artifact] else {
       fail("expected one core module")
     }
@@ -342,11 +333,7 @@ test "inlined component stores retain the original core instruction offsets" {
     @component.parse_component(bytes),
     ComponentValidationConfig(false),
   )
-  let prepared = prepare_native_component_code(
-    [component],
-    opt_level=2,
-    formbt=true,
-  )
+  let prepared = prepare_native_component_code([component], formbt=true)
   assert_eq(prepared.artifacts.length(), 2)
   for _, artifact in prepared.artifacts {
     assert_true(
@@ -358,7 +345,6 @@ test "inlined component stores retain the original core instruction offsets" {
   for code in [Some(prepared), None] {
     let compilations = Ref(0)
     let (engine, contexts) = native_component_session_with_contexts(
-      2,
       fn(_) { () },
       formbt=true,
       prepared_code=code,
@@ -422,7 +408,6 @@ test "an exported binary core module retains trap offsets across linkers" {
     .get_export("m")
     .unwrap()
   let (engine, contexts) = native_component_session_with_contexts(
-    2,
     fn(_) { () },
     formbt=true,
   )
@@ -473,7 +458,6 @@ test "a prepared Component applies the calling Store's NaN policy" {
     )
     let compiled = Ref(0)
     let (engine, _) = native_component_session_with_contexts(
-      2,
       fn(_) { () },
       prepared_code=Some(prepared),
       on_compile=fn() { compiled.val += 1 },
@@ -512,7 +496,6 @@ test "failed global binding publishes neither cells nor callable registrations" 
     module_,
     debug=false,
     dump_on_trap=false,
-    opt_level=0,
   )
   let loaded = verify_component_artifact(artifact)
   let mut global_failures = 0
@@ -594,7 +577,6 @@ test "rollback and both close orders return bound JIT code reservations" {
     module_,
     debug=false,
     dump_on_trap=false,
-    opt_level=0,
   )
   let loaded = verify_component_artifact(artifact)
   for store_first in [false, true] {
@@ -662,7 +644,6 @@ test "Core binding preserves code quota errors during continuation preparation" 
     m,
     debug=false,
     dump_on_trap=false,
-    opt_level=0,
     stack_switching=true,
   )
   let loaded = @wasmoon_jit.verify_compiled_jit_artifact(artifact)

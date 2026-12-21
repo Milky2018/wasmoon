@@ -510,7 +510,7 @@ fn eval_icmp_i64(cc : @milkir.IntCC, a : Int64, b : Int64) -> Bool {
 /// Alias/copy canonicalization pass.
 /// Resolves visible copy chains along the dominator tree and rewrites operands
 /// to canonical values (Cranelift analogue: `resolve_all_aliases()`).
-fn canonicalize_aliases(func : @milkir.Function) -> OptResult {
+pub fn canonicalize_aliases(func : @milkir.Function) -> OptResult {
   canonicalize_aliases_with_analysis(func, None)
 }
 

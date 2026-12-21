@@ -48,13 +48,7 @@ test "numeric array access regions preserve aliases packed values and cold traps
       ),
     )
     @validator.validate_module(module_)
-    for
-      (opt_level, enable_cancellation) in [
-        (0, false),
-        (2, false),
-        (3, false),
-        (2, true),
-      ] {
+    for enable_cancellation in [false, true] {
       let store = @runtime.Store::with_c_heap()
       defer store.close()
       let instance = @executor.instantiate_module_with_imports(
@@ -66,7 +60,6 @@ test "numeric array access regions preserve aliases packed values and cold traps
         module_,
         instance,
         store,
-        opt_level~,
         enable_cancellation~,
       )
       defer context.close()
@@ -116,34 +109,32 @@ test "array regions end at host reentry and relocating collection" {
     ),
   )
   @validator.validate_module(module_)
-  for opt_level in [0, 2, 3] {
-    let store = @runtime.Store::with_c_heap()
-    defer store.close()
-    let calls = Ref(0)
-    let host = store.alloc_host_func(
-      fn(args) raise @runtime.RuntimeError {
-        guard args is [ArrayRef(array)] else { raise TypeMismatch }
-        calls.val += 1
-        store.collect_garbage(additional_roots=[ArrayRef(array)]) |> ignore
-        store.array_set(array, 0, I32(35))
-        []
-      },
-      func_type={ params: [RefArray(0)], results: [], },
-    )
-    let imports = @runtime.Imports(store)
-    imports.add_func("h", "collect", host)
-    let instance = @executor.instantiate_module_with_imports(
-      store, module_, imports,
-    )
-    let context = build_gc_root_context(module_, instance, store, opt_level~)
-    defer context.close()
-    context.install_hostcall_dispatcher(store, instance)
-    for _ in 0..<3 {
-      assert_eq(context.call_core_func(store, instance, 1, []), [I32(42)])
-      store.collect_garbage() |> ignore
-    }
-    assert_eq(calls.val, 3)
+  let store = @runtime.Store::with_c_heap()
+  defer store.close()
+  let calls = Ref(0)
+  let host = store.alloc_host_func(
+    fn(args) raise @runtime.RuntimeError {
+      guard args is [ArrayRef(array)] else { raise TypeMismatch }
+      calls.val += 1
+      store.collect_garbage(additional_roots=[ArrayRef(array)]) |> ignore
+      store.array_set(array, 0, I32(35))
+      []
+    },
+    func_type={ params: [RefArray(0)], results: [], },
+  )
+  let imports = @runtime.Imports(store)
+  imports.add_func("h", "collect", host)
+  let instance = @executor.instantiate_module_with_imports(
+    store, module_, imports,
+  )
+  let context = build_gc_root_context(module_, instance, store)
+  defer context.close()
+  context.install_hostcall_dispatcher(store, instance)
+  for _ in 0..<3 {
+    assert_eq(context.call_core_func(store, instance, 1, []), [I32(42)])
+    store.collect_garbage() |> ignore
   }
+  assert_eq(calls.val, 3)
 }
 
 ///|
@@ -168,7 +159,7 @@ test "native entry validates nullability object kind and concrete array subtypin
   )
   let array = store.alloc_array(1, [I32(7), I32(42)], instance~)
   let struct_ = store.alloc_struct(2, [I32(42)], instance~)
-  let context = build_gc_root_context(module_, instance, store, opt_level=2)
+  let context = build_gc_root_context(module_, instance, store)
   defer context.close()
   for index in [0, 1] {
     assert_eq(
@@ -220,7 +211,7 @@ test "array views from nullable fields preserve zero trip and first access traps
     ),
   )
   @validator.validate_module(module_)
-  for (opt_level, enable_cancellation) in [(0, false), (2, false), (2, true)] {
+  for enable_cancellation in [false, true] {
     let store = @runtime.Store::with_c_heap()
     defer store.close()
     let instance = @executor.instantiate_module_with_imports(
@@ -232,7 +223,6 @@ test "array views from nullable fields preserve zero trip and first access traps
       module_,
       instance,
       store,
-      opt_level~,
       enable_cancellation~,
     )
     defer context.close()

@@ -13,7 +13,7 @@ test "atomic ordering preserves unused accesses and invalidates ordinary loads" 
   builder.return_([before, after])
   let func = builder.finalize()
   func.verify()
-  optimize_with_level(func, O2) |> ignore
+  optimize(func) |> ignore
   func.verify()
   let mut loads = 0
   let mut atomics = 0

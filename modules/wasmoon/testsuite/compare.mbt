@@ -322,19 +322,6 @@ pub fn compare_jit_interp(
   nova~ : Bool = false,
   osr~ : Bool = false,
 ) -> CompareResult {
-  compare_jit_interp_with_opt_level(source, func_name, args, 0, nova~, osr~)
-}
-
-///|
-/// Run the interpreter and a JIT compiled at the requested optimization level.
-pub fn compare_jit_interp_with_opt_level(
-  source : String,
-  func_name : String,
-  args : Array[@types.Value],
-  opt_level : Int32,
-  nova~ : Bool = false,
-  osr~ : Bool = false,
-) -> CompareResult {
   // Parse the WAT source
   let mod_ = @wat.parse(source) catch {
     e => {
@@ -380,14 +367,13 @@ pub fn compare_jit_interp_with_opt_level(
   let interp_result = run_interp(interp_mod, func_name, args)
 
   // Run JIT
-  let jit_result = run_jit_with_opt_level(
+  let jit_result = run_jit(
     mod_,
     func_name,
     idx,
     args,
     param_types,
     result_types,
-    opt_level,
     nova~,
     osr~,
   )
@@ -437,21 +423,6 @@ pub fn run_jit(
   args : Array[@types.Value],
   param_types : ArrayView[@types.ValueType],
   result_types : ArrayView[@types.ValueType],
-) -> Result[Array[@types.Value], String] {
-  run_jit_with_opt_level(
-    mod_, func_name, func_idx, args, param_types, result_types, 0,
-  )
-}
-
-///|
-fn run_jit_with_opt_level(
-  mod_ : @types.Module,
-  func_name : String,
-  func_idx : Int32,
-  args : Array[@types.Value],
-  param_types : ArrayView[@types.ValueType],
-  result_types : ArrayView[@types.ValueType],
-  opt_level : Int32,
   nova~ : Bool = false,
   osr~ : Bool = false,
 ) -> Result[Array[@types.Value], String] {
@@ -487,7 +458,6 @@ fn run_jit_with_opt_level(
       mod_,
       debug=false,
       dump_on_trap=false,
-      opt_level~,
     ) catch {
       err => return Err("\{err}")
     }

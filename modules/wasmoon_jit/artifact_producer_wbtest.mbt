@@ -3,7 +3,6 @@ fn artifact_wbtest_manifest(
   target : NativeTarget,
 ) -> @artifact.CompatibilityManifest {
   let policy : @artifact.CompilationPolicy = {
-    optimization_level: O2,
     code_model: Small,
     call_binding: DirectBody,
     nan_canonicalization: false,
@@ -155,7 +154,7 @@ test "artifact producer preserves symbolic imported and internal code targets" {
     content=(
       #|{
       #|  manifest: {
-      #|    format_version: 15,
+      #|    format_version: 16,
       #|    target: {
       #|      architecture: X64,
       #|      operating_system_abi: MacOS,
@@ -171,7 +170,6 @@ test "artifact producer preserves symbolic imported and internal code targets" {
       #|      semantic_features_digest: sha256:db16a81b3b565b635f74daa02c4509ba368390794c615783c40d28ccd8db40c1,
       #|    },
       #|    policy: {
-      #|      optimization_level: O2,
       #|      code_model: Small,
       #|      call_binding: DirectBody,
       #|      nan_canonicalization: false,
@@ -309,11 +307,10 @@ async test "cache directory listing distinguishes missing directories and unread
   }
   let bytes = Bytes::from_array(wasm)
   let input = ValidatedJITInput::parse(bytes)
-  let _ = input.load_or_compile(cache_dir~, opt_level=2)
+  let _ = input.load_or_compile(cache_dir~)
   let plan = @compiler.CompilationPlan::prepare(
     input.validated,
     source_module=Some(input.bytes),
-    2,
   )
   let compatibility = jit_artifact_compatibility(plan.manifest)
   let scalar = lookup_scalar_functions(

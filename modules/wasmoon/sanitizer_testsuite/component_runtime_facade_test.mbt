@@ -249,7 +249,7 @@ test "closing one interpreter session leaves its sibling operational" {
 
 ///|
 test "closing one native session leaves its sibling operational" {
-  let engine = @component.native_component_engine(opt_level=0)
+  let engine = @component.native_component_engine()
   let first_runtime = @component.ComponentRuntime(engine~)
   let second_runtime = @component.ComponentRuntime(engine~)
   defer second_runtime.close()
@@ -384,9 +384,7 @@ async test "WASI runtime ownership rejects external context close" {
 test "component runtime native engine executes without interpreter fallback" {
   let events : Array[@component.NativeComponentExecutionEvent] = []
   let runtime = @component.ComponentRuntime(
-    engine=@component.native_component_engine(opt_level=0, on_execution=fn(
-      event,
-    ) {
+    engine=@component.native_component_engine(on_execution=fn(event) {
       events.push(event)
     }),
   )
@@ -411,9 +409,7 @@ test "native execution callback can close its runtime during suspension" {
   let reentrant_errors : Array[@component.ComponentRuntimeError] = []
   let reentrant_returned = Ref(false)
   let runtime = @component.ComponentRuntime(
-    engine=@component.native_component_engine(opt_level=0, on_execution=fn(
-      event,
-    ) {
+    engine=@component.native_component_engine(on_execution=fn(event) {
       events.push(event)
       (close_runtime.val)()
       (reenter_call.val)()
@@ -462,9 +458,7 @@ test "native execution callback rejects same-call reentry" {
   let reentrant_errors : Array[@component.ComponentRuntimeError] = []
   let reentrant_returned = Ref(false)
   let runtime = @component.ComponentRuntime(
-    engine=@component.native_component_engine(opt_level=0, on_execution=fn(
-      event,
-    ) {
+    engine=@component.native_component_engine(on_execution=fn(event) {
       events.push(event)
       (reenter_call.val)()
     }),
@@ -503,9 +497,7 @@ test "native side-task callback close defers teardown until publication" {
   let reentrant_errors : Array[@component.ComponentRuntimeError] = []
   let reentrant_returned = Ref(false)
   let runtime = @component.ComponentRuntime(
-    engine=@component.native_component_engine(opt_level=0, on_execution=fn(
-      event,
-    ) {
+    engine=@component.native_component_engine(on_execution=fn(event) {
       if armed.val {
         events.push(event)
         (reenter_call.val)()

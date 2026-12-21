@@ -44,52 +44,45 @@ fn wide_multiply_source() -> String {
 
 ///|
 test "wide unsigned products preserve both halves at integer boundaries" {
-  for opt_level in [0, 2, 3] {
-    for
-      (a, b, low, high) in [
-        (0L, 0L, 0L, 0L),
-        (1L, -1L, -1L, 0L),
-        (-1L, -1L, 1L, -2L),
-        (-9223372036854775808L, 2L, 0L, 1L),
-        (-9223372036854775808L, -9223372036854775808L, 0L, 4611686018427387904L),
-        (4294967295L, 4294967295L, -8589934591L, 0L),
-        (4294967296L, 4294967296L, 0L, 1L),
-      ] {
-      let result = @testsuite.compare_jit_interp_with_opt_level(
-        wide_multiply_source(),
-        "test",
-        [I64(a), I64(b)],
-        opt_level,
-      )
-      inspect(result, content="matched")
-      assert_eq(
-        @testsuite.run_interp_only(wide_multiply_source(), "test", [
-          I64(a),
-          I64(b),
-        ]),
-        Ok([I64(low), I64(high)]),
-      )
-    }
+  for
+    (a, b, low, high) in [
+      (0L, 0L, 0L, 0L),
+      (1L, -1L, -1L, 0L),
+      (-1L, -1L, 1L, -2L),
+      (-9223372036854775808L, 2L, 0L, 1L),
+      (-9223372036854775808L, -9223372036854775808L, 0L, 4611686018427387904L),
+      (4294967295L, 4294967295L, -8589934591L, 0L),
+      (4294967296L, 4294967296L, 0L, 1L),
+    ] {
+    let result = @testsuite.compare_jit_interp(wide_multiply_source(), "test", [
+      I64(a),
+      I64(b),
+    ])
+    inspect(result, content="matched")
+    assert_eq(
+      @testsuite.run_interp_only(wide_multiply_source(), "test", [
+        I64(a),
+        I64(b),
+      ]),
+      Ok([I64(low), I64(high)]),
+    )
   }
 }
 
 ///|
 test "wide product random checksum agrees with arbitrary precision arithmetic" {
-  for opt_level in [0, 2, 3] {
-    let result = @testsuite.compare_jit_interp_with_opt_level(
-      wide_multiply_source(),
-      "checksum",
-      [],
-      opt_level,
-    )
-    inspect(result, content="matched")
-    // Independently computed with unsigned arbitrary-precision products; the
-    // interpreter still executes the original limb decomposition.
-    assert_eq(
-      @testsuite.run_interp_only(wide_multiply_source(), "checksum", []),
-      Ok([I64(-3416368657776049373L)]),
-    )
-  }
+  let result = @testsuite.compare_jit_interp(
+    wide_multiply_source(),
+    "checksum",
+    [],
+  )
+  inspect(result, content="matched")
+  // Independently computed with unsigned arbitrary-precision products; the
+  // interpreter still executes the original limb decomposition.
+  assert_eq(
+    @testsuite.run_interp_only(wide_multiply_source(), "checksum", []),
+    Ok([I64(-3416368657776049373L)]),
+  )
 }
 
 ///|
@@ -109,16 +102,9 @@ test "near-miss wide products retain their original arithmetic" {
         new="local.get $al local.get $al i64.mul",
       ),
     ] {
-    for opt_level in [2, 3] {
-      inspect(
-        @testsuite.compare_jit_interp_with_opt_level(
-          source,
-          "checksum",
-          [],
-          opt_level,
-        ),
-        content="matched",
-      )
-    }
+    inspect(
+      @testsuite.compare_jit_interp(source, "checksum", []),
+      content="matched",
+    )
   }
 }

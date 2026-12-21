@@ -43,7 +43,6 @@ test "run validation seam rejects invalid decoded module" {
     evidence,
     debug=false,
     dump_on_trap=false,
-    opt_level=2,
   )
   inspect(from_evidence.functions.length(), content="1")
   let caller_mutable = @parser.parse_module(minimal_i32_const_module_bytes())
@@ -51,7 +50,6 @@ test "run validation seam rejects invalid decoded module" {
     caller_mutable,
     debug=false,
     dump_on_trap=false,
-    opt_level=2,
     on_progress=fn(_) {
       caller_mutable.codes.clear()
       None
@@ -59,12 +57,7 @@ test "run validation seam rejects invalid decoded module" {
   )
   assert_eq(@artifact.encode(from_evidence), @artifact.encode(from_mutable))
   let raw_rejected = try {
-    let _ = compile_module_to_jit(
-      invalid,
-      debug=false,
-      dump_on_trap=false,
-      opt_level=2,
-    )
+    let _ = compile_module_to_jit(invalid, debug=false, dump_on_trap=false)
     false
   } catch {
     ValidationFailed(_) => true
@@ -100,7 +93,6 @@ test "compile api: records cancellation safepoints" {
     compiled.manifest.policy,
     content=(
       #|{
-      #|  optimization_level: O2,
       #|  code_model: Small,
       #|  call_binding: DirectBody,
       #|  nan_canonicalization: false,
@@ -135,7 +127,7 @@ test "compile api: parse failure emits failed stage" {
 
 ///|
 test "run JIT cache version tracks the artifact format" {
-  inspect(@wasmoon_jit.jit_cache_version(), content="v15")
+  inspect(@wasmoon_jit.jit_cache_version(), content="v16")
 }
 
 ///|
@@ -218,7 +210,8 @@ test "run JIT cache override is authoritative and missing user dirs disable cach
 
 ///|
 fn cache_test_file(label : String) -> String {
-  @test_fs.temp_dir() + "/wasmoon-v14-cache-\{label}.cwasm"
+  @test_fs.temp_dir() +
+  "/wasmoon-\{@wasmoon_jit.jit_cache_version()}-cache-\{label}.cwasm"
 }
 
 ///|
@@ -232,7 +225,7 @@ async fn write_cache_test_bytes(path : String, bytes : Bytes) -> Unit {
 }
 
 ///|
-async test "run JIT cache accepts an exactly compatible v14 artifact" {
+async test "run JIT cache accepts an exactly compatible artifact" {
   let artifact = compile_module(minimal_i32_const_module_bytes())
   let deterministic_manifest = {
     ..artifact.manifest,
@@ -254,7 +247,7 @@ async test "run JIT cache accepts an exactly compatible v14 artifact" {
   inspect(long_path.contains(".."), content="false")
   let different_policy = {
     ..deterministic_manifest,
-    policy: { ..deterministic_manifest.policy, optimization_level: O3, },
+    policy: { ..deterministic_manifest.policy, debug_info: true, },
   }
   inspect(
     @wasmoon_jit.jit_cache_file("", different_policy) != filename,
@@ -273,7 +266,6 @@ async test "run JIT cache accepts an exactly compatible v14 artifact" {
     loaded.artifact().manifest.policy,
     content=(
       #|{
-      #|  optimization_level: O2,
       #|  code_model: Small,
       #|  call_binding: DirectBody,
       #|  nan_canonicalization: false,
@@ -289,12 +281,14 @@ async test "run JIT cache accepts an exactly compatible v14 artifact" {
 async test "run JIT cache removes corrupt and old entries" {
   let artifact = compile_module(minimal_i32_const_module_bytes())
   let compatibility = jit_artifact_compatibility(artifact.manifest)
+  let previous = @artifact.encode(artifact).to_array()
+  previous[4] = b'\x0f'
   let outcomes : Array[(String, Bool, Bool)] = []
   for
     fixture in [
       ("empty", b""),
       ("corrupt", Bytes::from_array([b'n', b'o', b'p', b'e'])),
-      ("old", Bytes::from_array([b'c', b'w', b'a', b's', 8, 0, 0, 0])),
+      ("old", Bytes::from_array(previous)),
     ] {
     let (label, bytes) = fixture
     let path = cache_test_file(label)
@@ -316,10 +310,10 @@ async test "run JIT cache removes corrupt and old entries" {
 
 ///|
 async test "run JIT cache removes incompatible and oversized entries" {
-  let artifact = compile_module(minimal_i32_const_module_bytes(), opt_level=2)
+  let artifact = compile_module(minimal_i32_const_module_bytes())
   let other_policy = compile_module(
     minimal_i32_const_module_bytes(),
-    opt_level=3,
+    enable_cancellation=true,
   )
   let bytes = @artifact.encode(artifact)
   let incompatible_path = cache_test_file("incompatible")
@@ -476,7 +470,6 @@ test "CLI JIT table binding preserves authoritative GC and function entries" {
     code,
     debug=false,
     dump_on_trap=false,
-    opt_level=0,
   )
   let module_ = @jit.JITModule::load_artifact(
     verify_compiled_jit_artifact(artifact),
@@ -530,7 +523,6 @@ test "CLI JIT atomic add artifacts track the host CPU requirement" {
     module_,
     debug=false,
     dump_on_trap=false,
-    opt_level=0,
   )
   let load_only = @core_wat.parse(
     (
@@ -545,7 +537,6 @@ test "CLI JIT atomic add artifacts track the host CPU requirement" {
     load_only,
     debug=false,
     dump_on_trap=false,
-    opt_level=0,
   )
   assert_true(load_artifact.manifest.required_cpu_features.is_empty())
   let expected = @wasmoon_jit.wasm_host_cpu_requirements(module_)
@@ -587,7 +578,6 @@ test "CLI JIT x64 bit-manipulation artifacts track optional host CPU requirement
     module_,
     debug=false,
     dump_on_trap=false,
-    opt_level=2,
   )
   let expected = @wasmoon_jit.wasm_host_cpu_requirements(module_)
   let manifest = artifact.manifest
@@ -634,7 +624,7 @@ async test "mapped module retains local calls across file replacement and repeat
       #| (func $forward (result i32) return_call $answer))
     ),
   )
-  let a = compile_module(@encoder.encode_bytes(m), opt_level=0)
+  let a = compile_module(@encoder.encode_bytes(m))
   assert_true(a.functions.all(f => f.relocations.is_empty()))
   assert_true(@wasmoon_jit.save_jit_cache(path, a) is Ok(_))
   let loaded = @wasmoon_jit.load_jit_cache(
@@ -772,7 +762,7 @@ async test "validated JIT cache rebinds imports and rebuilds rejected entries" {
 }
 
 ///|
-async test "validated JIT cache hits when prewarmed via either input.cache_file or artifact.manifest after O2 folding" {
+async test "validated JIT cache hits when prewarmed via either input.cache_file or artifact.manifest after folding" {
   let root = @fs.tmpdir(prefix="wasmoon-prewarm-")
   defer @fs.remove(root, recursive=true)
   let source =
@@ -782,22 +772,20 @@ async test "validated JIT cache hits when prewarmed via either input.cache_file 
     #|    i32.popcnt))
   let bytes = @encoder.encode_bytes(@core_wat.parse(source))
   let input = ValidatedJITInput::parse(bytes)
-  let artifact = input.compile(opt_level=2)
-  // O2 constant-folds `i32.popcnt(7)` to `3`, so the emitted artifact requires no optional ISA features.
+  let artifact = input.compile()
+  // The optimizer constant-folds `i32.popcnt(7)` to `3`, so the emitted artifact requires no optional ISA features.
   assert_true(artifact.manifest.required_cpu_features.is_empty())
 
   // Prewarming via the explicit lookup key helper (`input.cache_file`) hits immediately.
   let dir_explicit = root + "/explicit"
   inspect(@wasmoon_jit.ensure_jit_cache_dir(dir_explicit), content="true")
-  let explicit_key = input.cache_file(cache_dir=dir_explicit, opt_level=2)
+  let explicit_key = input.cache_file(cache_dir=dir_explicit)
   inspect(
     @wasmoon_jit.save_jit_cache(explicit_key, artifact) is Ok(_),
     content="true",
   )
   let mut compiled_explicit = false
-  let _ = input.load_or_compile(cache_dir=dir_explicit, opt_level=2, on_progress=fn(
-    _,
-  ) {
+  let _ = input.load_or_compile(cache_dir=dir_explicit, on_progress=fn(_) {
     compiled_explicit = true
     None
   })
@@ -812,9 +800,7 @@ async test "validated JIT cache hits when prewarmed via either input.cache_file 
     content="true",
   )
   let mut compiled_emitted = false
-  let _ = input.load_or_compile(cache_dir=dir_emitted, opt_level=2, on_progress=fn(
-    _,
-  ) {
+  let _ = input.load_or_compile(cache_dir=dir_emitted, on_progress=fn(_) {
     compiled_emitted = true
     None
   })
@@ -848,13 +834,11 @@ async test "validated JIT cache persists and reuses large scalar functions acros
     @encoder.encode_bytes(@core_wat.parse(wat_b)),
   )
   inspect(
-    input_a.cache_manifest(opt_level=2).required_cpu_features.is_empty(),
+    input_a.cache_manifest().required_cpu_features.is_empty(),
     content="true",
   )
   let translated_a : Array[Int32] = []
-  let loaded_a = input_a.load_or_compile(cache_dir~, opt_level=2, on_progress=fn(
-    event,
-  ) {
+  let loaded_a = input_a.load_or_compile(cache_dir~, on_progress=fn(event) {
     if event.stage is Translate && event.func_idx is Some(idx) {
       translated_a.push(idx)
     }
@@ -867,9 +851,7 @@ async test "validated JIT cache persists and reuses large scalar functions acros
     content="true",
   )
   let translated_b : Array[Int32] = []
-  let loaded_b = input_b.load_or_compile(cache_dir~, opt_level=2, on_progress=fn(
-    event,
-  ) {
+  let loaded_b = input_b.load_or_compile(cache_dir~, on_progress=fn(event) {
     if event.stage is Translate && event.func_idx is Some(idx) {
       translated_b.push(idx)
     }
@@ -948,64 +930,51 @@ test "formbt expands loop checks and preserves the failing call's source" {
     #|     local.get $i i32.const 3 i32.add i32.const 0 local.get $hi call $guard
     #|     local.get $i i32.const 1 i32.add local.set $i br $next end end))
   let bytes = @encoder.encode_bytes(@core_wat.parse(wat))
-  for (level, default_calls) in [(0, 4), (2, 2)] {
-    let baseline = PrelinkTrace({})
-    let default = compile_module(
-      bytes,
-      diagnostics=baseline.observer(),
-      opt_level=level,
+  let baseline = PrelinkTrace({})
+  let default = compile_module(bytes, diagnostics=baseline.observer())
+  let trace = PrelinkTrace({})
+  let tuned = compile_module(bytes, diagnostics=trace.observer(), formbt=true)
+  assert_not_eq(
+    default.manifest.module_identity,
+    tuned.manifest.module_identity,
+  )
+  let traces = []
+  for
+    (artifact, trace, expected_calls) in [
+      (default, baseline, 2),
+      (tuned, trace, 0),
+    ] {
+    let calls = trace.function(artifact, 1).relocations.filter(r => {
+      r.target is Code(symbol) && symbol.name == "wasm.func.0"
+    })
+    assert_eq(calls.length(), expected_calls)
+    let module_ = @jit.JITModule::load_artifact(
+      verify_compiled_jit_artifact(@artifact.decode(@artifact.encode(artifact))),
+      [([I32, I32, I32], []), ([I32, I32], [])],
     )
-    let trace = PrelinkTrace({})
-    let tuned = compile_module(
-      bytes,
-      diagnostics=trace.observer(),
-      opt_level=level,
-      formbt=true,
-    )
-    assert_not_eq(
-      default.manifest.module_identity,
-      tuned.manifest.module_identity,
-    )
-    let traces = []
-    for
-      (artifact, trace, expected_calls) in [
-        (default, baseline, default_calls),
-        (tuned, trace, 0),
-      ] {
-      let calls = trace.function(artifact, 1).relocations.filter(r => {
-        r.target is Code(symbol) && symbol.name == "wasm.func.0"
-      })
-      assert_eq(calls.length(), expected_calls)
-      let module_ = @jit.JITModule::load_artifact(
-        verify_compiled_jit_artifact(
-          @artifact.decode(@artifact.encode(artifact)),
-        ),
-        [([I32, I32, I32], []), ([I32, I32], [])],
-      )
-      defer module_.close()
-      let scan = module_.get_func(1).unwrap()
-      assert_eq(module_.call_with_context(scan, [1L, 3L]), [])
-      try module_.call_with_context(scan, [1L, 2L]) catch {
-        JITTrap(_, _) => ()
-        error => fail(error.to_string())
-      } noraise {
-        _ => fail("fourth range check returned")
-      }
-      let frames = module_.get_last_trap_report().unwrap().wasm_frames
-      guard frames
-        is [
-          { func_idx: 0, wasm_offset: Some(leaf), .. },
-          { func_idx: 1, wasm_offset: Some(site), .. },
-          ..,
-        ] else {
-        fail("missing range-check trap frames")
-      }
-      assert_eq(bytes[leaf.to_int()], b'\x00')
-      assert_eq(bytes[site.to_int()], b'\x10')
-      traces.push((leaf, site))
+    defer module_.close()
+    let scan = module_.get_func(1).unwrap()
+    assert_eq(module_.call_with_context(scan, [1L, 3L]), [])
+    try module_.call_with_context(scan, [1L, 2L]) catch {
+      JITTrap(_, _) => ()
+      error => fail(error.to_string())
+    } noraise {
+      _ => fail("fourth range check returned")
     }
-    assert_eq(traces[0], traces[1])
+    let frames = module_.get_last_trap_report().unwrap().wasm_frames
+    guard frames
+      is [
+        { func_idx: 0, wasm_offset: Some(leaf), .. },
+        { func_idx: 1, wasm_offset: Some(site), .. },
+        ..,
+      ] else {
+      fail("missing range-check trap frames")
+    }
+    assert_eq(bytes[leaf.to_int()], b'\x00')
+    assert_eq(bytes[site.to_int()], b'\x10')
+    traces.push((leaf, site))
   }
+  assert_eq(traces[0], traces[1])
 }
 
 ///|
@@ -1037,7 +1006,6 @@ test "formbt inlines array length and range checks in a fragmented loop" {
   let artifact = compile_module(
     bytes,
     diagnostics=trace.observer(),
-    opt_level=2,
     formbt=true,
   )
   let calls = trace.function(artifact, 2).relocations
@@ -1088,7 +1056,6 @@ test "formbt spends only the remaining inline budget on wider loops" {
       let artifact = compile_module(
         bytes,
         diagnostics=trace.observer(),
-        opt_level=2,
         formbt~,
       )
       let calls = trace.function(artifact, 2).relocations
@@ -1117,7 +1084,7 @@ test "AArch64 cancellation polls save only volatile registers live across each c
     #|    local.get 0 local.get 1 i32.add local.get 2 i32.xor)
     #|  (func (result i32) i32.const 42))
   let bytes = @encoder.encode_bytes(@core_wat.parse(wat))
-  let a = compile_module(bytes, opt_level=2, enable_cancellation=true)
+  let a = compile_module(bytes, enable_cancellation=true)
   guard a.manifest.target.architecture is AArch64 else { return }
   // Little-endian stores immediately before BL and loads immediately after it.
   // Length needs x0/x1, arithmetic needs x1/x2/x3, the constant needs none.
@@ -1155,12 +1122,7 @@ test "stripped array_length preserves a yielded argument and the faulting load's
     #|    i32.const 13 i32.const 42 i32.store align=1
     #|    local.get 0 call 0))
   let bytes = @encoder.encode_bytes(@core_wat.parse(wat))
-  let artifact = compile_module(
-    bytes,
-    opt_level=2,
-    enable_cancellation=true,
-    formbt=true,
-  )
+  let artifact = compile_module(bytes, enable_cancellation=true, formbt=true)
   let module_ = @jit.JITModule::load_artifact(
     verify_compiled_jit_artifact(artifact),
     [([I32], [I32]), ([I32], [I32])],
@@ -1214,7 +1176,7 @@ test "slow polls preserve floating-point and full vector arguments across a yiel
     $|    local.get 9 i64.trunc_f64_s \{adds})
     $|  (func (export "run") (result i64) \{args} f64.const 6 call 0))
   let bytes = @encoder.encode_bytes(@core_wat.parse(wat))
-  let artifact = compile_module(bytes, opt_level=2, enable_cancellation=true)
+  let artifact = compile_module(bytes, enable_cancellation=true)
   let m = @jit.JITModule::load_artifact(
     verify_compiled_jit_artifact(artifact),
     [(Array::make(9, V128) + [F64], [I64]), ([], [I64])],
@@ -1243,7 +1205,7 @@ test "slow loop polls preserve a loop-carried value after its input dies" {
     #|     local.get 0 i32.const 1 i32.sub local.tee 0 br_if 0
     #|   end local.get 2))
   let bytes = @encoder.encode_bytes(@core_wat.parse(wat))
-  let artifact = compile_module(bytes, opt_level=2, enable_cancellation=true)
+  let artifact = compile_module(bytes, enable_cancellation=true)
   let m = @jit.JITModule::load_artifact(
     verify_compiled_jit_artifact(artifact),
     [([I32, I32], [I32])],
@@ -1267,16 +1229,12 @@ test "JIT compilation raises the validation diagnostic for decoded modules" {
   let invalid = @types.Module::simple([], [], [LocalGet(0)], "invalid_local")
   let events = []
   try
-    compile_module_to_jit(
-      invalid,
-      debug=false,
-      dump_on_trap=false,
-      opt_level=0,
-      on_progress=fn(event) {
-        events.push(event)
-        None
-      },
-    )
+    compile_module_to_jit(invalid, debug=false, dump_on_trap=false, on_progress=fn(
+      event,
+    ) {
+      events.push(event)
+      None
+    })
   catch {
     ValidationFailed(message) => {
       assert_true(message.contains("invalid local index"))
@@ -1300,7 +1258,6 @@ test "empty compile selection compiles every function and reports the same total
       module_,
       debug=false,
       dump_on_trap=false,
-      opt_level=0,
       local_compile_mask=Some(mask),
       on_progress=fn(event) {
         events.push(event)

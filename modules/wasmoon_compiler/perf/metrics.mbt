@@ -129,7 +129,6 @@ pub struct RegallocLoopMetric {
 pub struct FunctionMetrics {
   func_idx : Int32
   func_name : String
-  opt_level : Int32
   ir_insts_before : Int32
   mut ir_insts_after : Int32
   mut function_compile_us : Int64
@@ -236,7 +235,6 @@ pub fn set_module_compile_us(us : Int64) -> Unit {
 pub fn begin_function(
   func_idx : Int32,
   func_name : String,
-  opt_level : Int32,
   ir_insts_before : Int32,
 ) -> Unit {
   guard enabled() else { return }
@@ -244,7 +242,6 @@ pub fn begin_function(
   current_function_state.val = Some({
     func_idx,
     func_name,
-    opt_level,
     ir_insts_before,
     ir_insts_after: ir_insts_before,
     function_compile_us: 0L,

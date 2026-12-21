@@ -123,7 +123,7 @@ test "JIT: SIB indexed loads and stores handle both dirty wrapped i32 and proven
 }
 
 ///|
-fn x64_o2_selection(
+fn x64_selection(
   source : String,
   export_name : String,
 ) -> (String, String) raise {
@@ -146,7 +146,7 @@ fn x64_o2_selection(
     local_idx,
     name=export_name,
   )
-  @wasm_optimize.optimize_core_with_level(milk, O2) |> ignore
+  @wasm_optimize.optimize_core(milk) |> ignore
   let diagnostics = @wasmoon_jit.compile_wasm_body_diagnostics_for_target(
     milk,
     vctx,
@@ -157,7 +157,7 @@ fn x64_o2_selection(
 }
 
 ///|
-test "JIT: 32-bit and 64-bit byte-swap trees match interpreter at O2 and select x64 Rev" {
+test "JIT: 32-bit and 64-bit byte-swap trees match interpreter and select x64 Rev" {
   let source =
     #|(module
     #|  (func (export "bswap32_variants") (param $x i32) (result i64)
@@ -208,25 +208,20 @@ test "JIT: 32-bit and 64-bit byte-swap trees match interpreter at O2 and select 
     #|          (i64.and (i64.shr_u (local.get $x) (i64.const 40)) (i64.const 0x000000000000FF00))
     #|          (i64.shr_u (local.get $x) (i64.const 56))))))
     #|)
-  let (ir32, vcode32) = x64_o2_selection(source, "bswap32_variants")
+  let (ir32, vcode32) = x64_selection(source, "bswap32_variants")
   inspect(ir32.contains("bswap "), content="true")
   inspect(vcode32.contains("IntUnary(W32, Rev)"), content="true")
   inspect(vcode32.contains("ZeroExtendKnownI32"), content="true")
   inspect(vcode32.contains("IntBinary(W32, Orr)"), content="false")
   inspect(vcode32.contains("IntBinary(W32, Eor)"), content="false")
-  let (ir64, vcode64) = x64_o2_selection(source, "bswap64_flat")
+  let (ir64, vcode64) = x64_selection(source, "bswap64_flat")
   inspect(ir64.contains("bswap "), content="true")
   inspect(vcode64.contains("IntUnary(W64, Rev)"), content="true")
   inspect(vcode64.contains("IntBinary(W64, Orr)"), content="false")
   for value in [0, 1, -1, 0x12345678, -2147483648, 0x7F80FF01] {
     assert_true(
       @testsuite.compare_result_is_match(
-        @testsuite.compare_jit_interp_with_opt_level(
-          source,
-          "bswap32_variants",
-          [I32(value)],
-          2,
-        ),
+        @testsuite.compare_jit_interp(source, "bswap32_variants", [I32(value)]),
       ),
     )
   }
@@ -236,19 +231,14 @@ test "JIT: 32-bit and 64-bit byte-swap trees match interpreter at O2 and select 
     ] {
     assert_true(
       @testsuite.compare_result_is_match(
-        @testsuite.compare_jit_interp_with_opt_level(
-          source,
-          "bswap64_flat",
-          [I64(value)],
-          2,
-        ),
+        @testsuite.compare_jit_interp(source, "bswap64_flat", [I64(value)]),
       ),
     )
   }
 }
 
 ///|
-test "JIT: fused 128-bit wide multiplies and vector/float constant fast paths match interpreter at O2" {
+test "JIT: fused 128-bit wide multiplies and vector/float constant fast paths match interpreter" {
   let source =
     #|(module
     #|  (func $mul128_hi_first (export "mul128_hi_first") (param $a i64) (param $b i64) (result i64)
@@ -291,7 +281,7 @@ test "JIT: fused 128-bit wide multiplies and vector/float constant fast paths ma
     #|            (i64.reinterpret_f64 (f64.const -0.0))
     #|            (i64x2.extract_lane 1 (v128.xor (v128.or (local.get $v0) (local.get $v1)) (local.get $vr))))))))
     #|)
-  let (ir_wide, vcode_wide) = x64_o2_selection(source, "mul128_hi_first")
+  let (ir_wide, vcode_wide) = x64_selection(source, "mul128_hi_first")
   inspect(ir_wide.contains("umulh "), content="true")
   inspect(vcode_wide.contains("IntWideMultiply(W64, Unsigned)"), content="true")
   inspect(vcode_wide.contains("IntHighMultiply"), content="false")
@@ -303,22 +293,18 @@ test "JIT: fused 128-bit wide multiplies and vector/float constant fast paths ma
     for b in values {
       assert_true(
         @testsuite.compare_result_is_match(
-          @testsuite.compare_jit_interp_with_opt_level(
-            source,
-            "mul128_hi_first",
-            [I64(a), I64(b)],
-            2,
-          ),
+          @testsuite.compare_jit_interp(source, "mul128_hi_first", [
+            I64(a),
+            I64(b),
+          ]),
         ),
       )
       assert_true(
         @testsuite.compare_result_is_match(
-          @testsuite.compare_jit_interp_with_opt_level(
-            source,
-            "wide_and_consts",
-            [I64(a), I64(b)],
-            2,
-          ),
+          @testsuite.compare_jit_interp(source, "wide_and_consts", [
+            I64(a),
+            I64(b),
+          ]),
         ),
       )
     }
@@ -326,7 +312,7 @@ test "JIT: fused 128-bit wide multiplies and vector/float constant fast paths ma
 }
 
 ///|
-test "JIT: BMI1/BMI2/POPCNT/LZCNT, 3-part LEA, v128 pool, short rel8 loops, and NaN-preserving float/vector select match interpreter at O2" {
+test "JIT: BMI1/BMI2/POPCNT/LZCNT, 3-part LEA, v128 pool, short rel8 loops, and NaN-preserving float/vector select match interpreter" {
   let source =
     #|(module
     #|  (func (export "bit_and_lea") (param $a i64) (param $b i64) (param $s i64) (result i64)
@@ -393,7 +379,7 @@ test "JIT: BMI1/BMI2/POPCNT/LZCNT, 3-part LEA, v128 pool, short rel8 loops, and 
     #|            (select (result v128) (local.get $vt) (local.get $vf) (local.get $cond))
     #|            (v128.const i64x2 0x0123456789abcdef 0xfedcba9876543210))))))
     #|)
-  let (_, vcode_lea) = x64_o2_selection(source, "bit_and_lea")
+  let (_, vcode_lea) = x64_selection(source, "bit_and_lea")
   inspect(
     vcode_lea.contains("IntAddShiftedLeftImmediate(W32, 2, -48)"),
     content="true",
@@ -414,24 +400,22 @@ test "JIT: BMI1/BMI2/POPCNT/LZCNT, 3-part LEA, v128 pool, short rel8 loops, and 
       for s in [0L, 1L, 31L, 32L, 63L, 65L] {
         assert_true(
           @testsuite.compare_result_is_match(
-            @testsuite.compare_jit_interp_with_opt_level(
-              source,
-              "bit_and_lea",
-              [I64(a), I64(b), I64(s)],
-              2,
-            ),
+            @testsuite.compare_jit_interp(source, "bit_and_lea", [
+              I64(a),
+              I64(b),
+              I64(s),
+            ]),
           ),
         )
       }
       for cond in [0, 1, -1, -2147483648, 0x40000000] {
         assert_true(
           @testsuite.compare_result_is_match(
-            @testsuite.compare_jit_interp_with_opt_level(
-              source,
-              "xmm_select_and_pool",
-              [I32(cond), I64(a), I64(b)],
-              2,
-            ),
+            @testsuite.compare_jit_interp(source, "xmm_select_and_pool", [
+              I32(cond),
+              I64(a),
+              I64(b),
+            ]),
           ),
         )
       }

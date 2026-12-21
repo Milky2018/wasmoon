@@ -1,10 +1,4 @@
 ///|
-pub const DEFAULT_OPT_LEVEL : Int32 = 2
-
-///|
-pub const WAST_OPT_LEVEL : Int32 = 0
-
-///|
 pub(all) suberror OptionError {
   OptionError(String)
 }

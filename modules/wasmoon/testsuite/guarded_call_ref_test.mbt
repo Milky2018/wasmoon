@@ -17,31 +17,19 @@ test "guarded scalar reference calls preserve hits misses and null traps" {
     #|     if (result (ref $t)) ref.func $fast else ref.func $other end
     #|   end local.set $f
     #|   i32.const 40 local.get $f call_ref $t))
-  for level in [0, 2, 3] {
-    for which in [0, 1] {
-      assert_true(
-        @testsuite.compare_result_is_match(
-          @testsuite.compare_jit_interp_with_opt_level(
-            source,
-            "test",
-            [I32(which)],
-            level,
-          ),
-        ),
-      )
-    }
+  for which in [0, 1] {
     assert_true(
-      @testsuite.compare_result_errors_contain(
-        @testsuite.compare_jit_interp_with_opt_level(
-          source,
-          "test",
-          [I32(2)],
-          level,
-        ),
-        "null",
+      @testsuite.compare_result_is_match(
+        @testsuite.compare_jit_interp(source, "test", [I32(which)]),
       ),
     )
   }
+  assert_true(
+    @testsuite.compare_result_errors_contain(
+      @testsuite.compare_jit_interp(source, "test", [I32(2)]),
+      "null",
+    ),
+  )
 }
 
 ///|
@@ -70,31 +58,19 @@ test "reference loop versions retain zero trips allocation order and indirect mi
     #|     local.get $i i32.const 1 i32.add local.set $i
     #|     br $loop
     #|   end end local.get $sum))
-  for level in [0, 2, 3] {
-    for (which, count) in [(0, 0), (1, 0), (2, 0), (0, 32), (1, 32)] {
-      assert_true(
-        @testsuite.compare_result_is_match(
-          @testsuite.compare_jit_interp_with_opt_level(
-            source,
-            "test",
-            [I32(which), I32(count)],
-            level,
-          ),
-        ),
-      )
-    }
+  for (which, count) in [(0, 0), (1, 0), (2, 0), (0, 32), (1, 32)] {
     assert_true(
-      @testsuite.compare_result_errors_contain(
-        @testsuite.compare_jit_interp_with_opt_level(
-          source,
-          "test",
-          [I32(2), I32(3)],
-          level,
-        ),
-        "null",
+      @testsuite.compare_result_is_match(
+        @testsuite.compare_jit_interp(source, "test", [I32(which), I32(count)]),
       ),
     )
   }
+  assert_true(
+    @testsuite.compare_result_errors_contain(
+      @testsuite.compare_jit_interp(source, "test", [I32(2), I32(3)]),
+      "null",
+    ),
+  )
 }
 
 ///|
@@ -114,12 +90,10 @@ test "guarded getter retains null checks on the hit and executes the actual miss
     #|   local.get $nil if (result (ref null $b)) ref.null $b else i32.const 42 struct.new $b end
     #|   ref.func $get call_ref $t))
   for (hit, nil) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
-    let result = @testsuite.compare_jit_interp_with_opt_level(
-      source,
-      "test",
-      [I32(hit), I32(nil)],
-      2,
-    )
+    let result = @testsuite.compare_jit_interp(source, "test", [
+      I32(hit),
+      I32(nil),
+    ])
     if hit == 1 && nil == 1 {
       assert_true(@testsuite.compare_result_errors_contain(result, "null"))
     } else {
@@ -127,12 +101,7 @@ test "guarded getter retains null checks on the hit and executes the actual miss
     }
   }
   for nil in [0, 1] {
-    let result = @testsuite.compare_jit_interp_with_opt_level(
-      source,
-      "getter",
-      [I32(nil)],
-      2,
-    )
+    let result = @testsuite.compare_jit_interp(source, "getter", [I32(nil)])
     if nil == 1 {
       assert_true(@testsuite.compare_result_errors_contain(result, "null"))
     } else {
@@ -155,13 +124,6 @@ test "guarded identity call returns directly to the loop header" {
     #|     br $loop
     #|   end end local.get $i)
     #| (func (export "test") (result i32) ref.func $id call $run))
-  for level in [2, 3] {
-    let result = @testsuite.compare_jit_interp_with_opt_level(
-      source,
-      "test",
-      [],
-      level,
-    )
-    assert_true(@testsuite.compare_result_is_match(result))
-  }
+  let result = @testsuite.compare_jit_interp(source, "test", [])
+  assert_true(@testsuite.compare_result_is_match(result))
 }

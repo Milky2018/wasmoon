@@ -20,46 +20,41 @@ test "generated struct reads preserve compact affine and legacy field offsets" {
     module_.types,
     type_rec_groups=module_.type_rec_groups,
   )
-  for level in [0, 2, 3] {
-    let (artifact, _) = @wasmoon_jit.compile_module_to_jit(
-      module_,
-      debug=false,
-      dump_on_trap=false,
-      opt_level=level,
-    )
-    let jm = @jit.JITModule::load_artifact(
-      @wasmoon_jit.verify_compiled_jit_artifact(artifact),
-      @wast.build_func_signatures(module_),
-    )
-    defer jm.close()
-    let heap = @wasmoon_jit.CHeap()
-    defer heap.free()
-    jm.setup_gc(heap, module_.types, canonical, [2, 3])
-    assert_true(heap.get_ptr().define_layout(canonical[0], [8, 8, 8], false))
-    assert_true(heap.get_ptr().define_layout(canonical[1], [4, 4, 8], false))
-    for compact in [false, true] {
-      let allocate = fn(type_, values) raise {
-        if compact {
-          heap.alloc_struct(type_, values, runtime_type=canonical[type_])
-        } else {
-          heap.alloc_struct(type_, values)
-        }
+  let (artifact, _) = @wasmoon_jit.compile_module_to_jit(
+    module_,
+    debug=false,
+    dump_on_trap=false,
+  )
+  let jm = @jit.JITModule::load_artifact(
+    @wasmoon_jit.verify_compiled_jit_artifact(artifact),
+    @wast.build_func_signatures(module_),
+  )
+  defer jm.close()
+  let heap = @wasmoon_jit.CHeap()
+  defer heap.free()
+  jm.setup_gc(heap, module_.types, canonical, [2, 3])
+  assert_true(heap.get_ptr().define_layout(canonical[0], [8, 8, 8], false))
+  assert_true(heap.get_ptr().define_layout(canonical[1], [4, 4, 8], false))
+  for compact in [false, true] {
+    let allocate = fn(type_, values) raise {
+      if compact {
+        heap.alloc_struct(type_, values, runtime_type=canonical[type_])
+      } else {
+        heap.alloc_struct(type_, values)
       }
-      let wide = allocate(0, [I64(-1L), I64(4294967297L), I64(-4294967297L)])
-      let mixed = allocate(1, [I32(-17), I32(65539), I64(4294967299L)])
-      assert_eq(
-        jm.call_with_context(jm.get_func(0).unwrap(), [
-          (wide + 1).to_int64() << 1,
-        ]),
-        [-1L, 4294967297L, -4294967297L],
-      )
-      assert_eq(
-        jm.call_with_context(jm.get_func(1).unwrap(), [
-          (mixed + 1).to_int64() << 1,
-        ]),
-        [4294967279L, 65539L, 4294967299L],
-      )
     }
+    let wide = allocate(0, [I64(-1L), I64(4294967297L), I64(-4294967297L)])
+    let mixed = allocate(1, [I32(-17), I32(65539), I64(4294967299L)])
+    assert_eq(
+      jm.call_with_context(jm.get_func(0).unwrap(), [(wide + 1).to_int64() << 1]),
+      [-1L, 4294967297L, -4294967297L],
+    )
+    assert_eq(
+      jm.call_with_context(jm.get_func(1).unwrap(), [
+        (mixed + 1).to_int64() << 1,
+      ]),
+      [4294967279L, 65539L, 4294967299L],
+    )
   }
 }
 
@@ -148,26 +143,19 @@ test "explicit heap scalar array accesses retain packed float and bounds behavio
       module_,
       Imports(store),
     )
-    for level in [0, 2, 3] {
-      let context = build_gc_root_context(
-        module_,
-        instance,
-        store,
-        opt_level=level,
-      )
-      defer context.close()
-      assert_eq(context.call_core_func(store, instance, 1, []), [I32(1)])
-      for
-        (index, message) in [
-          (2, "out of bounds array access"),
-          (3, "null reference"),
-        ] {
-        try context.call_core_func(store, instance, index, []) catch {
-          Trap(_, actual) => assert_eq(actual, message)
-          error => fail(error.to_string())
-        } noraise {
-          _ => fail("explicit heap access omitted its trap")
-        }
+    let context = build_gc_root_context(module_, instance, store)
+    defer context.close()
+    assert_eq(context.call_core_func(store, instance, 1, []), [I32(1)])
+    for
+      (index, message) in [
+        (2, "out of bounds array access"),
+        (3, "null reference"),
+      ] {
+      try context.call_core_func(store, instance, index, []) catch {
+        Trap(_, actual) => assert_eq(actual, message)
+        error => fail(error.to_string())
+      } noraise {
+        _ => fail("explicit heap access omitted its trap")
       }
     }
   }
@@ -206,27 +194,20 @@ test "explicit heap inherited fields survive reference writes and heap relocatio
     ),
   )
   @validator.validate_module(module_)
-  for level in [0, 2, 3] {
-    let store = @runtime.Store::with_c_heap()
-    defer store.close()
-    let instance = @executor.instantiate_module_with_imports(
-      store,
-      module_,
-      Imports(store),
-    )
-    let context = build_gc_root_context(
-      module_,
-      instance,
-      store,
-      opt_level=level,
-    )
-    defer context.close()
-    context.call_core_func(store, instance, 0, []) |> ignore
-    for _ in 0..<3 {
-      context.call_core_func(store, instance, 1, []) |> ignore
-      context.call_core_func(store, instance, 3, []) |> ignore
-      store.collect_garbage() |> ignore
-      assert_eq(context.call_core_func(store, instance, 2, []), [I32(1)])
-    }
+  let store = @runtime.Store::with_c_heap()
+  defer store.close()
+  let instance = @executor.instantiate_module_with_imports(
+    store,
+    module_,
+    Imports(store),
+  )
+  let context = build_gc_root_context(module_, instance, store)
+  defer context.close()
+  context.call_core_func(store, instance, 0, []) |> ignore
+  for _ in 0..<3 {
+    context.call_core_func(store, instance, 1, []) |> ignore
+    context.call_core_func(store, instance, 3, []) |> ignore
+    store.collect_garbage() |> ignore
+    assert_eq(context.call_core_func(store, instance, 2, []), [I32(1)])
   }
 }

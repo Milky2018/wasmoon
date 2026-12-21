@@ -4,7 +4,7 @@ test "compile metrics preserve every production phase and allocation summary" {
   let previous = @env.get_env_var("WASMOON_PERF_METRICS")
   @env.set_env_var("WASMOON_PERF_METRICS", "1")
   @perf.reset_module(1)
-  @perf.begin_function(7, "measured", 2, 30)
+  @perf.begin_function(7, "measured", 30)
   @perf.record_stage_us(Optimize, 10L)
   @perf.record_stage_us(NativeLowering, 20L)
   @perf.record_stage_us(TargetLowering, 30L)
@@ -27,7 +27,6 @@ test "compile metrics preserve every production phase and allocation summary" {
       #|    {
       #|      "func_idx": 7,
       #|      "func_name": "measured",
-      #|      "opt_level": 2,
       #|      "ir_insts_before": 30,
       #|      "ir_insts_after": 18,
       #|      "function_compile_us": "0",
@@ -74,7 +73,7 @@ test "detailed compile subphases reconcile their declared parent" {
   let previous = @env.get_env_var("WASMOON_PERF_METRICS")
   @env.set_env_var("WASMOON_PERF_METRICS", "1")
   @perf.reset_module(1)
-  @perf.begin_function(7, "measured", 2, 30)
+  @perf.begin_function(7, "measured", 30)
   @perf.record_stage_us(Optimize, 10L)
   @perf.record_compile_subphase_us("frontend_translation", 5L)
   @perf.record_compile_subphase_us(

@@ -32,7 +32,7 @@ test "load CSE retains the first trapping read and respects aliases and calls" {
     let second = builder.load_ptr(I32, pointer, zero)
     builder.return_([first, second])
     let function = builder.finalize()
-    optimize_with_level(function, O2) |> ignore
+    optimize(function) |> ignore
     function.verify()
     assert_eq(remaining_loads(function), if boundary == 0 { 1 } else { 2 })
   }
@@ -55,7 +55,7 @@ test "load CSE cannot reuse a conditional read outside its dominance path" {
   let value = builder.load_ptr(I32, pointer, zero)
   builder.return_([value])
   let function = builder.finalize()
-  optimize_with_level(function, O2) |> ignore
+  optimize(function) |> ignore
   function.verify()
   assert_eq(remaining_loads(function), 2)
 }
@@ -91,7 +91,7 @@ test "unknown readers may alias writes in any concrete region" {
   let after = b.load_ptr(I32, pointer, zero)
   b.return_([before, after])
   let function = b.finalize()
-  optimize_with_level(function, O2) |> ignore
+  optimize(function) |> ignore
   function.verify()
   assert_eq(remaining_loads(function), 2)
 }
@@ -121,7 +121,7 @@ test "memory value numbering compares separately materialized constant offsets b
     )
     b.return_([first, second])
     let function = b.finalize()
-    optimize_with_level(function, O2) |> ignore
+    optimize(function) |> ignore
     function.verify()
     assert_eq(
       remaining_loads(function),
@@ -163,7 +163,7 @@ test "literal memory offsets retain dominance and conditional write barriers" {
     let after = b.load_ptr(I32, pointer, b.iconst_i64(24L))
     b.return_([b.iadd(initial, after)])
     let function = b.finalize()
-    optimize_with_level(function, O2) |> ignore
+    optimize(function) |> ignore
     function.verify()
     assert_eq(remaining_loads(function), 2)
   }
@@ -194,7 +194,7 @@ test "load CSE compares immediate and SSA displacements across stores" {
     }
     b.return_([first, next])
     let function = b.finalize()
-    optimize_with_level(function, O2) |> ignore
+    optimize(function) |> ignore
     function.verify()
     assert_eq(remaining_loads(function), expected, msg=mode)
   }

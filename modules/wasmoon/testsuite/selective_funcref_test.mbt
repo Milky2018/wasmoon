@@ -72,13 +72,13 @@ test "selectively uncompiled functions preserve reference identity and type" {
 
 ///|
 test "stable function table identities survive executable registration withdrawal" {
-  for level in [0, 2] {
-    check_table_registration(level)
+  for cooperative in [false, true] {
+    check_table_registration(cooperative)
   }
 }
 
 ///|
-fn check_table_registration(level : Int32) -> Unit raise {
+fn check_table_registration(cooperative : Bool) -> Unit raise {
   let mod_ = @wat.parse(
     (
       #|(module
@@ -98,8 +98,7 @@ fn check_table_registration(level : Int32) -> Unit raise {
     mod_,
     instance,
     store,
-    opt_level=level,
-    cooperative=level == 2,
+    cooperative~,
     local_compile_mask=Some([false, true]),
   )
   defer context.close()
@@ -157,7 +156,7 @@ test "fresh closure observes rebinding and reloads a mutated slot after a miss" 
     #|   ref.func $change i32.const 7 struct.new $box local.get 0 call $twice))
   for name in ["run", "change"] {
     inspect(
-      @testsuite.compare_jit_interp_with_opt_level(source, name, [I32(10)], 2),
+      @testsuite.compare_jit_interp(source, name, [I32(10)]),
       content="matched",
     )
   }
@@ -174,7 +173,6 @@ test "fresh closure observes rebinding and reloads a mutated slot after a miss" 
       mod_,
       instance,
       store,
-      opt_level=2,
       local_compile_mask=Some([compiled, true, true, true, true, true]),
     )
     defer ctx.close()

@@ -13,37 +13,35 @@ fn check_allocation_pressure(retain : Bool) -> Unit raise {
     ),
   )
   @validator.validate_module(module_)
-  for opt_level in [0, 2, 3] {
-    let store = @runtime.Store::with_c_heap()
-    defer store.close()
-    let instance = @executor.instantiate_module_with_imports(
-      store,
-      module_,
-      Imports(store),
-    )
-    let context = build_gc_root_context(module_, instance, store, opt_level~)
-    defer context.close()
-    let heap = store.native_heap().unwrap()
-    let capacity = heap.get_capacity()
-    set_allocation_budget(heap.get_ptr(), capacity)
-    // Each object is half the capacity plus 16 bytes after alignment. The
-    // second allocation crosses the collection boundary by just 32 bytes.
-    let length = ((capacity / 2L - 16L) / 4L).to_int()
-    assert_eq(
-      context.call_core_func(store, instance, if retain { 1 } else { 0 }, [
-        I32(length),
-      ]),
-      [I32(if retain { 35 } else { 42 })],
-    )
-    if retain {
-      // Both arrays are live at admission: growth is necessary and safe.
-      assert_true(heap.get_capacity() > capacity)
-    } else {
-      assert_eq(heap.get_capacity(), capacity)
-      assert_true(heap.get_total_collections() > 0)
-    }
-    assert_true(heap.verify())
+  let store = @runtime.Store::with_c_heap()
+  defer store.close()
+  let instance = @executor.instantiate_module_with_imports(
+    store,
+    module_,
+    Imports(store),
+  )
+  let context = build_gc_root_context(module_, instance, store)
+  defer context.close()
+  let heap = store.native_heap().unwrap()
+  let capacity = heap.get_capacity()
+  set_allocation_budget(heap.get_ptr(), capacity)
+  // Each object is half the capacity plus 16 bytes after alignment. The
+  // second allocation crosses the collection boundary by just 32 bytes.
+  let length = ((capacity / 2L - 16L) / 4L).to_int()
+  assert_eq(
+    context.call_core_func(store, instance, if retain { 1 } else { 0 }, [
+      I32(length),
+    ]),
+    [I32(if retain { 35 } else { 42 })],
+  )
+  if retain {
+    // Both arrays are live at admission: growth is necessary and safe.
+    assert_true(heap.get_capacity() > capacity)
+  } else {
+    assert_eq(heap.get_capacity(), capacity)
+    assert_true(heap.get_total_collections() > 0)
   }
+  assert_true(heap.verify())
 }
 
 ///|

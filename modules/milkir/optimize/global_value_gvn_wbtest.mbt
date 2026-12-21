@@ -397,7 +397,7 @@ test "GVN does not merge distinct context globals" {
 }
 
 ///|
-test "O2 hoists stable context globals from a two-block memory loop" {
+test "hoists stable context globals from a two-block memory loop" {
   let builder = @milkir.FunctionBuilder("two_block_stable_global_hoist")
   let context = builder.add_param(Ptr)
   let bound = builder.add_param(I32)
@@ -452,8 +452,8 @@ test "O2 hoists stable context globals from a two-block memory loop" {
 }
 
 ///|
-test "O3 LICM hoists mutable context globals across heap stores but not calls" {
-  fn body_has_global_after_o3(with_call : Bool) -> Bool raise {
+test "LICM hoists mutable context globals across heap stores but not calls" {
+  fn body_has_global_after_licm(with_call : Bool) -> Bool raise {
     let (builder, context, global) = context_global_fixture(
       "licm_mutable_global",
       Mutable,
@@ -485,14 +485,14 @@ test "O3 LICM hoists mutable context globals across heap stores but not calls" {
     builder.return_([])
 
     let function = builder.finalize()
-    optimize_with_level(function, O3) |> ignore
+    hoist_loop_invariants(function) |> ignore
     function.verify()
     test_block_instructions(function, body).any(inst => {
       inst.opcode is GlobalValue(_)
     })
   }
-  inspect(body_has_global_after_o3(false), content="false")
-  inspect(body_has_global_after_o3(true), content="true")
+  inspect(body_has_global_after_licm(false), content="false")
+  inspect(body_has_global_after_licm(true), content="true")
 }
 
 ///|

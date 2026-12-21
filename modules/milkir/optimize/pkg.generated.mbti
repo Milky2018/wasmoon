@@ -6,7 +6,11 @@ import {
 }
 
 // Values
+pub fn canonicalize_aliases(@milkir.Function) -> OptResult
+
 pub fn canonicalize_nans(@milkir.Function) -> Unit
+
+pub fn cleanup(@milkir.Function) -> OptResult
 
 pub fn clear_optimization_metrics_sink() -> Unit
 
@@ -24,7 +28,7 @@ pub fn localize_loop_materializations(@milkir.Function) -> OptResult
 
 pub fn optimize(@milkir.Function) -> OptResult
 
-pub fn optimize_with_level(@milkir.Function, OptLevel) -> OptResult
+pub fn optimize_acyclic(@milkir.Function, memory_expansion? : Bool) -> OptResult
 
 pub fn predicate_counted_loop_bounds(@milkir.Function, readonly_lengths? : Bool, is_poll? : (@milkir.Opcode) -> Bool, analysis? : (@milkir.CFG, @milkir.Dominance, Array[@milkir.Loop])?) -> OptResult
 
@@ -37,14 +41,6 @@ pub fn unroll_dynamic_memory_loop(@milkir.Function) -> OptResult
 // Errors
 
 // Types and methods
-pub(all) enum OptLevel {
-  O0
-  O1
-  O2
-  O3
-}
-pub fn OptLevel::from_int(Int32) -> Self
-
 #derive(Eq)
 pub struct OptResult {
   mut changed : Bool

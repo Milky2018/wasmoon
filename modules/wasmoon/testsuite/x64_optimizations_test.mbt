@@ -31,12 +31,7 @@ test "x64 float compare branches preserve IEEE NaN and signed-zero semantics" {
     #|      (i32.add
     #|        (i32.shl (call $f64_suite (local.get $nan) (f64.const 1.0)) (i32.const 16))
     #|        (i32.shl (call $f64_suite (local.get $nan) (local.get $nan)) (i32.const 24))))))
-  for level in [0, 2, 3] {
-    inspect(
-      @testsuite.compare_jit_interp_with_opt_level(source, "test", [], level),
-      content="matched",
-    )
-  }
+  inspect(@testsuite.compare_jit_interp(source, "test", []), content="matched")
 }
 
 ///|
@@ -64,12 +59,7 @@ test "x64 bit-test branches handle i32 and i64 immediate and register masks" {
     #|      (i32.shl
     #|        (call $check (i32.const 7) (i64.const 0x80000001) (i64.const 0x80000000))
     #|        (i32.const 8)))))
-  for level in [0, 2, 3] {
-    inspect(
-      @testsuite.compare_jit_interp_with_opt_level(source, "test", [], level),
-      content="matched",
-    )
-  }
+  inspect(@testsuite.compare_jit_interp(source, "test", []), content="matched")
 }
 
 ///|
@@ -105,12 +95,7 @@ test "x64 immediate stores, SIB scales, LEA multiplies, negation, and copysign m
     #|          (i64.add
     #|            (i64.load offset=536 (i32.const 0))
     #|            (i64.reinterpret_f64 (f64.copysign (f64.const 3.25) (f64.const -1.0)))))))))
-  for level in [0, 2, 3] {
-    inspect(
-      @testsuite.compare_jit_interp_with_opt_level(source, "test", [], level),
-      content="matched",
-    )
-  }
+  inspect(@testsuite.compare_jit_interp(source, "test", []), content="matched")
 }
 
 ///|
@@ -142,12 +127,7 @@ test "x64 reference compare/select fusion and i31 immediate shifts match interpr
     #|      (i32.add
     #|        (i31.get_s (local.get $r))
     #|        (i32.and (i31.get_u (local.get $r)) (i32.const 0xff))))))
-  for level in [0, 2, 3] {
-    inspect(
-      @testsuite.compare_jit_interp_with_opt_level(source, "test", [], level),
-      content="matched",
-    )
-  }
+  inspect(@testsuite.compare_jit_interp(source, "test", []), content="matched")
 }
 
 ///|
@@ -213,10 +193,5 @@ test "x64 SIMD immediate shifts, predicates, shuffles, and relaxed ops match int
     #|      (i64.xor
     #|        (i64x2.extract_lane 0 (local.get $a))
     #|        (i64x2.extract_lane 0 (local.get $b))))))
-  for level in [0, 2, 3] {
-    inspect(
-      @testsuite.compare_jit_interp_with_opt_level(source, "test", [], level),
-      content="matched",
-    )
-  }
+  inspect(@testsuite.compare_jit_interp(source, "test", []), content="matched")
 }

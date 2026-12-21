@@ -7,7 +7,7 @@ test "acyclic rewrite recognizes a value and its complement" {
   let result = builder.bxor(value, complement)
   builder.return_([result])
   let func = builder.get_function()
-  optimize_with_level(func, O2) |> ignore
+  optimize(func) |> ignore
   inspect(
     func.print(),
     content=(
@@ -32,7 +32,7 @@ test "acyclic rewrite applies bitwise absorption" {
   let result = builder.bor(intersection, left)
   builder.return_([result])
   let func = builder.get_function()
-  optimize_with_level(func, O2) |> ignore
+  optimize(func) |> ignore
   inspect(
     func.print(),
     content=(
@@ -56,7 +56,7 @@ test "acyclic rewrite cancels a nested xor operand" {
   let result = builder.bxor(inner, right)
   builder.return_([result])
   let func = builder.get_function()
-  optimize_with_level(func, O2) |> ignore
+  optimize(func) |> ignore
   inspect(
     func.print(),
     content=(
@@ -80,7 +80,7 @@ test "acyclic rewrite cancels opposite rotations" {
   let result = builder.rotl(inner, amount)
   builder.return_([result])
   let func = builder.get_function()
-  optimize_with_level(func, O2) |> ignore
+  optimize(func) |> ignore
   inspect(
     func.print(),
     content=(
@@ -105,7 +105,7 @@ test "acyclic rewrite combines constant rotations" {
   let result = builder.rotl(inner, seven)
   builder.return_([result])
   let func = builder.get_function()
-  optimize_with_level(func, O2) |> ignore
+  optimize(func) |> ignore
   inspect(
     func.print(),
     content=(
@@ -131,7 +131,7 @@ test "acyclic rewrite folds overflowing constant shifts" {
   let result = builder.ishl(inner, twenty)
   builder.return_([result])
   let func = builder.get_function()
-  optimize_with_level(func, O2) |> ignore
+  optimize(func) |> ignore
   inspect(
     func.print(),
     content=(
@@ -156,7 +156,7 @@ test "acyclic rewrite replaces a shift round trip with a mask" {
   let result = builder.ishl(inner, eight)
   builder.return_([result])
   let func = builder.get_function()
-  optimize_with_level(func, O2) |> ignore
+  optimize(func) |> ignore
   inspect(
     func.print(),
     content=(
@@ -182,7 +182,7 @@ test "acyclic rewrite masks high bits after a left-shift round trip" {
   let result = builder.ushr(inner, eight)
   builder.return_([result])
   let func = builder.get_function()
-  optimize_with_level(func, O2) |> ignore
+  optimize(func) |> ignore
   inspect(
     func.print(),
     content=(
@@ -208,7 +208,7 @@ test "acyclic rewrite saturates combined signed shifts at the sign bit" {
   let result = builder.sshr(inner, twenty)
   builder.return_([result])
   let func = builder.get_function()
-  optimize_with_level(func, O2) |> ignore
+  optimize(func) |> ignore
   inspect(
     func.print(),
     content=(
@@ -240,7 +240,7 @@ test "acyclic rewrite recognizes 32-bit and rotate-assisted byte swaps" {
   let swapped = builder.bor(builder.bor(b3, b2), builder.bor(b1, b0))
   builder.return_([swapped])
   let func = builder.get_function()
-  optimize_with_level(func, O2) |> ignore
+  optimize(func) |> ignore
   inspect(
     func.print(),
     content=(
@@ -268,7 +268,7 @@ test "acyclic rewrite recognizes 32-bit and rotate-assisted byte swaps" {
   let rot_swapped = rot_builder.rotr(pair_swap, r16)
   rot_builder.return_([rot_swapped])
   let rot_func = rot_builder.get_function()
-  optimize_with_level(rot_func, O2) |> ignore
+  optimize(rot_func) |> ignore
   inspect(
     rot_func.print(),
     content=(
@@ -318,7 +318,7 @@ test "acyclic rewrite recognizes 64-bit byte swap and skips unmasked add-xor-rot
   }
   builder.return_([acc.unwrap()])
   let func = builder.get_function()
-  optimize_with_level(func, O2) |> ignore
+  optimize(func) |> ignore
   inspect(
     func.print(),
     content=(
@@ -356,7 +356,7 @@ test "acyclic rewrite recognizes 64-bit byte swap and skips unmasked add-xor-rot
   }
   mix.return_([mix.bxor(mix.bxor(a, b), mix.bxor(c, d))])
   let mix_func = mix.get_function()
-  optimize_with_level(mix_func, O2) |> ignore
+  optimize(mix_func) |> ignore
   assert_false(mix_func.print().contains("bswap"))
   inspect(mix_func.verify(), content="()")
 }

@@ -8,7 +8,7 @@ test "optimizer preserves external calls with unused results" {
     func.new_inst(Call(Direct(symbol, Signature([], [I32]))), [], [ignored]),
   )
   entry.set_terminator(Return([]))
-  optimize_with_level(func, O1) |> ignore
+  cleanup(func) |> ignore
   inspect(instruction_count(func), content="1")
 }
 
@@ -21,7 +21,7 @@ test "optimizer folds integer constants" {
   let sum = builder.iadd(lhs, rhs)
   builder.return_([sum])
   let func = builder.get_function()
-  let result = optimize_with_level(func, O1)
+  let result = cleanup(func)
   inspect(result.changed, content="true")
   inspect(instruction_count(func), content="1")
   inspect(
@@ -52,7 +52,7 @@ test "optimizer leaves trap-prone division unfused" {
   )
   builder.return_([result])
   let func = builder.get_function()
-  let opt = optimize_with_level(func, O2)
+  let opt = optimize(func)
   inspect(opt.changed, content="false")
   inspect(
     func.print(),
@@ -70,47 +70,21 @@ test "optimizer leaves trap-prone division unfused" {
 }
 
 ///|
-test "optimizer O0 does not rewrite constants" {
-  let builder = @milkir.FunctionBuilder("o0")
+test "optimizer removes dead pure instructions after folding" {
+  let builder = @milkir.FunctionBuilder("dce")
   builder.add_result(I32)
   let lhs = builder.iconst_i32(1)
   let rhs = builder.iconst_i32(2)
   let sum = builder.iadd(lhs, rhs)
   builder.return_([sum])
   let func = builder.get_function()
-  let result = optimize_with_level(func, O0)
-  inspect(result.changed, content="false")
-  inspect(
-    func.print(),
-    content=(
-      #|function o0() -> i32 {
-      #|block0:
-      #|    v0:i32 = iconst 1
-      #|    v1:i32 = iconst 2
-      #|    v2:i32 = iadd v0, v1
-      #|    return v2
-      #|}
-      #|
-    ),
-  )
-}
-
-///|
-test "optimizer O2 removes dead pure instructions after folding" {
-  let builder = @milkir.FunctionBuilder("o2_dce")
-  builder.add_result(I32)
-  let lhs = builder.iconst_i32(1)
-  let rhs = builder.iconst_i32(2)
-  let sum = builder.iadd(lhs, rhs)
-  builder.return_([sum])
-  let func = builder.get_function()
-  let result = optimize_with_level(func, O2)
+  let result = optimize(func)
   inspect(result.changed, content="true")
   inspect(instruction_count(func), content="1")
   inspect(
     func.print(),
     content=(
-      #|function o2_dce() -> i32 {
+      #|function dce() -> i32 {
       #|block0:
       #|    v2:i32 = iconst 3
       #|    return v2
@@ -136,43 +110,8 @@ test "dead code pass keeps unused loads without alias metadata" {
 }
 
 ///|
-test "strength reduction derives shift amounts and remainder masks" {
-  let builder = @milkir.FunctionBuilder("strength_reduce_pow2")
-  let value = builder.add_param(I32)
-  builder.add_result(I32)
-  builder.add_result(I32)
-  builder.add_result(I32)
-  let eight = builder.iconst_i32(8)
-  let product = builder.imul(value, eight)
-  let quotient = builder.udiv(value, eight)
-  let remainder = builder.urem(value, eight)
-  builder.return_([product, quotient, remainder])
-  let func = builder.get_function()
-  let result = reduce_strength(func)
-  inspect(result.changed, content="true")
-  inspect(
-    func.print(),
-    content=(
-      #|function strength_reduce_pow2(v0:i32) -> i32, i32, i32 {
-      #|block0:
-      #|    v1:i32 = iconst 8
-      #|    v5:i32 = iconst 3
-      #|    v2:i32 = ishl v0, v5
-      #|    v6:i32 = iconst 3
-      #|    v3:i32 = ushr v0, v6
-      #|    v7:i32 = iconst 7
-      #|    v4:i32 = band v0, v7
-      #|    return v2, v3, v4
-      #|}
-      #|
-    ),
-  )
-  inspect(func.verify(), content="()")
-}
-
-///|
-test "O3 derives power-of-two constants in a large function" {
-  let builder = @milkir.FunctionBuilder("o3_large_strength_reduce")
+test "derives power-of-two constants in a large function" {
+  let builder = @milkir.FunctionBuilder("large_strength_reduce")
   let value = builder.add_param(I32)
   builder.add_result(I32)
   builder.add_result(I32)
@@ -186,7 +125,7 @@ test "O3 derives power-of-two constants in a large function" {
   let remainder = builder.urem(value, eight)
   builder.return_([product, quotient, remainder])
   let func = builder.get_function()
-  optimize_with_level(func, O3) |> ignore
+  optimize(func) |> ignore
   let instructions = test_block_instructions(func, func.blocks[0])
   inspect(instructions.length(), content="6")
   inspect(instructions[0].opcode, content="Scalar(IntConst(3))")
@@ -202,8 +141,8 @@ test "O3 derives power-of-two constants in a large function" {
 }
 
 ///|
-test "O3 does not duplicate loop side effects without a safe unroll proof" {
-  let builder = @milkir.FunctionBuilder("o3_loop_side_effect")
+test "does not duplicate loop side effects without a safe unroll proof" {
+  let builder = @milkir.FunctionBuilder("loop_side_effect")
   let condition = builder.add_param(I32)
   let header = builder.create_block()
   let body = builder.create_block()
@@ -220,7 +159,7 @@ test "O3 does not duplicate loop side effects without a safe unroll proof" {
   builder.jump(header, [])
   builder.switch_to_block(exit)
   builder.return_([])
-  optimize_with_level(func, O3) |> ignore
+  optimize(func) |> ignore
   let mut external_calls = 0
   for block in func.blocks {
     for inst in test_block_instructions(func, block) {
@@ -243,7 +182,7 @@ test "optimizer CSE replaces duplicate pure expression with copy" {
   let sum1 = builder.iadd(lhs, rhs)
   builder.return_([sum1])
   let func = builder.get_function()
-  let result = optimize_with_level(func, O2)
+  let result = optimize(func)
   inspect(result.changed, content="true")
   inspect(
     func.print(),
@@ -326,7 +265,7 @@ test "optimizer CSE reuses expressions from dominating blocks" {
   builder.switch_to_block(else_block)
   builder.return_([sum0])
   let func = builder.get_function()
-  let result = optimize_with_level(func, O2)
+  let result = optimize(func)
   inspect(result.changed, content="true")
   inspect(
     func.print(),

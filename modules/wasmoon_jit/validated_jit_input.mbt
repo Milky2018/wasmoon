@@ -32,7 +32,6 @@ pub fn ValidatedJITInput::validated_module(
 /// cannot mutate non-exported local tables in any instance using this code.
 pub fn ValidatedJITInput::compile(
   self : ValidatedJITInput,
-  opt_level~ : Int32 = 2,
   on_progress~ : (CompileProgress) -> Unit? = fn(_event) { None },
   enable_cancellation~ : Bool = false,
   nan_canonicalization~ : Bool = false,
@@ -45,7 +44,6 @@ pub fn ValidatedJITInput::compile(
   let plan = @compiler.CompilationPlan::prepare(
     self.validated,
     source_module=Some(self.bytes),
-    opt_level,
     enable_cancellation~,
     nan_canonicalization~,
     formbt~,
@@ -73,7 +71,6 @@ pub fn ValidatedJITInput::compile(
 /// prepopulate a cache directory derive the exact lookup key.
 pub fn ValidatedJITInput::cache_manifest(
   self : ValidatedJITInput,
-  opt_level~ : Int32 = 2,
   enable_cancellation~ : Bool = false,
   nan_canonicalization~ : Bool = false,
   formbt~ : Bool = false,
@@ -81,7 +78,6 @@ pub fn ValidatedJITInput::cache_manifest(
   build_jit_artifact_manifest(
     self.validated.snapshot(),
     source_module=Some(self.bytes),
-    opt_level,
     enable_cancellation~,
     nan_canonicalization~,
     formbt~,
@@ -96,19 +92,13 @@ pub fn ValidatedJITInput::cache_manifest(
 pub fn ValidatedJITInput::cache_file(
   self : ValidatedJITInput,
   cache_dir~ : String,
-  opt_level~ : Int32 = 2,
   enable_cancellation~ : Bool = false,
   nan_canonicalization~ : Bool = false,
   formbt~ : Bool = false,
 ) -> String raise JITCompileError {
   jit_cache_file(
     cache_dir,
-    self.cache_manifest(
-      opt_level~,
-      enable_cancellation~,
-      nan_canonicalization~,
-      formbt~,
-    ),
+    self.cache_manifest(enable_cancellation~, nan_canonicalization~, formbt~),
   )
 }
 
@@ -119,7 +109,6 @@ pub fn ValidatedJITInput::cache_file(
 pub async fn ValidatedJITInput::load_or_compile(
   self : ValidatedJITInput,
   cache_dir~ : String,
-  opt_level~ : Int32 = 2,
   on_progress~ : (CompileProgress) -> Unit? = fn(_event) { None },
   enable_cancellation~ : Bool = false,
   nan_canonicalization~ : Bool = false,
@@ -134,7 +123,6 @@ pub async fn ValidatedJITInput::load_or_compile(
     } else {
       None
     },
-    opt_level~,
     on_progress~,
     enable_cancellation~,
     nan_canonicalization~,
@@ -160,7 +148,6 @@ pub async fn ValidatedJITInput::load_or_compile_bytes(
   features~ : @validator.WasmFeatures = WasmFeatures(),
   parse_limits? : @parser.ParseLimits,
   admit_parse_work~ : ((Int64) -> Bool)? = None,
-  opt_level~ : Int32 = 2,
   on_progress~ : (CompileProgress) -> Unit? = fn(_event) { None },
   enable_cancellation~ : Bool = false,
   nan_canonicalization~ : Bool = false,
@@ -172,7 +159,6 @@ pub async fn ValidatedJITInput::load_or_compile_bytes(
     features~,
     parse_limits?,
     admit_parse_work~,
-    opt_level~,
     on_progress~,
     enable_cancellation~,
     nan_canonicalization~,

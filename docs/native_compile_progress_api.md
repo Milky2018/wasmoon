@@ -29,7 +29,7 @@ artifact to the current instance’s imports.
 
 ```mbt
 let input = @wasmoon_jit.ValidatedJITInput::parse(bytes)
-let loaded = input.load_or_compile(cache_dir=cache_dir, opt_level=2, formbt~)
+let loaded = input.load_or_compile(cache_dir=cache_dir, formbt~)
 let module_ = @jit.JITModule::load_with_import_resolver(
   loaded,
   signatures,

@@ -755,11 +755,10 @@ test "Tiered shuffles mixed register and stack values across loop calls" {
       #|     local.get 0 i32.const 1 i32.sub local.tee 0 br_if 0
       #|   end))
     for (nova, osr) in [(true, false), (false, false), (false, true)] {
-      let result = @testsuite.compare_jit_interp_with_opt_level(
+      let result = @testsuite.compare_jit_interp(
         wat,
         "run",
         [I32(5)],
-        2,
         nova~,
         osr~,
       )

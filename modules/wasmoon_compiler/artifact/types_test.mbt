@@ -21,7 +21,6 @@ fn sample_artifact() -> @artifact.Artifact {
         semantic_features_digest: { bytes: Bytes::make(32, b'\x22'), },
       },
       policy: {
-        optimization_level: O2,
         code_model: Small,
         call_binding: DirectBody,
         nan_canonicalization: false,
@@ -80,7 +79,7 @@ test "artifact preserves the complete unlinked function contract" {
     content=(
       #|{
       #|  manifest: {
-      #|    format_version: 15,
+      #|    format_version: 16,
       #|    target: {
       #|      architecture: AArch64,
       #|      operating_system_abi: MacOS,
@@ -96,7 +95,6 @@ test "artifact preserves the complete unlinked function contract" {
       #|      semantic_features_digest: sha256:2222222222222222222222222222222222222222222222222222222222222222,
       #|    },
       #|    policy: {
-      #|      optimization_level: O2,
       #|      code_model: Small,
       #|      call_binding: DirectBody,
       #|      nan_canonicalization: false,

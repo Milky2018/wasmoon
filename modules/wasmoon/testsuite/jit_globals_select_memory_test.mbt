@@ -1,5 +1,5 @@
 ///|
-test "differential: shaped VMContext globals stay disambiguated from linear memory across O0..O3" {
+test "differential: shaped VMContext globals stay disambiguated from linear memory" {
   let wat =
     #|(module
     #|  (memory 1)
@@ -37,16 +37,14 @@ test "differential: shaped VMContext globals stay disambiguated from linear memo
     #|    (i64.add (local.get $acc) (i64.extend_i32_s (i32.load (i32.const 48))))
     #|  )
     #|)
-  for level in [0, 1, 2, 3] {
-    inspect(
-      @testsuite.compare_jit_interp_with_opt_level(wat, "run", [I32(5)], level),
-      content="matched",
-    )
-  }
+  inspect(
+    @testsuite.compare_jit_interp(wat, "run", [I32(5)]),
+    content="matched",
+  )
 }
 
 ///|
-test "differential: 32-bit and 64-bit bit-test select patterns across O0..O3" {
+test "differential: 32-bit and 64-bit bit-test select patterns" {
   let wat =
     #|(module
     #|  (func (export "run") (param $x32 i32) (param $x64 i64) (param $m64 i64) (result i64)
@@ -89,18 +87,13 @@ test "differential: 32-bit and 64-bit bit-test select patterns across O0..O3" {
     [I32(12), I64(-1L), I64(0x100000000L)],
     [I32(8), I64(0x100000000L), I64(0x80000000L)],
   ]
-  for level in [0, 1, 2, 3] {
-    for args in cases {
-      inspect(
-        @testsuite.compare_jit_interp_with_opt_level(wat, "run", args, level),
-        content="matched",
-      )
-    }
+  for args in cases {
+    inspect(@testsuite.compare_jit_interp(wat, "run", args), content="matched")
   }
 }
 
 ///|
-test "differential: ascending and descending constant-offset stores and paired loads across O0..O3" {
+test "differential: ascending and descending constant-offset stores and paired loads" {
   let wat =
     #|(module
     #|  (memory 1)
@@ -121,16 +114,14 @@ test "differential: ascending and descending constant-offset stores and paired l
     #|          (i64.const 32))))
     #|  )
     #|)
-  for level in [0, 1, 2, 3] {
-    inspect(
-      @testsuite.compare_jit_interp_with_opt_level(wat, "run", [I32(64)], level),
-      content="matched",
-    )
-  }
+  inspect(
+    @testsuite.compare_jit_interp(wat, "run", [I32(64)]),
+    content="matched",
+  )
 }
 
 ///|
-test "differential: multi-guard call_ref loop specialization and funcref hoisting across O0..O3" {
+test "differential: multi-guard call_ref loop specialization and funcref hoisting" {
   let wat =
     #|(module
     #|  (type $bin1 (func (param i32 i32) (result i32)))
@@ -170,33 +161,16 @@ test "differential: multi-guard call_ref loop specialization and funcref hoistin
     #|      (else (call $drive (ref.func $step_alt) (ref.func $step_b) (local.get $n))))
     #|  )
     #|)
-  for level in [0, 1, 2, 3] {
-    inspect(
-      @testsuite.compare_jit_interp_with_opt_level(
-        wat,
-        "run",
-        [I32(1), I32(8)],
-        level,
-      ),
-      content="matched",
-    )
-    inspect(
-      @testsuite.compare_jit_interp_with_opt_level(
-        wat,
-        "run",
-        [I32(0), I32(8)],
-        level,
-      ),
-      content="matched",
-    )
-    inspect(
-      @testsuite.compare_jit_interp_with_opt_level(
-        wat,
-        "run",
-        [I32(1), I32(0)],
-        level,
-      ),
-      content="matched",
-    )
-  }
+  inspect(
+    @testsuite.compare_jit_interp(wat, "run", [I32(1), I32(8)]),
+    content="matched",
+  )
+  inspect(
+    @testsuite.compare_jit_interp(wat, "run", [I32(0), I32(8)]),
+    content="matched",
+  )
+  inspect(
+    @testsuite.compare_jit_interp(wat, "run", [I32(1), I32(0)]),
+    content="matched",
+  )
 }

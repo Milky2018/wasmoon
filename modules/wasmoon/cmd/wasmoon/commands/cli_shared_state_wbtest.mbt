@@ -56,7 +56,6 @@ async test "CLI JIT uses shared imported globals, tables, and memory" {
         debug=false,
         dump_on_trap=false,
         use_jit=true,
-        2,
         false,
       ),
       content="0",

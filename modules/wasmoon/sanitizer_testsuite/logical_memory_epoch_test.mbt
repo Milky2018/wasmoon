@@ -20,24 +20,22 @@ test "logical field reuse preserves roots through allocation-triggered collectio
     ),
   )
   @validator.validate_module(module_)
-  for opt_level in [0, 2, 3] {
-    let store = @runtime.Store::with_c_heap()
-    defer store.close()
-    let instance = @executor.instantiate_module_with_imports(
-      store,
-      module_,
-      Imports(store),
-    )
-    let context = build_gc_root_context(module_, instance, store, opt_level~)
-    defer context.close()
-    let heap = store.native_heap().unwrap()
-    let capacity = heap.get_capacity()
-    set_allocation_budget(heap.get_ptr(), capacity)
-    let length = ((capacity / 2L - 16L) / 4L).to_int()
-    assert_eq(context.call_core_func(store, instance, 0, [I32(length)]), [
-      I64(132),
-    ])
-    assert_true(heap.get_total_collections() > 0)
-    assert_true(heap.verify())
-  }
+  let store = @runtime.Store::with_c_heap()
+  defer store.close()
+  let instance = @executor.instantiate_module_with_imports(
+    store,
+    module_,
+    Imports(store),
+  )
+  let context = build_gc_root_context(module_, instance, store)
+  defer context.close()
+  let heap = store.native_heap().unwrap()
+  let capacity = heap.get_capacity()
+  set_allocation_budget(heap.get_ptr(), capacity)
+  let length = ((capacity / 2L - 16L) / 4L).to_int()
+  assert_eq(context.call_core_func(store, instance, 0, [I32(length)]), [
+    I64(132),
+  ])
+  assert_true(heap.get_total_collections() > 0)
+  assert_true(heap.verify())
 }

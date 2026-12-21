@@ -37,7 +37,6 @@ pub fn explore(
   stages~ : Array[String] = [],
   entry? : String,
   function? : FunctionFilter,
-  opt_level~ : Int32 = 2,
   formbt~ : Bool = false,
   closed_store~ : Bool = true,
   enable_cancellation~ : Bool = false,
@@ -123,14 +122,13 @@ pub fn explore(
     !mask[idx - imports] {
     raise InvalidInput("function \{idx} is outside the selected compilation")
   }
-  let closed_table = @compiler.use_closed_table(mod_, closed_store~, opt_level~)
+  let closed_table = @compiler.use_closed_table(mod_, closed_store~)
   let report = Report(
     mod_,
     path,
     stages,
     html~,
     entry~,
-    opt_level~,
     formbt~,
     closed_table~,
     memory_max=actual_memory_max,
@@ -143,7 +141,6 @@ pub fn explore(
       validated,
       debug=on_debug is Some(_),
       dump_on_trap=false,
-      opt_level~,
       formbt~,
       closed_table~,
       local_compile_mask~,

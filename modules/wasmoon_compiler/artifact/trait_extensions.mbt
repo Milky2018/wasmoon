@@ -89,12 +89,6 @@ pub extend OperatingSystemAbi with Debug::{to_repr}
 pub extend OperatingSystemAbi with Eq::{not_equal, equal}
 
 ///|
-pub extend OptimizationLevel with Debug::{to_repr}
-
-///|
-pub extend OptimizationLevel with Eq::{not_equal, equal}
-
-///|
 pub extend PointerWidth with Debug::{to_repr}
 
 ///|

@@ -26,7 +26,6 @@ async test "x64 exploration compiles spilled multi-result transfers" {
       run_explore(
         path,
         None,
-        2,
         [],
         html_output=true,
         debug=false,
@@ -61,36 +60,32 @@ async test "explore matches production artifacts with compact context and import
   let mod_ = load_module_from_path(path)
   inspect(@wasmoon_jit.context_shape(mod_) != Legacy, content="true")
   for target in [@wasmoon_jit.NativeTarget::X64, AArch64] {
-    for level in [0, 2] {
-      let trace = PrelinkTrace({})
-      let compiled = compile_module_to_jit(
-          diagnostics=trace.observer(),
-          mod_,
-          debug=false,
-          dump_on_trap=false,
-          opt_level=level,
-          target=Some(target),
-        ).0
-      let expected_functions = Array::makei(compiled.functions.length(), i => {
-        trace.function(compiled, i)
-      })
-      assert_false(expected_functions[0].safepoints.is_empty())
-      assert_false(expected_functions[0].relocations.is_empty())
-      let status = run_explore(
-        path,
-        None,
-        level,
-        [],
-        html_output=true,
+    let trace = PrelinkTrace({})
+    let compiled = compile_module_to_jit(
+        diagnostics=trace.observer(),
+        mod_,
         debug=false,
-        target_name=if target is X64 { "x64" } else { "aarch64" },
-      )
-      inspect(status, content="0")
-      let report = @fs.read_text(html)
-      assert_eq(report_functions(report).length(), expected_functions.length())
-      for expected in expected_functions {
-        assert_explore_function(report, expected)
-      }
+        dump_on_trap=false,
+        target=Some(target),
+      ).0
+    let expected_functions = Array::makei(compiled.functions.length(), i => {
+      trace.function(compiled, i)
+    })
+    assert_false(expected_functions[0].safepoints.is_empty())
+    assert_false(expected_functions[0].relocations.is_empty())
+    let status = run_explore(
+      path,
+      None,
+      [],
+      html_output=true,
+      debug=false,
+      target_name=if target is X64 { "x64" } else { "aarch64" },
+    )
+    inspect(status, content="0")
+    let report = @fs.read_text(html)
+    assert_eq(report_functions(report).length(), expected_functions.length())
+    for expected in expected_functions {
+      assert_explore_function(report, expected)
     }
   }
 }
@@ -184,20 +179,17 @@ async test "explore preserves large root mask addresses across early target temp
   defer (@fs.remove(path) catch { _ => () })
   defer (@fs.remove(html) catch { _ => () })
   for target in ["x64", "aarch64"] {
-    for level in [0, 2, 3] {
-      inspect(
-        run_explore(
-          path,
-          Some(2),
-          level,
-          [],
-          html_output=true,
-          debug=false,
-          target_name=target,
-        ),
-        content="0",
-      )
-    }
+    inspect(
+      run_explore(
+        path,
+        Some(2),
+        [],
+        html_output=true,
+        debug=false,
+        target_name=target,
+      ),
+      content="0",
+    )
   }
 }
 
@@ -218,7 +210,6 @@ async test "x64 compare-exchange preserves its offset address while loading the 
     run_explore(
       path,
       None,
-      2,
       [],
       html_output=false,
       debug=false,
@@ -246,7 +237,7 @@ async test "explore uses host CPU features and binary source offsets" {
   let expected = compile_module(bytes).functions[0]
   assert_false(expected.sources.is_empty())
   inspect(
-    run_explore(base + ".wasm", Some(0), 2, [], html_output=true, debug=false),
+    run_explore(base + ".wasm", Some(0), [], html_output=true, debug=false),
     content="0",
   )
   let report = @fs.read_text(base + ".html")
@@ -295,7 +286,6 @@ async test "explore matches standalone and open-store table specialization" {
         @core_wat.parse(wat),
         debug=false,
         dump_on_trap=false,
-        opt_level=2,
         formbt~,
         closed_table=closed,
         local_compile_mask=Some([true, true, false]),
@@ -304,7 +294,6 @@ async test "explore matches standalone and open-store table specialization" {
       run_explore(
         base + ".wat",
         None,
-        2,
         [],
         html_output=true,
         debug=false,
@@ -339,7 +328,6 @@ async test "explore filters diagnostics after planning cancellation countdown ca
       @core_wat.parse(wat),
       debug=false,
       dump_on_trap=false,
-      opt_level=2,
       formbt=true,
       enable_cancellation=true,
       target=Some(AArch64),
@@ -352,7 +340,6 @@ async test "explore filters diagnostics after planning cancellation countdown ca
     run_explore(
       base + ".wat",
       Some(0),
-      2,
       [],
       html_output=true,
       debug=false,
@@ -381,7 +368,6 @@ async test "explore forwards imported memory and NaN policies" {
       @core_wat.parse(wat),
       debug=false,
       dump_on_trap=false,
-      opt_level=2,
       actual_memory_max=Some(7),
       nan_canonicalization=true,
     ).0.functions[0]
@@ -389,7 +375,6 @@ async test "explore forwards imported memory and NaN policies" {
     run_explore(
       base + ".wat",
       None,
-      2,
       [],
       html_output=true,
       debug=false,
@@ -414,7 +399,6 @@ async test "HTML stage selection preserves literal export names and protects the
     run_explore(
       path,
       None,
-      2,
       ["mc"],
       html_output=true,
       debug=false,
@@ -435,7 +419,6 @@ async test "HTML stage selection preserves literal export names and protects the
     run_explore(
       path,
       None,
-      2,
       ["mc"],
       html_output=true,
       debug=false,

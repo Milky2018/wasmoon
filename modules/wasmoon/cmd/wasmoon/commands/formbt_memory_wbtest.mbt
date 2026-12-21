@@ -21,7 +21,6 @@ test "masked loads and adjacent stores retain the full Wasm access checks" {
       validate_module_for_execution(m),
       debug=false,
       dump_on_trap=true,
-      opt_level=2,
       formbt=true,
     )
     let ir = db.unwrap()
@@ -78,7 +77,6 @@ test "paired word accesses and reversed immediate selects preserve operand order
     validate_module_for_execution(m),
     debug=false,
     dump_on_trap=false,
-    opt_level=2,
     formbt=true,
     diagnostics=Some({
       function_index: None,
@@ -136,7 +134,6 @@ test "static headers require a proven value and polls invalidate it" {
       validate_module_for_execution(m),
       debug=false,
       dump_on_trap=true,
-      opt_level=2,
       formbt=true,
       enable_cancellation=polling,
     )
@@ -170,7 +167,6 @@ test "descending constant word stores merge when covered and preserve guard-page
     validate_module_for_execution(m),
     debug=false,
     dump_on_trap=true,
-    opt_level=2,
     formbt=true,
   )
   let ir = db.unwrap()
@@ -228,7 +224,6 @@ test "inline VMContext global cells reuse values across linear memory stores" {
     validate_module_for_execution(m),
     debug=false,
     dump_on_trap=true,
-    opt_level=2,
     formbt=true,
   )
   let ir = db.unwrap().get(0).unwrap().ir
@@ -279,7 +274,6 @@ test "bit-test selects and interleaved or static paired word accesses fuse clean
     validate_module_for_execution(m),
     debug=false,
     dump_on_trap=false,
-    opt_level=2,
     formbt=true,
     diagnostics=Some({
       function_index: None,
@@ -337,7 +331,6 @@ test "rebased distinct constant-address stores merge and 64-bit unsigned 32-bit 
     validated,
     debug=false,
     dump_on_trap=true,
-    opt_level=2,
     formbt=true,
   )
   let store_ir = db.unwrap().get(0).unwrap().ir
@@ -359,7 +352,7 @@ test "rebased distinct constant-address stores merge and 64-bit unsigned 32-bit 
         m.codes[idx].locals,
         m.codes[idx].body,
       )
-      @wasm_optimize.optimize_with_level(body, val_ctx, O2) |> ignore
+      @wasm_optimize.optimize(body, val_ctx) |> ignore
       let diag = compiler.diagnose_wasm_body(body, val_ctx, function_index=idx)
       let expected = if target is AArch64 {
         "BitTestSelectImmediate"
@@ -421,7 +414,6 @@ test "descending distinct-base constant stores merge and legacy contexts avoid g
     validated,
     debug=false,
     dump_on_trap=true,
-    opt_level=2,
     formbt=true,
   )
   let desc_ir = db.unwrap().get(0).unwrap().ir
@@ -438,7 +430,7 @@ test "descending distinct-base constant stores merge and legacy contexts avoid g
     m.codes[1].locals,
     m.codes[1].body,
   )
-  @wasm_optimize.optimize_with_level(legacy_body, legacy_val, O2) |> ignore
+  @wasm_optimize.optimize(legacy_body, legacy_val) |> ignore
   inspect(legacy_body.print().contains("wasm:1"), content="false")
   let jit = @jit.JITModule::load_artifact(
     verify_compiled_jit_artifact(a),

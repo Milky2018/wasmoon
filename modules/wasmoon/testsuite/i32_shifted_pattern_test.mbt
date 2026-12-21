@@ -47,7 +47,7 @@ test "JIT: consecutive i32 shifts use the i32 width" {
     #|  )
     #|)
   inspect(
-    @testsuite.compare_jit_interp_with_opt_level(source, "test", [I32(1)], 2),
+    @testsuite.compare_jit_interp(source, "test", [I32(1)]),
     content="matched",
   )
 }
@@ -63,7 +63,7 @@ test "JIT: consecutive i32 logical right shifts use the i32 width" {
     #|  )
     #|)
   inspect(
-    @testsuite.compare_jit_interp_with_opt_level(source, "test", [I32(-1)], 2),
+    @testsuite.compare_jit_interp(source, "test", [I32(-1)]),
     content="matched",
   )
 }
@@ -79,12 +79,7 @@ test "JIT: consecutive i32 arithmetic right shifts use the i32 width" {
     #|  )
     #|)
   inspect(
-    @testsuite.compare_jit_interp_with_opt_level(
-      source,
-      "test",
-      [I32(-2147483648)],
-      2,
-    ),
+    @testsuite.compare_jit_interp(source, "test", [I32(-2147483648)]),
     content="matched",
   )
 }

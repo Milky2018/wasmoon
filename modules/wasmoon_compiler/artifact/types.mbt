@@ -6,7 +6,7 @@ pub using @native {type Signature, type ExternalSymbol}
 
 ///|
 /// Cwasm format with hot/cold split metadata and a contiguous code image.
-pub const FORMAT_VERSION : Int32 = 15
+pub const FORMAT_VERSION : Int32 = 16
 
 ///|
 /// Operating-system ABI assumed by generated code and unwind metadata.
@@ -70,16 +70,6 @@ pub(all) struct ModuleIdentity {
 }
 
 ///|
-/// MilkIR optimization level used before target lowering.
-#derive(Eq, Debug)
-pub(all) enum OptimizationLevel {
-  O0
-  O1
-  O2
-  O3
-}
-
-///|
 /// Addressing range selected by target emission.
 #derive(Eq, Debug)
 pub(all) enum CodeModel {
@@ -99,7 +89,6 @@ pub(all) enum CallBinding {
 /// Compilation choices that change generated code or its runtime contract.
 #derive(Eq, Debug)
 pub(all) struct CompilationPolicy {
-  optimization_level : OptimizationLevel
   code_model : CodeModel
   call_binding : CallBinding
   nan_canonicalization : Bool

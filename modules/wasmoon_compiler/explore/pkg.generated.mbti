@@ -9,7 +9,7 @@ import {
 }
 
 // Values
-pub fn explore(Input, target? : @wasmoon_compiler.NativeTarget, features? : @validator.WasmFeatures, path? : String, html? : Bool, stages? : Array[String], entry? : String, function? : FunctionFilter, opt_level? : Int32, formbt? : Bool, closed_store? : Bool, enable_cancellation? : Bool, nan_canonicalization? : Bool, actual_memory_max? : Int32, on_debug? : (String) -> Unit) -> Output raise ExploreError
+pub fn explore(Input, target? : @wasmoon_compiler.NativeTarget, features? : @validator.WasmFeatures, path? : String, html? : Bool, stages? : Array[String], entry? : String, function? : FunctionFilter, formbt? : Bool, closed_store? : Bool, enable_cancellation? : Bool, nan_canonicalization? : Bool, actual_memory_max? : Int32, on_debug? : (String) -> Unit) -> Output raise ExploreError
 
 // Errors
 pub(all) suberror ExploreError {
@@ -38,7 +38,7 @@ pub struct Report {
   errors : Array[String]
   // private fields
 }
-pub fn Report::Report(@types.Module, String, Array[String], html~ : Bool, entry~ : String?, opt_level~ : Int32, formbt~ : Bool, closed_table~ : Bool, memory_max~ : Int32?, cancellation~ : Bool, canonicalize_nans~ : Bool, sources~ : Array[Array[@types.InstructionSource]], running? : Bool) -> Self
+pub fn Report::Report(@types.Module, String, Array[String], html~ : Bool, entry~ : String?, formbt~ : Bool, closed_table~ : Bool, memory_max~ : Int32?, cancellation~ : Bool, canonicalize_nans~ : Bool, sources~ : Array[Array[@types.InstructionSource]], running? : Bool) -> Self
 pub fn Report::failed(Self, @wasmoon_compiler.JITCompileError) -> Unit
 pub fn Report::observer(Self, Int32?) -> @wasmoon_compiler.JitDiagnosticsObserver
 pub fn Report::render(Self, @artifact.Artifact?) -> String

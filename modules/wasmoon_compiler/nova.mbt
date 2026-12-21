@@ -78,7 +78,7 @@ pub fn NovaCompiler::prepare(
     os,
     module_identity=artifact_module_identity("nova", source, b""),
     context_shape=shape,
-    policy=jit_artifact_policy(0, enable_cancellation, nan_canonicalization~),
+    policy=jit_artifact_policy(enable_cancellation, nan_canonicalization~),
   )
   {
     context,
@@ -150,8 +150,7 @@ pub fn NovaCompiler::compile_entry(
   let (code, manifest) = if optimize {
     let plan : CompilationPlan = {
       code: self.context.module_,
-      manifest: { ..manifest, policy: { ..policy, optimization_level: O2, }, },
-      opt_level: 2,
+      manifest,
       actual_memory_max: None,
       subtype_reason: Some("tiered"),
       formbt: false,

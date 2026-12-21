@@ -20,7 +20,6 @@ test "context-bound callable entries share compact immutable storage" {
     module_,
     debug=false,
     dump_on_trap=false,
-    opt_level=0,
   )
   let module_ = @jit.JITModule::load_artifact(
     @wasmoon_jit.verify_compiled_jit_artifact(artifact),

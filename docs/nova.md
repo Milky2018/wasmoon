@@ -56,7 +56,7 @@ Only the selected function gets a new native entry.
 
 ### On-stack replacement
 
-Tiered can switch a running loop to O2 without repeating earlier instructions.
+Tiered can switch a running loop to MilkIR code without repeating earlier instructions.
 Nova records the loop's preorder instruction ordinal and shares entry
 signatures across loops with the same operand layout. Taken backedges move
 operands and merge cached locals into the header's expected locations.
@@ -84,7 +84,7 @@ does not run again. Recursive calls use the ordinary function entry.
 Each instance caches continuations by function index and loop ordinal.
 They share the installation, code quota and lifetime of ordinary bodies.
 They never enter the function table or the persistent cache. An invocation
-that later calls the same function can pay for a second O2 compilation.
+that later calls the same function can pay for a second MilkIR compilation.
 `nova_osr_count()` counts installed continuations separately from
 `nova_counts()`.
 

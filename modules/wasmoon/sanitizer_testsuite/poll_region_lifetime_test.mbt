@@ -24,58 +24,60 @@ test "budget protected loops preserve exact yields and views across relocating c
     ),
   )
   @validator.validate_module(module_)
-  let traces : Array[Array[(Int32, Array[@types.Value])]] = []
-  for opt_level in [0, 2] {
-    let results : Array[(Int32, Array[@types.Value])] = []
-    for quantum in [1, 2, 3, 5, 17, 1024] {
-      let store = @runtime.Store::with_c_heap()
-      defer store.close()
-      let instance = @executor.instantiate_module_with_imports(
-        store,
-        module_,
-        Imports(store),
+  let results : Array[(Int32, Array[@types.Value])] = []
+  for quantum in [1, 2, 3, 5, 17, 1024] {
+    let store = @runtime.Store::with_c_heap()
+    defer store.close()
+    let instance = @executor.instantiate_module_with_imports(
+      store,
+      module_,
+      Imports(store),
+    )
+    let context = build_gc_root_context(
+      module_,
+      instance,
+      store,
+      enable_cancellation=true,
+    )
+    defer context.close()
+    store.alloc_array(0, [I32(99)], instance~) |> ignore
+    let array = store.alloc_array(0, [I32(3), I32(7)], instance~)
+    let holder = store.alloc_struct(1, [ArrayRef(array), I32(0)], instance~)
+    let roots = store.pin_gc_roots([StructRef(holder)])
+    defer roots.release()
+    assert_true(context.jit_module.set_cooperative_scheduling(true, quantum~))
+    let mut outcome = context.call_core_func_resumable(store, instance, 1, [
+      StructRef(holder),
+    ])
+    let mut yields = 0
+    while outcome is NativeCoreSuspended(CooperativeYield, continuation) {
+      yields += 1
+      let replacement = store.alloc_array(
+        0,
+        Array::make(1 + yields % 3, I32(3 + yields)),
+        instance~,
       )
-      let context = build_gc_root_context(
-        module_,
-        instance,
-        store,
-        opt_level~,
-        enable_cancellation=true,
-      )
-      defer context.close()
-      store.alloc_array(0, [I32(99)], instance~) |> ignore
-      let array = store.alloc_array(0, [I32(3), I32(7)], instance~)
-      let holder = store.alloc_struct(1, [ArrayRef(array), I32(0)], instance~)
-      let roots = store.pin_gc_roots([StructRef(holder)])
-      defer roots.release()
-      assert_true(context.jit_module.set_cooperative_scheduling(true, quantum~))
-      let mut outcome = context.call_core_func_resumable(store, instance, 1, [
-        StructRef(holder),
-      ])
-      let mut yields = 0
-      while outcome is NativeCoreSuspended(CooperativeYield, continuation) {
-        yields += 1
-        let replacement = store.alloc_array(
-          0,
-          Array::make(1 + yields % 3, I32(3 + yields)),
-          instance~,
-        )
-        store.struct_set(holder, 0, ArrayRef(replacement))
-        store.struct_set(holder, 1, I32(yields))
-        store.collect_garbage() |> ignore
-        assert_true(store.native_heap().unwrap().verify())
-        outcome = continuation.continue_execution()
-      }
-      guard outcome is NativeCoreReturned(values) else {
-        fail("unexpected native loop suspension")
-      }
-      if quantum == 1024 {
-        assert_eq(yields, 0)
-        assert_eq(values, [I32(205)])
-      }
-      results.push((yields, values))
+      store.struct_set(holder, 0, ArrayRef(replacement))
+      store.struct_set(holder, 1, I32(yields))
+      store.collect_garbage() |> ignore
+      assert_true(store.native_heap().unwrap().verify())
+      outcome = continuation.continue_execution()
     }
-    traces.push(results)
+    guard outcome is NativeCoreReturned(values) else {
+      fail("unexpected native loop suspension")
+    }
+    if quantum == 1024 {
+      assert_eq(yields, 0)
+      assert_eq(values, [I32(205)])
+    }
+    results.push((yields, values))
   }
-  assert_eq(traces[0], traces[1])
+  assert_eq(results, [
+    (84, [I32(2012)]),
+    (42, [I32(1109)]),
+    (28, [I32(794)]),
+    (16, [I32(550)]),
+    (4, [I32(292)]),
+    (0, [I32(205)]),
+  ])
 }

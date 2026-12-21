@@ -21,27 +21,20 @@ test "loop-cached references reset at calls and remain valid across invocations 
       $|  local.get $sum))
     let module_ = @wat.parse(source)
     @validator.validate_module(module_)
-    for opt_level in [0, 2, 3] {
-      let budget = @runtime.ResourceBudget::new(
-        gc_bytes=16384L,
-        gc_objects=256L,
-      )
-      let store = @runtime.Store::with_c_heap(resource_budget=Some(budget))
-      defer store.close()
-      let instance = @executor.instantiate_module_with_imports(
-        store,
-        module_,
-        Imports(store),
-      )
-      let context = build_gc_root_context(module_, instance, store, opt_level~)
-      defer context.close()
-      for _ in 0..<3 {
-        assert_eq(context.call_core_func(store, instance, 1, []), [
-          I32(expected),
-        ])
-        store.collect_garbage() |> ignore
-        assert_eq(budget.used(GcBytes), 0L)
-      }
+    let budget = @runtime.ResourceBudget::new(gc_bytes=16384L, gc_objects=256L)
+    let store = @runtime.Store::with_c_heap(resource_budget=Some(budget))
+    defer store.close()
+    let instance = @executor.instantiate_module_with_imports(
+      store,
+      module_,
+      Imports(store),
+    )
+    let context = build_gc_root_context(module_, instance, store)
+    defer context.close()
+    for _ in 0..<3 {
+      assert_eq(context.call_core_func(store, instance, 1, []), [I32(expected)])
+      store.collect_garbage() |> ignore
+      assert_eq(budget.used(GcBytes), 0L)
     }
   }
 }

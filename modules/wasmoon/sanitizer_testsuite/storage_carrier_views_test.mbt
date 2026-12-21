@@ -21,24 +21,17 @@ test "checked struct views preserve callable opaque and heap reference carriers"
     ),
   )
   @validator.validate_module(module_)
-  for level in [0, 2, 3] {
-    let store = @runtime.Store::with_c_heap()
-    defer store.close()
-    let instance = @executor.instantiate_module_with_imports(
-      store,
-      module_,
-      Imports(store),
-    )
-    let context = build_gc_root_context(
-      module_,
-      instance,
-      store,
-      opt_level=level,
-    )
-    defer context.close()
-    assert_eq(context.call_core_func(store, instance, 2, []), [I64(101L)])
-    assert_eq(store.collect_garbage(), 2)
-  }
+  let store = @runtime.Store::with_c_heap()
+  defer store.close()
+  let instance = @executor.instantiate_module_with_imports(
+    store,
+    module_,
+    Imports(store),
+  )
+  let context = build_gc_root_context(module_, instance, store)
+  defer context.close()
+  assert_eq(context.call_core_func(store, instance, 2, []), [I64(101L)])
+  assert_eq(store.collect_garbage(), 2)
 }
 
 ///|
@@ -57,22 +50,15 @@ test "large typed structs keep checked suffix and subtype layout access" {
     $|  local.get $n call $read))
   let module_ = @wat.parse(source)
   @validator.validate_module(module_)
-  for level in [0, 2, 3] {
-    let store = @runtime.Store::with_c_heap()
-    defer store.close()
-    let instance = @executor.instantiate_module_with_imports(
-      store,
-      module_,
-      Imports(store),
-    )
-    let context = build_gc_root_context(
-      module_,
-      instance,
-      store,
-      opt_level=level,
-    )
-    defer context.close()
-    assert_eq(context.call_core_func(store, instance, 1, []), [I64(49L)])
-    assert_eq(store.collect_garbage(), 1)
-  }
+  let store = @runtime.Store::with_c_heap()
+  defer store.close()
+  let instance = @executor.instantiate_module_with_imports(
+    store,
+    module_,
+    Imports(store),
+  )
+  let context = build_gc_root_context(module_, instance, store)
+  defer context.close()
+  assert_eq(context.call_core_func(store, instance, 1, []), [I64(49L)])
+  assert_eq(store.collect_garbage(), 1)
 }

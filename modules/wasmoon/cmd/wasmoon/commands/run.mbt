@@ -108,7 +108,6 @@ pub(all) struct RunOptions {
   debug : Bool
   dump_on_trap : Bool
   use_jit : Bool
-  opt_level : Int32
   enable_dwarf : Bool
   explore_output : String?
   features : @validator.WasmFeatures
@@ -130,7 +129,6 @@ pub async fn run_wasm(
   debug~ : Bool,
   dump_on_trap~ : Bool,
   use_jit~ : Bool,
-  opt_level : Int32,
   enable_dwarf : Bool,
   readonly_dirs~ : Array[String] = [],
   explore_output~ : String? = None,
@@ -148,7 +146,6 @@ pub async fn run_wasm(
     debug,
     dump_on_trap,
     use_jit,
-    opt_level,
     enable_dwarf,
     explore_output,
     features: WasmFeatures(),
@@ -182,7 +179,6 @@ pub async fn run_with_options(
     debug,
     dump_on_trap,
     use_jit,
-    opt_level,
     enable_dwarf,
     explore_output,
     features,
@@ -461,7 +457,6 @@ pub async fn run_with_options(
           input.validated,
           preload_instance,
           store,
-          opt_level,
           input.bytes,
           input.sources,
           formbt,
@@ -555,7 +550,6 @@ pub async fn run_with_options(
         debug~,
         dump_on_trap~,
         wasm_binary,
-        opt_level,
         enable_dwarf,
         run_metrics,
         instruction_sources,
@@ -764,7 +758,6 @@ async fn run_with_jit(
   debug~ : Bool,
   dump_on_trap~ : Bool,
   wasm_binary : Bytes?,
-  opt_level : Int32,
   enable_dwarf : Bool,
   run_metrics : RunMetrics?,
   instruction_sources : Array[Array[@types.InstructionSource]],
@@ -790,7 +783,7 @@ async fn run_with_jit(
     }
   }
   let mod_ = input.lowered
-  let closed_table = use_closed_table(mod_, closed_store~, opt_level~)
+  let closed_table = use_closed_table(mod_, closed_store~)
   let report = explore.map(request => {
     @explorer.Report(
       mod_,
@@ -798,7 +791,6 @@ async fn run_with_jit(
       [],
       html=true,
       entry=Some(request.entry),
-      opt_level~,
       formbt~,
       closed_table~,
       memory_max=input.actual_memory_max,
@@ -840,7 +832,6 @@ async fn run_with_jit(
       None
     },
     diagnostics=report.map(r => r.observer(None)),
-    opt_level~,
     actual_memory_max=input.actual_memory_max,
     local_compile_mask=input.local_compile_mask,
     instance_rewritten=input.instance_rewritten,

@@ -8,22 +8,15 @@ test "single-byte memory64 pages retain size growth and declared maximum" {
     #|    i64.const 1 memory.grow
     #|    memory.size
     #|    i64.const 2 memory.grow))
-  for opt_level in [0, 2] {
-    let result = @testsuite.compare_jit_interp_with_opt_level(
-      source,
-      "test",
-      [],
-      opt_level,
-    )
-    inspect(
-      result.to_string(),
-      content=(
-        #|JIT: I64(4294967296), I64(4294967296), I64(4294967297), I64(-1)
-        #|Interpreter: I64(4294967296), I64(4294967296), I64(4294967297), I64(-1)
-        #|Result: MATCH
-      ),
-    )
-  }
+  let result = @testsuite.compare_jit_interp(source, "test", [])
+  inspect(
+    result.to_string(),
+    content=(
+      #|JIT: I64(4294967296), I64(4294967296), I64(4294967297), I64(-1)
+      #|Interpreter: I64(4294967296), I64(4294967296), I64(4294967297), I64(-1)
+      #|Result: MATCH
+    ),
+  )
 }
 
 ///|

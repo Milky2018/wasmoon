@@ -44,7 +44,7 @@ test "data segment allocation reaches the collecting watermark without losing lo
       module_,
       Imports(store),
     )
-    let context = build_gc_root_context(module_, instance, store, opt_level=2)
+    let context = build_gc_root_context(module_, instance, store)
     defer context.close()
     let heap = store.native_heap().unwrap()
     for _ in 0..<3 {
@@ -88,7 +88,7 @@ test "data segment bounds faults and quota accounting retain their order" {
       module_,
       Imports(store),
     )
-    let context = build_gc_root_context(module_, instance, store, opt_level=2)
+    let context = build_gc_root_context(module_, instance, store)
     defer context.close()
     let heap = store.native_heap().unwrap()
     assert_eq(context.call_core_func(store, instance, 0, []), [I32(42)])
@@ -171,7 +171,7 @@ test "data segment collection retires whole identity pages with sparse survivors
     module_,
     Imports(store),
   )
-  let context = build_gc_root_context(module_, instance, store, opt_level=2)
+  let context = build_gc_root_context(module_, instance, store)
   defer context.close()
   let heap = store.native_heap().unwrap()
   assert_eq(context.call_core_func(store, instance, 1, []), [])

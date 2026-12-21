@@ -253,17 +253,14 @@ test "instrumented loop translations preserve dominance" {
       0,
     )
     @wasm_milkir.verify_function(ir)
-    for level in [0, 2] {
-      let _ = @wasmoon_jit.compile_module_to_jit(
-        module_,
-        debug=false,
-        dump_on_trap=false,
-        opt_level=level,
-        enable_cancellation=true,
-        stack_switching=true,
-      ) catch {
-        err => fail("loop mask \{mask}, O\{level}: \{err}")
-      }
+    let _ = @wasmoon_jit.compile_module_to_jit(
+      module_,
+      debug=false,
+      dump_on_trap=false,
+      enable_cancellation=true,
+      stack_switching=true,
+    ) catch {
+      err => fail("loop mask \{mask}, \{err}")
     }
   }
 }
@@ -306,7 +303,6 @@ test "cached loop polls preserve quantum and cancellation callback counts" {
     instance,
     store,
     cooperative=true,
-    opt_level=2,
   )
   defer context.close()
   // Entry plus one loop poll per iteration. The second function also

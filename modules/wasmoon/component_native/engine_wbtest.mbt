@@ -33,9 +33,7 @@ test "failed component instantiation closes native JIT registrations" {
     component,
     ComponentValidationConfig(false),
   )
-  let (engine, contexts) = native_component_session_with_contexts(0, fn(
-    _event,
-  ) {
+  let (engine, contexts) = native_component_session_with_contexts(fn(_event) {
     ()
   })
   let linker = @runtime_impl.ComponentLinker::with_core_execution_engine(engine)
@@ -71,7 +69,7 @@ test "failed native registration cannot reappear at a reused Store index" {
     ComponentValidationConfig(false),
   )
   let failed_linker = @runtime_impl.ComponentLinker::with_core_execution_engine(
-    open_native_component_session(opt_level=0),
+    open_native_component_session(),
   )
   try failed_linker.instantiate("failed", failing) catch {
     _ => ()
@@ -93,7 +91,7 @@ test "failed native registration cannot reappear at a reused Store index" {
     ComponentValidationConfig(false),
   )
   let linker = @runtime_impl.ComponentLinker::with_core_execution_engine(
-    open_native_component_session(opt_level=0),
+    open_native_component_session(),
   )
   linker.instantiate("new", provider) |> ignore
   inspect(
@@ -119,10 +117,10 @@ test "native funcref registrations are isolated between live Stores" {
     ComponentValidationConfig(false),
   )
   let first = @runtime_impl.ComponentLinker::with_core_execution_engine(
-    open_native_component_session(opt_level=0),
+    open_native_component_session(),
   )
   let second = @runtime_impl.ComponentLinker::with_core_execution_engine(
-    open_native_component_session(opt_level=0),
+    open_native_component_session(),
   )
   first.instantiate("first", provider) |> ignore
   second.instantiate("second", provider) |> ignore
@@ -163,7 +161,7 @@ test "admitted continuations resume after a trap while new host calls are reject
     )
     let linker = @runtime_impl.ComponentLinker::with_core_execution_engine(
       if native {
-        open_native_component_session(opt_level=0)
+        open_native_component_session()
       } else {
         @runtime_impl.interpreter_core_execution_engine()
       },

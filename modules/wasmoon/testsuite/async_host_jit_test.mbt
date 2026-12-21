@@ -4,14 +4,12 @@ fn prepare_async_jit_context(
   instance : @runtime.ModuleInstance,
   store : @runtime.Store,
   cooperative~ : Bool = false,
-  opt_level~ : Int32 = 0,
   local_compile_mask~ : Array[Bool]? = None,
 ) -> @wast.JITModuleContext raise {
   let (artifact, debug_db) = @wasmoon_jit.compile_module_to_jit(
     mod_,
     debug=false,
     dump_on_trap=false,
-    opt_level~,
     local_compile_mask~,
     nan_canonicalization=store.nan_canonicalization,
     enable_cancellation=cooperative,

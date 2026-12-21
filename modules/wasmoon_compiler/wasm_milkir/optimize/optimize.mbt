@@ -1,13 +1,7 @@
 ///|
-pub using @generic {type OptLevel}
-
-///|
-/// Run the generic MilkIR optimization pipeline on a function at `level`.
-pub fn optimize_core_with_level(
-  function : @milkir.Function,
-  level : OptLevel,
-) -> Bool {
-  @generic.optimize_with_level(function, level).changed
+/// Run the generic MilkIR optimization pipeline on a function.
+pub fn optimize_core(function : @milkir.Function) -> Bool {
+  @generic.optimize(function).changed
 }
 
 ///|
@@ -19,10 +13,9 @@ const SMALL_INLINE_LOOP_BLOCK_LIMIT : Int32 = 8
 /// there are no independent GC read/loop caches here. Immutable table targets
 /// must be proven for the lifetime of every instance using the resulting code.
 /// The table-zero argument is shorthand for a single entry in `immutable_tables`.
-pub fn optimize_with_level(
+pub fn optimize(
   function : @milkir.Function,
   context : @wasm_milkir.WasmValidationContext,
-  level : @generic.OptLevel,
   expand_checked_leaves~ : Bool = false,
   specialize_bulk_memory? : (@milkir.Function) -> Bool,
   immutable_table_zero_targets? : Map[Int32, Int32],
@@ -42,32 +35,25 @@ pub fn optimize_with_level(
   } else {
     immutable_tables
   }
-  let optimize_calls = level is (O2 | O3)
   let scalar_budget = Ref(256)
-  let calls_changed = (optimize_calls || expand_checked_leaves) &&
-    !scalar_callees.is_empty() &&
+  let calls_changed = !scalar_callees.is_empty() &&
     inline_calls(
       function,
       scalar_callees,
       context,
-      optimize_calls,
       expand_checked_leaves,
       scalar_budget,
       verify_ir,
       private_table=t => immutable_tables.contains(t),
     )
-  let fixed_size = optimize_calls &&
-    expand_checked_leaves &&
+  let fixed_size = expand_checked_leaves &&
     context.has_single_unshared_memory() &&
     !scalar_callees.is_empty() &&
     inline_fixed_allocation(function, scalar_callees, context, verify_ir)
-  let generic_result = @generic.optimize_with_level(function, level)
-  let bulk = optimize_calls &&
-    specialize_bulk_memory is Some(specialize) &&
-    specialize(function)
+  let generic_result = @generic.optimize(function)
+  let bulk = specialize_bulk_memory is Some(specialize) && specialize(function)
   let budget_before_table_calls = scalar_budget.val
-  let direct = optimize_calls &&
-    !immutable_tables.is_empty() &&
+  let direct = !immutable_tables.is_empty() &&
     specialize_constant_table_calls(
       function,
       context,
@@ -77,7 +63,7 @@ pub fn optimize_with_level(
       expand_checked_leaves,
       verify_ir~,
     )
-  let optimize_bounds = optimize_calls && context.has_single_unshared_memory()
+  let optimize_bounds = context.has_single_unshared_memory()
   let balanced = optimize_bounds &&
     expand_checked_leaves &&
     calls_changed &&
@@ -105,25 +91,22 @@ pub fn optimize_with_level(
       @wasm_milkir.verify_function_with_context(function, context)
     }
     // A newly inlined body exposes expressions and loads to folding and GVN.
-    let cleanup : @generic.OptLevel = if scalar_budget.val <
-      budget_before_table_calls {
-      O2
+    if scalar_budget.val < budget_before_table_calls {
+      @generic.optimize_acyclic(function) |> ignore
     } else {
-      O1
+      @generic.cleanup(function) |> ignore
     }
-    @generic.optimize_with_level(function, cleanup) |> ignore
     if memory_changed {
       @generic.simplify_cfg(function) |> ignore
     }
   }
   // These passes need a struct allocation, a field read, or a guarded/hoistable
   // reference operation. Scalar functions need none of their loop analyses.
-  if !optimize_calls ||
-    !has_gc_or_reference_candidates(function, expand_checked_leaves) {
+  if !has_gc_or_reference_candidates(function, expand_checked_leaves) {
     return changed
   }
   let gc_changed = optimize_gc_structures(
-    function, context, level, expand_checked_leaves, verify_ir,
+    function, context, expand_checked_leaves, verify_ir,
   )
   changed || gc_changed
 }
@@ -158,7 +141,6 @@ fn has_gc_or_reference_candidates(
 fn optimize_gc_structures(
   function : @milkir.Function,
   context : @wasm_milkir.WasmValidationContext,
-  level : @generic.OptLevel,
   formbt_profile : Bool,
   verify_ir : Bool,
 ) -> Bool raise @milkir.VerifyError {
@@ -173,7 +155,7 @@ fn optimize_gc_structures(
       @wasm_milkir.verify_function_with_context(function, context)
     }
     // Resolve the new field SSA before recognizing constructor-carried loops.
-    @generic.optimize_with_level(function, O1) |> ignore
+    @generic.canonicalize_aliases(function) |> ignore
     gc_changed = true
   }
   let reference_changed = specialize_reference_loops(function, context)
@@ -204,12 +186,9 @@ fn optimize_gc_structures(
     if verify_ir {
       @wasm_milkir.verify_function_with_context(function, context)
     }
-    @generic.optimize_with_level(function, level) |> ignore
-    if formbt_profile && eliminate_dead_formbt_values(function) {
-      @generic.optimize_with_level(function, O1) |> ignore
-      if verify_ir {
-        @wasm_milkir.verify_function_with_context(function, context)
-      }
+    @generic.optimize_acyclic(function) |> ignore
+    if formbt_profile && eliminate_dead_formbt_values(function) && verify_ir {
+      @wasm_milkir.verify_function_with_context(function, context)
     }
   }
   gc_changed
@@ -250,7 +229,6 @@ fn inline_calls(
   function : @milkir.Function,
   callees : Map[Int32, @milkir.Function],
   context : @wasm_milkir.WasmValidationContext,
-  optimize_calls : Bool,
   expand_checked_leaves : Bool,
   scalar_budget : Ref[Int32],
   verify_ir : Bool,
@@ -279,18 +257,14 @@ fn inline_calls(
       let checked_candidate = has_environment &&
         (
           inst.args.length() == 3 ||
-          (expand_checked_leaves && optimize_calls && inst.args.length() == 1)
+          (expand_checked_leaves && inst.args.length() == 1)
         ) &&
         callee.results.is_empty() &&
         context.admits_function_body(index, callee)
-      if !optimize_calls && !checked_candidate {
-        continue
-      }
       if verify_ir {
         callee.verify()
       }
-      if optimize_calls &&
-        scalar_leaf(
+      if scalar_leaf(
           index,
           callee,
           has_environment,
@@ -317,21 +291,19 @@ fn inline_calls(
   }
   let fresh_sites : Set[Int32] = Set([])
   let fresh = has_constructor &&
-    optimize_calls &&
     has_environment &&
     inline_fresh_closures(
       function, callees, context, scalar_templates, fresh_sites, expand_checked_leaves,
       verify_ir,
     )
-  let guarded = optimize_calls &&
-    inline_guarded_reference_calls(
-      function,
-      callees,
-      context,
-      scalar_templates,
-      expand_adapters=expand_checked_leaves,
-      verify_ir~,
-    )
+  let guarded = inline_guarded_reference_calls(
+    function,
+    callees,
+    context,
+    scalar_templates,
+    expand_adapters=expand_checked_leaves,
+    verify_ir~,
+  )
   let cfg_changed = (guarded || !seen.is_empty()) &&
     function.blocks.length() > SMALL_INLINE_LOOP_BLOCK_LIMIT &&
     @generic.simplify_cfg(function).changed

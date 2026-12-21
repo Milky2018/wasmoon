@@ -21,71 +21,61 @@ test "reference tests preserve concrete abstract nullable and legacy predicates"
     ),
   )
   @validator.validate_module(module_)
-  for level in [0, 2, 3] {
-    let store = @runtime.Store::with_c_heap()
-    defer store.close()
-    let instance = @executor.instantiate_module_with_imports(
-      store,
-      module_,
-      Imports(store),
-    )
-    let context = build_gc_root_context(
-      module_,
-      instance,
-      store,
-      opt_level=level,
-    )
-    defer context.close()
-    let base = store.alloc_struct(0, [I64(42L)], instance~)
-    let child = store.alloc_struct(1, [I64(42L), I32(7)], instance~)
-    let wrong = store.alloc_struct(2, [F64(3.0)], instance~)
-    let array = store.alloc_array_repeated(3, 2, I32(11), instance~)
-    let cases : Array[(Int64, @types.Value, Int32)] = [
-      ((base + 1).to_int64() << 1, StructRef(base), 85),
-      ((child + 1).to_int64() << 1, StructRef(child), 87),
-      ((wrong + 1).to_int64() << 1, StructRef(wrong), 80),
-      ((array + 1).to_int64() << 1, ArrayRef(array), 24),
-      ((19L << 1) | 1L, I31(19), 48),
-      (0L, Null, 132),
-    ]
-    for (raw, value, expected) in cases {
-      assert_eq(
-        context.jit_module.call_with_context(
-          context.jit_module.get_func(0).unwrap(),
-          [raw],
-        ),
-        [expected.to_int64()],
-      )
-      assert_eq(
-        @executor.call_exported_func(store, instance, "classify", [value]),
-        [I32(expected)],
-      )
-      let should_cast = (expected & 1) != 0
-      try
-        context.jit_module.call_with_context(
-          context.jit_module.get_func(1).unwrap(),
-          [raw],
-        )
-      catch {
-        JITTrap(_, _) => assert_false(should_cast)
-        error => fail(error.to_string())
-      } noraise {
-        result => {
-          assert_true(should_cast)
-          assert_eq(result, [1L])
-        }
-      }
-    }
-    let legacy = store
-      .native_heap()
-      .unwrap()
-      .alloc_struct(1, [I64(17L), I32(8)])
+  let store = @runtime.Store::with_c_heap()
+  defer store.close()
+  let instance = @executor.instantiate_module_with_imports(
+    store,
+    module_,
+    Imports(store),
+  )
+  let context = build_gc_root_context(module_, instance, store)
+  defer context.close()
+  let base = store.alloc_struct(0, [I64(42L)], instance~)
+  let child = store.alloc_struct(1, [I64(42L), I32(7)], instance~)
+  let wrong = store.alloc_struct(2, [F64(3.0)], instance~)
+  let array = store.alloc_array_repeated(3, 2, I32(11), instance~)
+  let cases : Array[(Int64, @types.Value, Int32)] = [
+    ((base + 1).to_int64() << 1, StructRef(base), 85),
+    ((child + 1).to_int64() << 1, StructRef(child), 87),
+    ((wrong + 1).to_int64() << 1, StructRef(wrong), 80),
+    ((array + 1).to_int64() << 1, ArrayRef(array), 24),
+    ((19L << 1) | 1L, I31(19), 48),
+    (0L, Null, 132),
+  ]
+  for (raw, value, expected) in cases {
     assert_eq(
       context.jit_module.call_with_context(
         context.jit_module.get_func(0).unwrap(),
-        [(legacy + 1).to_int64() << 1],
+        [raw],
       ),
-      [87L],
+      [expected.to_int64()],
     )
+    assert_eq(
+      @executor.call_exported_func(store, instance, "classify", [value]),
+      [I32(expected)],
+    )
+    let should_cast = (expected & 1) != 0
+    try
+      context.jit_module.call_with_context(
+        context.jit_module.get_func(1).unwrap(),
+        [raw],
+      )
+    catch {
+      JITTrap(_, _) => assert_false(should_cast)
+      error => fail(error.to_string())
+    } noraise {
+      result => {
+        assert_true(should_cast)
+        assert_eq(result, [1L])
+      }
+    }
   }
+  let legacy = store.native_heap().unwrap().alloc_struct(1, [I64(17L), I32(8)])
+  assert_eq(
+    context.jit_module.call_with_context(
+      context.jit_module.get_func(0).unwrap(),
+      [(legacy + 1).to_int64() << 1],
+    ),
+    [87L],
+  )
 }

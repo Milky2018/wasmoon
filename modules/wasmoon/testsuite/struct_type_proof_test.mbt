@@ -20,34 +20,25 @@ test "struct type reuse preserves conditional nulls bounds and the first trap" {
     #|   array.get_u $bytes i32.add local.set $sum
     #|   local.get $i i32.const 1 i32.add local.set $i br $again))
     #|  local.get $s struct.get $s 0 drop local.get $sum))
-  for level in [0, 2, 3] {
-    for (limit, null_) in [(0, 0), (1, 0), (8, 0), (0, 2)] {
-      let result = @testsuite.compare_jit_interp_with_opt_level(
-        source,
-        "test",
-        [I32(limit), I32(null_)],
-        level,
-      )
-      assert_true(result.matched(), msg="O\{level}: \{result}")
-    }
-    for
-      (limit, null_, error) in [
-        (0, 1, "null reference"),
-        (1, 2, "null reference"),
-        (9, 0, "bounds"),
-      ] {
-      assert_true(
-        @testsuite.compare_result_errors_contain(
-          @testsuite.compare_jit_interp_with_opt_level(
-            source,
-            "test",
-            [I32(limit), I32(null_)],
-            level,
-          ),
-          error,
-        ),
-      )
-    }
+  for (limit, null_) in [(0, 0), (1, 0), (8, 0), (0, 2)] {
+    let result = @testsuite.compare_jit_interp(source, "test", [
+      I32(limit),
+      I32(null_),
+    ])
+    assert_true(result.matched(), msg="\{result}")
+  }
+  for
+    (limit, null_, error) in [
+      (0, 1, "null reference"),
+      (1, 2, "null reference"),
+      (9, 0, "bounds"),
+    ] {
+    assert_true(
+      @testsuite.compare_result_errors_contain(
+        @testsuite.compare_jit_interp(source, "test", [I32(limit), I32(null_)]),
+        error,
+      ),
+    )
   }
 }
 
@@ -65,13 +56,6 @@ test "struct type reuse retains mutable fields and subtype prefix layouts" {
     #|  local.get $object struct.get $base 0)
     #| (func (export "test") (result i32)
     #|  i32.const 7 i64.const 99 i32.const 123 struct.new $child call $read))
-  for level in [0, 2, 3] {
-    let result = @testsuite.compare_jit_interp_with_opt_level(
-      source,
-      "test",
-      [],
-      level,
-    )
-    assert_true(result.matched(), msg="O\{level}: \{result}")
-  }
+  let result = @testsuite.compare_jit_interp(source, "test", [])
+  assert_true(result.matched(), msg="\{result}")
 }

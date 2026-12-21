@@ -36,7 +36,6 @@ test "fixed allocations fold size arithmetic but preserve retry, overflow traps 
       validate_module_for_execution(m),
       debug=false,
       dump_on_trap=true,
-      opt_level=2,
       formbt~,
       enable_cancellation=polling,
     )
@@ -100,7 +99,6 @@ test "GC closure calls retain poll, executable check, mutable slot and null trap
       validate_module_for_execution(m),
       debug=false,
       dump_on_trap=true,
-      opt_level=2,
       enable_cancellation=polling,
     )
     let ir = db.unwrap().get(2).unwrap().ir
@@ -124,7 +122,7 @@ test "GC closure calls retain poll, executable check, mutable slot and null trap
     m,
     Imports(store),
   )
-  let ctx = compile_native_module_context(m, instance, store, 2, _ => (), _ => {
+  let ctx = compile_native_module_context(m, instance, store, _ => (), _ => {
     false
   }).unwrap()
   defer ctx.close()
@@ -237,7 +235,6 @@ test "formbt devirtualizes polled Wasm-GC closures with non-null checks and trai
     validate_module_for_execution(m),
     debug=false,
     dump_on_trap=true,
-    opt_level=2,
     formbt=true,
     enable_cancellation=true,
   )
@@ -257,7 +254,6 @@ test "formbt devirtualizes polled Wasm-GC closures with non-null checks and trai
     validate_module_for_execution(m),
     debug=false,
     dump_on_trap=false,
-    opt_level=2,
     formbt=true,
     enable_cancellation=true,
   )
@@ -341,7 +337,6 @@ test "formbt eliminates dead Wasm-GC allocations in specialized closure and box 
       validate_module_for_execution(m),
       debug=false,
       dump_on_trap=true,
-      opt_level=2,
       formbt~,
       enable_cancellation=false,
     )
@@ -374,7 +369,6 @@ test "formbt eliminates dead Wasm-GC allocations in specialized closure and box 
     validate_module_for_execution(m),
     debug=false,
     dump_on_trap=false,
-    opt_level=2,
     formbt=true,
     enable_cancellation=false,
   )
@@ -469,7 +463,6 @@ test "closure specialization guards multi-use mutable captures, aliased slot reb
       validate_module_for_execution(m),
       debug=false,
       dump_on_trap=true,
-      opt_level=2,
       formbt~,
       enable_cancellation=false,
     )
@@ -503,7 +496,6 @@ test "closure specialization guards multi-use mutable captures, aliased slot reb
     validate_module_for_execution(m),
     debug=false,
     dump_on_trap=false,
-    opt_level=2,
     formbt=true,
     enable_cancellation=false,
   )

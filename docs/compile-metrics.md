@@ -50,7 +50,7 @@ the JSON with `@perf.export_json()` from `Milky2018/wasmoon_jit/perf`.
 ### Per-function fields
 
 - Identity:
-  - `func_idx`, `func_name`, `opt_level`
+  - `func_idx`, `func_name`
 - IR size:
   - `ir_insts_before`, `ir_insts_after`
 - Detailed aggregate:

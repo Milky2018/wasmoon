@@ -50,7 +50,7 @@ test "uncaught exceptions become traps at component boundaries" {
           ComponentValidationConfig(false),
         )
         let engine = if native {
-          open_native_component_session(opt_level=0)
+          open_native_component_session()
         } else {
           @runtime_impl.interpreter_core_execution_engine()
         }
@@ -140,7 +140,7 @@ test "failed async subtasks retire while unrelated host calls remain cancellable
   )
   for native in [false, true] {
     let engine = if native {
-      open_native_component_session(opt_level=0)
+      open_native_component_session()
     } else {
       @runtime_impl.interpreter_core_execution_engine()
     }
@@ -203,7 +203,7 @@ test "throwing async callbacks restore the caller callback context" {
   )
   for native in [false, true] {
     let engine = if native {
-      open_native_component_session(opt_level=0)
+      open_native_component_session()
     } else {
       @runtime_impl.interpreter_core_execution_engine()
     }

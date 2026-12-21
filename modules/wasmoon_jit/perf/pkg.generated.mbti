@@ -2,7 +2,7 @@
 package "Milky2018/wasmoon_jit/perf"
 
 // Values
-pub fn begin_function(Int32, String, Int32, Int32) -> Unit
+pub fn begin_function(Int32, String, Int32) -> Unit
 
 pub fn clear_milkir_metrics_sink() -> Unit
 

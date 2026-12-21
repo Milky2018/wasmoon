@@ -73,10 +73,9 @@ test "checked reference loop versions preserve first allocation and opaque backe
       function_types=Map([(0, 7)]),
     )
     let function = b.get_function()
-    optimize_with_level(
+    optimize(
       function,
       context,
-      O2,
       scalar_callees=Map([(0, callee.get_function())]),
     )
     |> ignore
@@ -278,12 +277,7 @@ test "checked reference hit jumps directly to the loop header" {
   b.switch_to_block(exit)
   b.return_([i])
   let function = b.finalize()
-  optimize_with_level(
-    function,
-    context,
-    O2,
-    scalar_callees=Map([(0, callee.finalize())]),
-  )
+  optimize(function, context, scalar_callees=Map([(0, callee.finalize())]))
   |> ignore
   @wasm_milkir.verify_function_with_context(function, context)
   inspect(@milkir.CFG::build(function).find_loops().length(), content="2")
@@ -350,10 +344,9 @@ test "multi-guard loop versioning specializes br_if latches despite post-loop ca
   b.return_([merged])
 
   let function = b.finalize()
-  optimize_with_level(
+  optimize(
     function,
     context,
-    O2,
     scalar_callees=Map([(0, leaf0.finalize()), (1, leaf1.finalize())]),
   )
   |> ignore
@@ -432,6 +425,6 @@ test "multi-guard LC-SSA synthesis preserves live-out args on out-of-loop exit p
   inspect(specialize_reference_loops(function, context), content="true")
   @wasm_milkir.verify_function_with_context(function, context)
   inspect(@milkir.CFG::build(function).find_loops().length(), content="2")
-  optimize_with_level(function, context, O2) |> ignore
+  optimize(function, context) |> ignore
   @wasm_milkir.verify_function_with_context(function, context)
 }

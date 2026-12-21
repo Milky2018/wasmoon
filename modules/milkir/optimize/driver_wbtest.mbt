@@ -52,43 +52,41 @@ fn duplicate_expression_function(
 }
 
 ///|
-test "O1 mandatory cleanup removes 300 dead constants" {
-  let func = dead_constant_function("o1_dead_300", 300)
-  optimize_with_level(func, O1) |> ignore
+test "mandatory cleanup removes 300 dead constants" {
+  let func = dead_constant_function("dead_300", 300)
+  cleanup(func) |> ignore
   inspect(instruction_count(func), content="0")
 }
 
 ///|
-test "O1 mandatory cleanup canonicalizes a 300-copy chain" {
-  let func = copy_chain_function("o1_alias_300", 300)
-  optimize_with_level(func, O1) |> ignore
+test "mandatory cleanup canonicalizes a 300-copy chain" {
+  let func = copy_chain_function("alias_300", 300)
+  cleanup(func) |> ignore
   inspect(instruction_count(func), content="0")
   inspect(func.verify(), content="()")
 }
 
 ///|
-test "O1 folds a 300-instruction live arithmetic chain" {
-  let func = foldable_chain_function("o1_fold_300", 300)
-  optimize_with_level(func, O1) |> ignore
+test "folds a 300-instruction live arithmetic chain" {
+  let func = foldable_chain_function("fold_300", 300)
+  cleanup(func) |> ignore
   inspect(instruction_count(func), content="1")
   inspect(func.verify(), content="()")
 }
 
 ///|
-test "O0 O1 and O2 mandatory cleanup cross size boundaries" {
+test "Mandatory cleanup crosses size boundaries" {
   let counts = [299, 300, 301, 599, 600, 601]
   let remaining : Array[Int32] = []
-  for level in [O0, O1, O2] {
-    for count in counts {
-      let func = dead_constant_function("dead_boundary", count)
-      optimize_with_level(func, level) |> ignore
-      remaining.push(instruction_count(func))
-    }
+  for count in counts {
+    let func = dead_constant_function("dead_boundary", count)
+    optimize(func) |> ignore
+    remaining.push(instruction_count(func))
   }
   debug_inspect(
     remaining,
     content=(
-      #|[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+      #|[0, 0, 0, 0, 0, 0]
     ),
   )
 }
@@ -103,7 +101,7 @@ test "mandatory cleanup preserves effects above size boundaries" {
   builder.call_symbol(symbol, None, []) |> ignore
   builder.return_([])
   let func = builder.get_function()
-  optimize_with_level(func, O1) |> ignore
+  cleanup(func) |> ignore
   inspect(instruction_count(func), content="1")
   inspect(
     func.block_instruction_at(func.blocks[0], 0).unwrap().opcode is Call(_),
@@ -166,24 +164,24 @@ test "GVN early termination preserves external effects" {
 test "GVN uses work units instead of a function-size switch" {
   debug_inspect(
     [
-      acyclic_memory_work_budget(299, O2),
-      acyclic_memory_work_budget(300, O2),
-      acyclic_memory_work_budget(301, O2),
-      acyclic_memory_work_budget(600, O2),
+      acyclic_memory_work_budget(299, MEMORY_ANALYSIS_LIMIT),
+      acyclic_memory_work_budget(300, MEMORY_ANALYSIS_LIMIT),
+      acyclic_memory_work_budget(301, MEMORY_ANALYSIS_LIMIT),
+      acyclic_memory_work_budget(600, MEMORY_ANALYSIS_LIMIT),
     ],
     content="[299, 300, 300, 300]",
   )
 }
 
 ///|
-test "O3 receives a larger but bounded memory-analysis budget" {
+test "Expanded memory receives a larger but bounded memory-analysis budget" {
   debug_inspect(
     [
-      acyclic_memory_work_budget(300, O2),
-      acyclic_memory_work_budget(301, O2),
-      acyclic_memory_work_budget(301, O3),
-      acyclic_memory_work_budget(1200, O3),
-      acyclic_memory_work_budget(1201, O3),
+      acyclic_memory_work_budget(300, MEMORY_ANALYSIS_LIMIT),
+      acyclic_memory_work_budget(301, MEMORY_ANALYSIS_LIMIT),
+      acyclic_memory_work_budget(301, EXPANDED_MEMORY_ANALYSIS_LIMIT),
+      acyclic_memory_work_budget(1200, EXPANDED_MEMORY_ANALYSIS_LIMIT),
+      acyclic_memory_work_budget(1201, EXPANDED_MEMORY_ANALYSIS_LIMIT),
     ],
     content="[300, 300, 301, 1200, 1200]",
   )
@@ -318,10 +316,10 @@ test "GVN metrics count only instructions visited in reachable blocks" {
       fn(event) { events.push(event) },
     ),
   )
-  run_acyclic_optimization_pass_with_analysis_at_level(
+  run_acyclic_optimization_pass_with_analysis(
     func,
     FunctionAnalysis::build(func),
-    O2,
+    MEMORY_ANALYSIS_LIMIT,
   )
   |> ignore
   clear_optimization_metrics_sink()
@@ -360,7 +358,7 @@ test "optimization metrics sink receives pass events and can be cleared" {
 }
 
 ///|
-test "O3 runs one acyclic pipeline after structural loop transforms" {
+test "only the initial optimization unrolls loops before acyclic cleanup" {
   let events : Array[OptimizationPassMetric] = []
   let mut now = 0L
   install_optimization_metrics_sink(
@@ -372,24 +370,21 @@ test "O3 runs one acyclic pipeline after structural loop transforms" {
       fn(event) { events.push(event) },
     ),
   )
-  let func = dead_constant_function("o3_pipeline_order", 1)
-  optimize_with_level(func, O3) |> ignore
+  let func = make_carried_effect_loop(10).func
+  optimize(func) |> ignore
+  optimize_acyclic(func) |> ignore
+  optimize_acyclic(func, memory_expansion=true) |> ignore
   clear_optimization_metrics_sink()
-  let mut acyclic_count = 0
-  let mut acyclic_index = -1
-  let mut strength_reduce_index = -1
-  for index, event in events {
-    if event.name == "acyclic_optimize" {
-      acyclic_count = acyclic_count + 1
-      acyclic_index = index
-    }
-    if event.name == "loop_strength_reduce" {
-      strength_reduce_index = index
+  let passes = []
+  for event in events {
+    if event.name == "acyclic_optimize" || event.name == "loop_unroll" {
+      passes.push(event.name)
     }
   }
-  inspect(acyclic_count, content="1")
-  inspect(strength_reduce_index >= 0, content="true")
-  inspect(acyclic_index > strength_reduce_index, content="true")
+  assert_eq(passes, [
+    "loop_unroll", "acyclic_optimize", "acyclic_optimize", "acyclic_optimize",
+  ])
+  func.verify()
 }
 
 ///|
@@ -482,7 +477,7 @@ test "the optimizer pipeline survives a deep dominator spine" {
   // Alias canonicalization and acyclic optimization both traverse the full
   // dominator tree, so drive the complete pipeline to cover their composition.
   let func = deep_block_chain_function("optimize_deep_blocks", 100000)
-  optimize_with_level(func, O3) |> ignore
+  optimize(func) |> ignore
   inspect(func.verify(), content="()")
 }
 
@@ -613,7 +608,7 @@ test "acyclic rewrite does not expand a shared definition" {
 
 ///|
 test "alias cleanup removes join parameters with the same incoming value" {
-  for level in [O1, O2, O3] {
+  for copy in [true, false] {
     let b = @milkir.FunctionBuilder("aliased_join")
     let x = b.add_param(I32)
     let y = b.add_param(I32)
@@ -621,13 +616,13 @@ test "alias cleanup removes join parameters with the same incoming value" {
     let join = b.create_block()
     let result = b.add_block_param(join, I32)
     let value = b.iadd(x, y)
-    // At O2/O3 GVN exposes the common source after the initial cleanup.
-    let other = if level is O1 { b.copy(value) } else { b.iadd(x, y) }
+    // GVN exposes the common source after the initial cleanup.
+    let other = if copy { b.copy(value) } else { b.iadd(x, y) }
     b.branch(x, join, [value], join, [other])
     b.switch_to_block(join)
     b.return_([result])
     let function = b.finalize()
-    optimize_with_level(function, level) |> ignore
+    optimize(function) |> ignore
     function.verify()
     assert_true(function.blocks.all(block => block.params.is_empty()))
   }

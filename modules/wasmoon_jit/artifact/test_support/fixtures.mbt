@@ -20,7 +20,6 @@ pub fn loader_artifact() -> @artifact.Artifact {
         semantic_features_digest: { bytes: Bytes::make(32, b'\x22'), },
       },
       policy: {
-        optimization_level: O2,
         code_model: Small,
         call_binding: DirectBody,
         nan_canonicalization: false,

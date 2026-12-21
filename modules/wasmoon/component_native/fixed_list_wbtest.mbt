@@ -21,7 +21,7 @@ test "fixed lists flatten parameters and lift indirect results without realloc" 
   )
   for native in [false, true] {
     let engine = if native {
-      open_native_component_session(opt_level=0)
+      open_native_component_session()
     } else {
       @runtime_impl.interpreter_core_execution_engine()
     }
@@ -72,7 +72,7 @@ test "fixed list result preserves padded element stride" {
   )
   for native in [false, true] {
     let engine = if native {
-      open_native_component_session(opt_level=0)
+      open_native_component_session()
     } else {
       @runtime_impl.interpreter_core_execution_engine()
     }
@@ -115,7 +115,7 @@ test "indirect fixed-list parameters preserve element padding" {
   )
   for native in [false, true] {
     let engine = if native {
-      open_native_component_session(opt_level=0)
+      open_native_component_session()
     } else {
       @runtime_impl.interpreter_core_execution_engine()
     }
@@ -177,7 +177,7 @@ test "single-element fixed-list results lower to one scalar" {
   )
   for native in [false, true] {
     let engine = if native {
-      open_native_component_session(opt_level=0)
+      open_native_component_session()
     } else {
       @runtime_impl.interpreter_core_execution_engine()
     }

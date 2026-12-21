@@ -24,7 +24,6 @@ test "register countdown across leaf calls preserves visible progress" {
     let artifact = compile_module(
       diagnostics=trace.observer(),
       bytes,
-      opt_level=2,
       enable_cancellation=true,
       formbt~,
     )
@@ -150,7 +149,6 @@ test "forward direct edges skip shared countdown entries under register pressure
   let artifact = compile_module(
     diagnostics=trace.observer(),
     @encoder.encode_bytes(@core_wat.parse(wat)),
-    opt_level=2,
     formbt=true,
     enable_cancellation=true,
   )
@@ -158,7 +156,6 @@ test "forward direct edges skip shared countdown entries under register pressure
     @core_wat.parse(wat),
     debug=false,
     dump_on_trap=false,
-    opt_level=2,
     formbt=true,
     enable_cancellation=true,
     local_compile_mask=Some([false, true, false]),

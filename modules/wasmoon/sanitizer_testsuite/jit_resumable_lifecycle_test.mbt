@@ -10,7 +10,6 @@ fn build_resumable_lifecycle_context(
     mod_,
     debug=false,
     dump_on_trap=false,
-    opt_level=0,
     enable_cancellation=cooperative,
   )
   let jm = @jit.JITModule::load_artifact(

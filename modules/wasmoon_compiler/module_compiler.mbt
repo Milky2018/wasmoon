@@ -148,23 +148,11 @@ pub impl Show for JITCompileError with fn output(self, logger) {
 pub extend JITCompileError with Show::{to_string, output}
 
 ///|
-fn artifact_optimization_level(level : Int32) -> @artifact.OptimizationLevel {
-  match normalize_opt_level(level) {
-    0 => O0
-    1 => O1
-    2 => O2
-    _ => O3
-  }
-}
-
-///|
 fn jit_artifact_policy(
-  opt_level : Int32,
   enable_cancellation : Bool,
   nan_canonicalization~ : Bool = false,
 ) -> @artifact.CompilationPolicy {
   {
-    optimization_level: artifact_optimization_level(opt_level),
     code_model: Small,
     call_binding: DirectBody,
     nan_canonicalization,
@@ -253,7 +241,6 @@ pub fn build_jit_artifact_manifest(
   instance_rewritten~ : Bool = false,
   rewritten_binary~ : Bytes? = None,
   actual_memory_max~ : Int32? = None,
-  opt_level : Int32,
   local_compile_mask~ : Array[Bool]? = None,
   force_subtype_indirect_check~ : Bool? = None,
   enable_cancellation~ : Bool = false,
@@ -269,7 +256,6 @@ pub fn build_jit_artifact_manifest(
     instance_rewritten~,
     rewritten_binary~,
     actual_memory_max~,
-    opt_level,
     local_compile_mask~,
     force_subtype_indirect_check~,
     enable_cancellation~,
@@ -287,7 +273,6 @@ pub fn build_jit_artifact_manifest(
 pub fn build_jit_lookup_manifest_from_declarations(
   decl_mod : @types.Module,
   source_module : Bytes,
-  opt_level : Int32,
   actual_memory_max~ : Int32? = None,
   local_compile_mask~ : Array[Bool]? = None,
   force_subtype_indirect_check~ : Bool? = None,
@@ -312,7 +297,6 @@ pub fn build_jit_lookup_manifest_from_declarations(
   } else {
     None
   }
-  let opt_level = normalize_opt_level(opt_level)
   let features = jit_semantic_feature_bytes(
     actual_memory_max,
     subtype_reason is Some(_),
@@ -323,11 +307,7 @@ pub fn build_jit_lookup_manifest_from_declarations(
   let identity = artifact_module_identity(
     identity_namespace, source_module, features,
   )
-  let policy = jit_artifact_policy(
-    opt_level,
-    enable_cancellation,
-    nan_canonicalization~,
-  )
+  let policy = jit_artifact_policy(enable_cancellation, nan_canonicalization~)
   let host_target = host_native_target()
   let required_cpu_features = match host_target {
     AArch64 => {
@@ -357,7 +337,6 @@ pub struct CompilationPlan {
   manifest : @artifact.CompatibilityManifest
   priv mask : Array[Bool]?
   priv count : Int32
-  priv opt_level : Int32
   priv actual_memory_max : Int32?
   priv subtype_reason : String?
   priv formbt : Bool
@@ -373,7 +352,6 @@ pub fn CompilationPlan::prepare(
   instance_rewritten~ : Bool = false,
   rewritten_binary~ : Bytes? = None,
   actual_memory_max~ : Int32? = None,
-  opt_level : Int32,
   local_compile_mask~ : Array[Bool]? = None,
   force_subtype_indirect_check~ : Bool? = None,
   enable_cancellation~ : Bool = false,
@@ -389,7 +367,6 @@ pub fn CompilationPlan::prepare(
     instance_rewritten~,
     rewritten_binary~,
     actual_memory_max~,
-    opt_level,
     local_compile_mask~,
     force_subtype_indirect_check~,
     enable_cancellation~,
@@ -416,7 +393,6 @@ fn plan_jit_compilation(
   instance_rewritten~ : Bool = false,
   rewritten_binary~ : Bytes? = None,
   actual_memory_max~ : Int32? = None,
-  opt_level : Int32,
   local_compile_mask~ : Array[Bool]? = None,
   force_subtype_indirect_check~ : Bool? = None,
   enable_cancellation~ : Bool = false,
@@ -441,8 +417,6 @@ fn plan_jit_compilation(
   } else {
     None
   }
-  let opt_level = normalize_opt_level(opt_level)
-  let allow_inlining = opt_level >= 2 || formbt
   let features = jit_semantic_feature_bytes(
     actual_memory_max,
     subtype_reason is Some(_),
@@ -460,11 +434,7 @@ fn plan_jit_compilation(
   let identity = artifact_module_identity(
     identity_namespace, source, semantic_features,
   )
-  let policy = jit_artifact_policy(
-    opt_level,
-    enable_cancellation,
-    nan_canonicalization~,
-  )
+  let policy = jit_artifact_policy(enable_cancellation, nan_canonicalization~)
   let manifest = match target {
     Some(target) =>
       build_artifact_manifest(
@@ -476,7 +446,6 @@ fn plan_jit_compilation(
           mod_,
           target~,
           local_compile_mask?=effective_compile_mask,
-          allow_inlining~,
           closed_table~,
         ),
         policy~,
@@ -488,7 +457,6 @@ fn plan_jit_compilation(
         required_cpu_features=wasm_host_cpu_requirements(
           mod_,
           local_compile_mask?=effective_compile_mask,
-          allow_inlining~,
           closed_table~,
         ),
         policy~,
@@ -497,7 +465,6 @@ fn plan_jit_compilation(
   {
     code: mod_,
     manifest,
-    opt_level,
     actual_memory_max,
     subtype_reason,
     formbt,
@@ -593,18 +560,7 @@ fn count_true_mask(mask : Array[Bool]) -> Int32 {
 }
 
 ///|
-pub fn normalize_opt_level(opt_level : Int32) -> Int32 {
-  if opt_level < 0 {
-    0
-  } else if opt_level > 3 {
-    3
-  } else {
-    opt_level
-  }
-}
-
-///|
-/// Compile module bytes into a v15 JIT artifact and emit structured progress.
+/// Compile module bytes into a v16 JIT artifact and emit structured progress.
 /// Native builds default to the host. Other builds require an explicit
 /// architecture and use the Linux GNU ABI without optional host features.
 pub fn compile_module(
@@ -612,7 +568,6 @@ pub fn compile_module(
   features~ : @validator.WasmFeatures = WasmFeatures(),
   target? : NativeTarget,
   diagnostics~ : JitDiagnosticsObserver? = None,
-  opt_level~ : Int32 = 2,
   on_progress~ : (CompileProgress) -> Unit? = fn(_event) { None },
   enable_cancellation~ : Bool = false,
   nan_canonicalization~ : Bool = false,
@@ -667,7 +622,6 @@ pub fn compile_module(
     compile_start,
     target~,
     diagnostics~,
-    opt_level~,
     on_progress~,
     enable_cancellation~,
     nan_canonicalization~,
@@ -683,7 +637,6 @@ fn compile_validated_binary_to_jit(
   compile_start : @perf.PerfTick,
   target~ : NativeTarget?,
   diagnostics~ : JitDiagnosticsObserver? = None,
-  opt_level~ : Int32,
   on_progress~ : (CompileProgress) -> Unit?,
   enable_cancellation~ : Bool,
   nan_canonicalization~ : Bool,
@@ -695,7 +648,6 @@ fn compile_validated_binary_to_jit(
     debug=false,
     dump_on_trap=false,
     actual_memory_max=None,
-    opt_level~,
     source_module=Some(module_bytes),
     target~,
     instruction_sources~,
@@ -711,7 +663,7 @@ fn compile_validated_binary_to_jit(
 }
 
 ///|
-/// Compile a WASM module to a v15 JIT artifact in memory.
+/// Compile a WASM module to a v16 JIT artifact in memory.
 ///
 /// Decoded modules are untrusted at this public seam and are fully validated
 /// before frontend translation. `actual_memory_max` overrides the memory limit
@@ -721,7 +673,6 @@ pub fn compile_module_to_jit(
   debug~ : Bool,
   dump_on_trap~ : Bool,
   actual_memory_max~ : Int32? = None,
-  opt_level~ : Int32,
   on_progress~ : (CompileProgress) -> Unit? = fn(_event) { None },
   compile_start~ : @perf.PerfTick? = None,
   local_compile_mask~ : Array[Bool]? = None,
@@ -771,7 +722,6 @@ pub fn compile_module_to_jit(
     debug~,
     dump_on_trap~,
     actual_memory_max~,
-    opt_level~,
     on_progress~,
     compile_start=Some(progress_start),
     local_compile_mask~,
@@ -800,7 +750,6 @@ pub fn compile_validated_module_to_jit(
   debug~ : Bool,
   dump_on_trap~ : Bool,
   actual_memory_max~ : Int32? = None,
-  opt_level~ : Int32,
   on_progress~ : (CompileProgress) -> Unit? = fn(_event) { None },
   compile_start~ : @perf.PerfTick? = None,
   local_compile_mask~ : Array[Bool]? = None,
@@ -828,7 +777,6 @@ pub fn compile_validated_module_to_jit(
     debug~,
     dump_on_trap~,
     actual_memory_max~,
-    opt_level~,
     on_progress~,
     compile_start~,
     local_compile_mask~,
@@ -894,7 +842,6 @@ fn compile_trusted_module_to_jit(
   debug~ : Bool,
   dump_on_trap~ : Bool,
   actual_memory_max~ : Int32? = None,
-  opt_level~ : Int32,
   on_progress~ : (CompileProgress) -> Unit? = fn(_event) { None },
   compile_start~ : @perf.PerfTick? = None,
   local_compile_mask~ : Array[Bool]? = None,
@@ -941,7 +888,6 @@ fn compile_trusted_module_to_jit(
     instance_rewritten~,
     rewritten_binary~,
     actual_memory_max~,
-    opt_level,
     local_compile_mask~,
     force_subtype_indirect_check~,
     enable_cancellation~,
@@ -996,32 +942,29 @@ priv struct InlineLeaves {
 fn InlineLeaves::collect(
   module_ : @types.Module,
   imports : Int32,
-  level : Int32,
   promotion~ : Bool,
 ) -> InlineLeaves {
   let pending : Map[Int32, InlineCandidate] = Map([])
-  if level >= 2 {
-    for i, code in module_.codes {
-      if promotion && @wasm_frontend.scalar_callee_candidate(module_, i) {
-        pending[imports + i] = Scalar
-        continue
-      }
-      // Limb multiplication often exceeds the raw scalar leaf limit.
-      guard code.locals.length() <= 8 &&
-        code.body.length() <= 96 &&
-        code.body is [.., I64Store(_, _, _)] &&
-        code.body.any(op => op is (I64Mul | I64MulWideU)) &&
-        !code.body.any(op => {
-          op is (Block(_, _) | Loop(_, _) | If(_, _, _) | TryTable(_, _, _))
-        }) else {
-        continue
-      }
-      let ty = module_.validated_func_type_at(module_.funcs[i])
-      if ty.results.is_empty() &&
-        ty.params.all(p => p is (I32 | I64)) &&
-        @wasm_frontend.independent_scalar_body(code, ty, false) {
-        pending[imports + i] = Product
-      }
+  for i, code in module_.codes {
+    if promotion && @wasm_frontend.scalar_callee_candidate(module_, i) {
+      pending[imports + i] = Scalar
+      continue
+    }
+    // Limb multiplication often exceeds the raw scalar leaf limit.
+    guard code.locals.length() <= 8 &&
+      code.body.length() <= 96 &&
+      code.body is [.., I64Store(_, _, _)] &&
+      code.body.any(op => op is (I64Mul | I64MulWideU)) &&
+      !code.body.any(op => {
+        op is (Block(_, _) | Loop(_, _) | If(_, _, _) | TryTable(_, _, _))
+      }) else {
+      continue
+    }
+    let ty = module_.validated_func_type_at(module_.funcs[i])
+    if ty.results.is_empty() &&
+      ty.params.all(p => p is (I32 | I64)) &&
+      @wasm_frontend.independent_scalar_body(code, ty, false) {
+      pending[imports + i] = Product
     }
   }
   { pending, templates: Map([]), osr: Map([]), }
@@ -1055,7 +998,6 @@ pub fn CompilationPlan::compile(
     manifest,
     mask: compile_mask,
     count: total_compile_funcs,
-    opt_level,
     actual_memory_max,
     formbt,
     closed_table,
@@ -1091,7 +1033,6 @@ pub fn CompilationPlan::compile(
     let candidates = InlineLeaves::collect(
       mod_,
       num_imports,
-      opt_level,
       promotion=promotion is Some(_),
     )
     let frontend = (
@@ -1109,8 +1050,7 @@ pub fn CompilationPlan::compile(
   } else {
     Map([])
   }
-  let scalar_callees = if manifest.policy.call_binding is DirectBody &&
-    (opt_level >= 2 || formbt) {
+  let scalar_callees = if manifest.policy.call_binding is DirectBody {
     // Private table specialization can inline a target with no direct callers.
     let leaves = translation_ctx.scalar_callees(
       mod_,
@@ -1120,7 +1060,7 @@ pub fn CompilationPlan::compile(
         None
       },
       instruction_sources~,
-      include_void_leaves=formbt && opt_level >= 2,
+      include_void_leaves=formbt,
     )
     if nan_canonicalization {
       leaves.values().each(@optimize.canonicalize_nans)
@@ -1157,7 +1097,7 @@ pub fn CompilationPlan::compile(
           @optimize.canonicalize_nans(body)
         }
         if kind is Product {
-          @optimize.optimize_with_level(body, O2) |> ignore
+          @optimize.optimize(body) |> ignore
           guard body.blocks is [leaf] &&
             leaf
             .instruction_ids()
@@ -1224,7 +1164,7 @@ pub fn CompilationPlan::compile(
   }
   let order = native_compiler.countdown_compile_order(
     mod_,
-    enabled=formbt && enable_cancellation && opt_level >= 2,
+    enabled=formbt && enable_cancellation,
     local_compile_mask=compile_mask,
   )
   fn compile_body(
@@ -1316,7 +1256,6 @@ pub fn CompilationPlan::compile(
       @perf.begin_function(
         func_idx,
         func_name,
-        opt_level,
         @optimize.instruction_count(ir_func),
       )
       if function_preparation_us is Some(duration_us) {
@@ -1330,10 +1269,9 @@ pub fn CompilationPlan::compile(
     if !candidates.pending.is_empty() {
       prepare_candidates(ir_func)
     }
-    let _ = @wasm_optimize.optimize_with_level(
+    let _ = @wasm_optimize.optimize(
       ir_func,
       wasm_validation_context,
-      @optimize.OptLevel::from_int(opt_level),
       scalar_callees=if osr_ordinal == 0 {
         scalar_callees
       } else {

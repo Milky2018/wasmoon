@@ -20,43 +20,35 @@ test "polled leaf inlining cross compiles with precise safepoints on both target
   let scalar_callees = @wasm_frontend.scalar_callees(context, module_)
   for target in [@wasmoon_jit.NativeTarget::X64, AArch64] {
     let compiler = @wasmoon_jit.NativeCompiler(target, context_shape=shape)
-    for level in [0, 2] {
-      let ty = module_.validated_func_type_at(module_.funcs[1])
-      let function = @wasm_frontend.translate_function_body(
-        context,
-        "polled_array",
-        ty,
-        module_.codes[1].locals,
-        module_.codes[1].body,
-      )
-      @wasm_optimize.optimize_with_level(
-        function,
-        validation,
-        @wasm_optimize.OptLevel::from_int(level),
-        scalar_callees~,
-      )
-      |> ignore
-      let mut calls = 0
-      for block in function.blocks {
-        for id in function.block_instruction_ids(block) {
-          if @wasm_milkir.decode_opcode(
-              function.instruction_by_id(id).unwrap().opcode,
-            )
-            is Some(WasmCall(_)) {
-            calls += 1
-          }
+    let ty = module_.validated_func_type_at(module_.funcs[1])
+    let function = @wasm_frontend.translate_function_body(
+      context,
+      "polled_array",
+      ty,
+      module_.codes[1].locals,
+      module_.codes[1].body,
+    )
+    @wasm_optimize.optimize(function, validation, scalar_callees~) |> ignore
+    let mut calls = 0
+    for block in function.blocks {
+      for id in function.block_instruction_ids(block) {
+        if @wasm_milkir.decode_opcode(
+            function.instruction_by_id(id).unwrap().opcode,
+          )
+          is Some(WasmCall(_)) {
+          calls += 1
         }
       }
-      assert_eq(calls, if level == 0 { 1 } else { 0 })
-      let compiled = compiler.compile_wasm_body_artifact_function(
-        function,
-        validation,
-        function_index=1,
-        signature=@wasmoon_jit.wasm_function_signature(ty),
-      )
-      assert_false(compiled.code.is_empty())
-      assert_false(compiled.safepoints.is_empty())
     }
+    assert_eq(calls, 0)
+    let compiled = compiler.compile_wasm_body_artifact_function(
+      function,
+      validation,
+      function_index=1,
+      signature=@wasmoon_jit.wasm_function_signature(ty),
+    )
+    assert_false(compiled.code.is_empty())
+    assert_false(compiled.safepoints.is_empty())
   }
 }
 
@@ -127,7 +119,6 @@ test "full and partial native artifacts emit one direct call" {
       module_,
       debug=false,
       dump_on_trap=false,
-      opt_level=2,
       enable_cancellation=true,
       local_compile_mask=if partial { Some([false, false, true]) } else { None },
     )
@@ -171,7 +162,6 @@ test "progress reentry cannot replace a snapshotted compilation body" {
     module_,
     debug=false,
     dump_on_trap=false,
-    opt_level=2,
     enable_cancellation=true,
   )
   let changed = Ref(false)
@@ -179,7 +169,6 @@ test "progress reentry cannot replace a snapshotted compilation body" {
     module_,
     debug=false,
     dump_on_trap=false,
-    opt_level=2,
     enable_cancellation=true,
     on_progress=event => {
       if !changed.val && event.stage is Translate && event.func_idx == Some(0) {
@@ -210,7 +199,6 @@ test "progress reentry cannot mutate the admitted native compilation mask" {
     module_,
     debug=false,
     dump_on_trap=false,
-    opt_level=2,
     local_compile_mask=Some(mask),
     on_progress=event => {
       if !changed.val && event.stage is Translate {

@@ -24,50 +24,43 @@ test "precise root plans retain six detached children at a collecting call" {
     #|  local.get $e struct.get $child 0 i64.add local.get $f struct.get $child 0 i64.add))
   let module_ = @wat.parse(source)
   @validator.validate_module(module_)
-  for level in [0, 2, 3] {
-    let store = @runtime.Store::with_c_heap()
-    defer store.close()
-    let owner = Ref(-1)
-    let reclaimed = Ref(-1)
-    let collect = store.alloc_host_func(_ => {
-      for field in 0..<6 {
-        store.struct_set(owner.val, field, Null)
-      }
-      reclaimed.val = store.collect_garbage()
-      []
-    })
-    let imports = @runtime.Imports(store)
-    imports.add_func("h", "collect", collect)
-    let instance = @executor.instantiate_module_with_imports(
-      store, module_, imports,
-    )
-    let context = build_gc_root_context(
-      module_,
-      instance,
-      store,
-      opt_level=level,
-    )
-    defer context.close()
-    context.install_hostcall_dispatcher(store, instance)
-    let children : Array[@types.Value] = Array::makei(6, index => {
-      StructRef(store.alloc_struct(0, [I64(index.to_int64() + 1L)], instance~))
-    })
-    owner.val = store.alloc_struct(1, children, instance~)
-    let lease = store.pin_gc_roots([StructRef(owner.val)])
-    defer lease.release()
-    let outcome = Ok(
-      context.call_core_func(store, instance, 1, [StructRef(owner.val)]),
-    ) catch {
-      error => Err(error)
+  let store = @runtime.Store::with_c_heap()
+  defer store.close()
+  let owner = Ref(-1)
+  let reclaimed = Ref(-1)
+  let collect = store.alloc_host_func(_ => {
+    for field in 0..<6 {
+      store.struct_set(owner.val, field, Null)
     }
-    assert_eq(reclaimed.val, 0, msg="a live precise root was reclaimed")
-    let result = match outcome {
-      Ok(values) => values
-      Err(error) => raise error
-    }
-    assert_eq(result, [I64(21L)])
-    assert_eq(store.collect_garbage(), 6)
-    lease.release()
-    assert_eq(store.collect_garbage(), 1)
+    reclaimed.val = store.collect_garbage()
+    []
+  })
+  let imports = @runtime.Imports(store)
+  imports.add_func("h", "collect", collect)
+  let instance = @executor.instantiate_module_with_imports(
+    store, module_, imports,
+  )
+  let context = build_gc_root_context(module_, instance, store)
+  defer context.close()
+  context.install_hostcall_dispatcher(store, instance)
+  let children : Array[@types.Value] = Array::makei(6, index => {
+    StructRef(store.alloc_struct(0, [I64(index.to_int64() + 1L)], instance~))
+  })
+  owner.val = store.alloc_struct(1, children, instance~)
+  let lease = store.pin_gc_roots([StructRef(owner.val)])
+  defer lease.release()
+  let outcome = Ok(
+    context.call_core_func(store, instance, 1, [StructRef(owner.val)]),
+  ) catch {
+    error => Err(error)
   }
+  assert_eq(reclaimed.val, 0, msg="a live precise root was reclaimed")
+  let result = match outcome {
+    Ok(values) => values
+    Err(error) => raise error
+  }
+  assert_eq(result, [I64(21L)])
+  assert_eq(store.collect_garbage(), 6)
+  lease.release()
+  assert_eq(store.collect_garbage(), 1)
 }

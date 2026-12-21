@@ -84,7 +84,7 @@ test "GC reads forward through distinct field writes and array mutation" {
   b.add_result(I32)
   b.return_([b.iadd(first, second)])
   let function = b.get_function()
-  optimize_memory_test(function, test_context(), O2) |> ignore
+  optimize_memory_test(function, test_context()) |> ignore
   inspect(gc_read_count(function), content="1")
 }
 
@@ -100,7 +100,7 @@ test "GC writes invalidate aliases while preserving each checked read" {
   @wasm_milkir.struct_get(b, 0, 0, left, I32) |> ignore
   b.return_([])
   let function = b.get_function()
-  optimize_memory_test(function, test_context(), O2) |> ignore
+  optimize_memory_test(function, test_context()) |> ignore
   inspect(gc_read_count(function), content="3")
 }
 
@@ -117,7 +117,7 @@ test "packed reads keep signedness and truncate intervening writes" {
   @wasm_milkir.struct_get_s(b, 0, 2, object, 1) |> ignore
   b.return_([])
   let function = b.get_function()
-  optimize_memory_test(function, test_context(), O2) |> ignore
+  optimize_memory_test(function, test_context()) |> ignore
   inspect(gc_read_count(function), content="3")
 }
 
@@ -130,7 +130,7 @@ test "array length forwarding survives element writes" {
   @wasm_milkir.array_len(b, array) |> ignore
   b.return_([])
   let function = b.get_function()
-  optimize_memory_test(function, test_context(), O2) |> ignore
+  optimize_memory_test(function, test_context()) |> ignore
   inspect(gc_read_count(function, include_lengths=true), content="1")
 }
 
@@ -143,7 +143,7 @@ test "allocation preserves logical GC reads without retaining physical views" {
   @wasm_milkir.struct_get(b, 0, 0, object, I32) |> ignore
   b.return_([])
   let function = b.get_function()
-  optimize_memory_test(function, test_context(), O2) |> ignore
+  optimize_memory_test(function, test_context()) |> ignore
   inspect(gc_read_count(function), content="1")
 }
 
@@ -167,22 +167,8 @@ test "dominating reads survive unmodified control flow merges" {
   @wasm_milkir.struct_get(b, 0, 0, object, I32) |> ignore
   b.return_([])
   let function = b.get_function()
-  optimize_memory_test(function, test_context(), O2) |> ignore
+  optimize_memory_test(function, test_context()) |> ignore
   inspect(gc_read_count(function), content="1")
-}
-
-///|
-test "GC forwarding leaves O0 and O1 reads unchanged" {
-  for level in [@generic.OptLevel::O0, O1] {
-    let b = @milkir.FunctionBuilder("unoptimized")
-    let object = b.add_param(Ref)
-    @wasm_milkir.struct_get(b, 0, 0, object, I32) |> ignore
-    @wasm_milkir.struct_get(b, 0, 0, object, I32) |> ignore
-    b.return_([])
-    let function = b.get_function()
-    optimize_memory_test(function, test_context(), level) |> ignore
-    inspect(gc_read_count(function), content="2")
-  }
 }
 
 ///|
@@ -197,7 +183,7 @@ test "context validation precedes removal of redundant malformed reads" {
   let function = b.get_function()
   let before = function.print()
   let rejected = try {
-    optimize_memory_test(function, test_context(), O2) |> ignore
+    optimize_memory_test(function, test_context()) |> ignore
     false
   } catch {
     _ => true
@@ -216,7 +202,7 @@ test "unknown calls invalidate GC read facts" {
   @wasm_milkir.struct_get(b, 0, 0, object, I32) |> ignore
   b.return_([])
   let function = b.get_function()
-  optimize_memory_test(function, test_context(), O2) |> ignore
+  optimize_memory_test(function, test_context()) |> ignore
   inspect(gc_read_count(function), content="2")
 }
 
@@ -236,7 +222,7 @@ test "prechecked stable loop reads reuse the preheader value" {
   b.switch_to_block(exit)
   b.return_([])
   let function = b.get_function()
-  optimize_memory_test(function, test_context(), O2) |> ignore
+  optimize_memory_test(function, test_context()) |> ignore
   inspect(gc_read_count(function), content="1")
 }
 
@@ -250,7 +236,7 @@ test "forwarded references preserve their GC carrier" {
   b.add_result(Ref)
   b.return_([first, second])
   let function = b.get_function()
-  optimize_memory_test(function, test_context(), O2) |> ignore
+  optimize_memory_test(function, test_context()) |> ignore
   prepare_gc_memory(function, test_context())
   inspect(gc_read_count(function), content="1")
   assert_eq(function.results, [Ref, Ref])
@@ -277,7 +263,7 @@ test "large extended regions and long copy chains remain well formed" {
   b.add_result(I32)
   b.return_([sum])
   let function = b.get_function()
-  optimize_memory_test(function, test_context(), O2) |> ignore
+  optimize_memory_test(function, test_context()) |> ignore
   prepare_gc_memory(function, test_context())
   // Forgetting available reads must not discard any of these distinct reads.
   inspect(gc_read_count(function), content="192")
@@ -305,8 +291,7 @@ test "read-only local calls preserve checked views and values without erasing th
     if effects is Some(effects) {
       function_effects[7] = effects
     }
-    optimize_memory_test(function, test_context(function_effects~), O2)
-    |> ignore
+    optimize_memory_test(function, test_context(function_effects~)) |> ignore
     assert_eq(
       gc_read_count(function),
       if effects is Some(NonCollectingReadOnly) {

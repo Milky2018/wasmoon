@@ -7,7 +7,7 @@ import {
 }
 
 // Values
-pub const FORMAT_VERSION : Int32 = 15
+pub const FORMAT_VERSION : Int32 = 16
 
 pub fn decode(Bytes, limits? : @Milky2018/wasmoon_compiler/artifact.DecodeLimits) -> @Milky2018/wasmoon_compiler/artifact.Artifact raise @Milky2018/wasmoon_compiler/artifact.ArtifactDecodeError
 
@@ -67,8 +67,6 @@ pub using @Milky2018/wasmoon_compiler/artifact {type ModuleCacheSummary}
 pub using @Milky2018/wasmoon_compiler/artifact {type ModuleIdentity}
 
 pub using @Milky2018/wasmoon_compiler/artifact {type OperatingSystemAbi}
-
-pub using @Milky2018/wasmoon_compiler/artifact {type OptimizationLevel}
 
 pub using @Milky2018/wasmoon_compiler/artifact {type PointerWidth}
 

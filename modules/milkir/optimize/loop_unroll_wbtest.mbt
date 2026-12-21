@@ -945,9 +945,9 @@ test "counted-loop analysis follows loop-external constant copies" {
 }
 
 ///|
-test "O3 invokes safe counted-loop unrolling" {
+test "invokes safe counted-loop unrolling" {
   let fixture = make_carried_effect_loop(10)
-  optimize_with_level(fixture.func, O3) |> ignore
+  optimize(fixture.func) |> ignore
   let mut pair_calls = 0
   for block in fixture.func.blocks {
     for inst in test_block_instructions(fixture.func, block) {

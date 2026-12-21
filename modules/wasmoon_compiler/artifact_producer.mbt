@@ -1168,7 +1168,6 @@ fn collect_body_callees(
 fn reachable_compiled_codes(
   mod_ : @types.Module,
   local_compile_mask : Array[Bool]?,
-  allow_inlining~ : Bool = true,
   closed_table~ : Bool = false,
 ) -> Array[Bool] {
   let num_codes = mod_.codes.length()
@@ -1177,9 +1176,6 @@ fn reachable_compiled_codes(
     _ => return Array::make(num_codes, true)
   }
   let reachable = roots.copy()
-  if !allow_inlining {
-    return reachable
-  }
   let worklist : Array[Int32] = []
   for i, included in reachable {
     if included {
@@ -1209,7 +1205,6 @@ pub fn wasm_host_cpu_requirements(
   mod_ : @types.Module,
   target? : NativeTarget,
   local_compile_mask? : Array[Bool],
-  allow_inlining~ : Bool = true,
   closed_table~ : Bool = false,
 ) -> Array[@artifact.CpuFeature] {
   let effective_target : NativeTarget? = match target {
@@ -1230,7 +1225,6 @@ pub fn wasm_host_cpu_requirements(
         let reachable = reachable_compiled_codes(
           mod_,
           local_compile_mask,
-          allow_inlining~,
           closed_table~,
         )
         for code_index, code in mod_.codes {
@@ -1251,7 +1245,6 @@ pub fn wasm_host_cpu_requirements(
         let reachable = reachable_compiled_codes(
           mod_,
           local_compile_mask,
-          allow_inlining~,
           closed_table~,
         )
         let env = build_x64_module_scan_env(mod_)

@@ -4,13 +4,11 @@ fn build_gc_root_context(
   instance : @runtime.ModuleInstance,
   store : @runtime.Store,
   enable_cancellation~ : Bool = false,
-  opt_level~ : Int32 = 0,
 ) -> @wast.JITModuleContext raise {
   let (artifact, debug_db) = @wasmoon_jit.compile_module_to_jit(
     mod_,
     debug=false,
     dump_on_trap=false,
-    opt_level~,
     nan_canonicalization=store.nan_canonicalization,
     enable_cancellation~,
     stack_switching=true,

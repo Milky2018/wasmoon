@@ -146,7 +146,7 @@ test "artifact compatibility reports exact mismatch causes" {
       }),
       compatibility_error(artifact, {
         ..expected,
-        policy: { ..expected.policy, optimization_level: O3, },
+        policy: { ..expected.policy, debug_info: false, },
       }),
     ],
     content=(
@@ -185,15 +185,13 @@ test "artifact compatibility reports exact mismatch causes" {
       #|  ),
       #|  CompilationPolicyMismatch(
       #|    expected={
-      #|      optimization_level: O3,
       #|      code_model: Small,
       #|      call_binding: DirectBody,
       #|      nan_canonicalization: false,
       #|      cancellation_safepoints: true,
-      #|      debug_info: true,
+      #|      debug_info: false,
       #|    },
       #|    actual={
-      #|      optimization_level: O2,
       #|      code_model: Small,
       #|      call_binding: DirectBody,
       #|      nan_canonicalization: false,

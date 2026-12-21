@@ -18,7 +18,6 @@ test "formbt inlines header writes and getters with precise memory trap frames" 
     let a = compile_module(
       diagnostics=trace.observer(),
       bytes,
-      opt_level=2,
       enable_cancellation=true,
       formbt~,
     )
@@ -116,21 +115,14 @@ test "formbt bounds memory leaf effects and call depth" {
     #|   local.get 0 call $writes_result drop local.get 0 call $nested
     #|   local.get 0 i32.const 0 i32.const 0 i32.const 0 call $four_args drop))
   let bytes = @encoder.encode_bytes(@core_wat.parse(wat))
-  for level in [1, 2] {
-    let trace = PrelinkTrace({})
-    let a = compile_module(
-      bytes,
-      diagnostics=trace.observer(),
-      opt_level=level,
-      formbt=true,
-    )
-    for index in 0..<6 {
-      let name = "wasm.func.\{index}"
-      let called = trace.function(a, 6).relocations.any(r => {
-        r.target is Code(symbol) && symbol.name == name
-      })
-      assert_eq(called, level == 1 || index >= 2)
-    }
+  let trace = PrelinkTrace({})
+  let a = compile_module(bytes, diagnostics=trace.observer(), formbt=true)
+  for index in 0..<6 {
+    let name = "wasm.func.\{index}"
+    let called = trace.function(a, 6).relocations.any(r => {
+      r.target is Code(symbol) && symbol.name == name
+    })
+    assert_eq(called, index >= 2)
   }
 }
 
@@ -149,7 +141,6 @@ test "canonical NaNs survive inlining a float store" {
     let a = compile_module(
       diagnostics=trace.observer(),
       bytes,
-      opt_level=2,
       nan_canonicalization=true,
       formbt~,
     )
@@ -193,7 +184,6 @@ test "a known reference getter attributes division by zero to the inlined instru
     m,
     instance,
     store,
-    2,
     fn(_) { () },
     fn(_) { false },
     source_module=Some(bytes),

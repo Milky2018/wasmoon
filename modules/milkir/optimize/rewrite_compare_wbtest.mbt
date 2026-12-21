@@ -9,7 +9,7 @@ test "acyclic rewrite complements a comparison tested against zero" {
   let result = builder.icmp_eq(predicate, zero)
   builder.return_([result])
   let func = builder.get_function()
-  optimize_with_level(func, O2) |> ignore
+  optimize(func) |> ignore
   inspect(
     func.print(),
     content=(
@@ -35,7 +35,7 @@ test "acyclic rewrite removes a one-bit mask from a comparison" {
   let result = builder.band(predicate, one)
   builder.return_([result])
   let func = builder.get_function()
-  optimize_with_level(func, O2) |> ignore
+  optimize(func) |> ignore
   inspect(
     func.print(),
     content=(
@@ -60,7 +60,7 @@ test "acyclic rewrite narrows a signed comparison through sign extension" {
   let result = builder.icmp_slt(extended, zero)
   builder.return_([result])
   let func = builder.get_function()
-  optimize_with_level(func, O2) |> ignore
+  optimize(func) |> ignore
   inspect(
     func.print(),
     content=(
@@ -86,7 +86,7 @@ test "acyclic rewrite proves the sign of a zero-extended value" {
   let result = builder.icmp_slt(extended, zero)
   builder.return_([result])
   let func = builder.get_function()
-  optimize_with_level(func, O2) |> ignore
+  optimize(func) |> ignore
   inspect(
     func.print(),
     content=(
@@ -113,7 +113,7 @@ test "acyclic rewrite looks through an extended boolean comparison" {
   let result = builder.icmp_ne(extended, zero)
   builder.return_([result])
   let func = builder.get_function()
-  optimize_with_level(func, O2) |> ignore
+  optimize(func) |> ignore
   inspect(
     func.print(),
     content=(
@@ -140,7 +140,7 @@ test "acyclic rewrite cancels a common modular addend for equality" {
   let result = builder.icmp_ne(adjusted_left, adjusted_right)
   builder.return_([result])
   let func = builder.get_function()
-  optimize_with_level(func, O2) |> ignore
+  optimize(func) |> ignore
   inspect(
     func.print(),
     content=(
@@ -166,7 +166,7 @@ test "acyclic rewrite keeps a shared extension instead of duplicating work" {
   let sign = builder.icmp_slt(extended, zero)
   builder.return_([extended, sign])
   let func = builder.get_function()
-  optimize_with_level(func, O2) |> ignore
+  optimize(func) |> ignore
   inspect(
     func.print(),
     content=(
@@ -193,7 +193,7 @@ test "acyclic rewrite canonicalizes a left constant before narrowing" {
   let result = builder.icmp_sgt(zero, extended)
   builder.return_([result])
   let func = builder.get_function()
-  optimize_with_level(func, O2) |> ignore
+  optimize(func) |> ignore
   inspect(
     func.print(),
     content=(
@@ -218,7 +218,7 @@ test "acyclic rewrite canonicalizes unsigned comparison with zero" {
   let result = builder.icmp_ugt(value, zero)
   builder.return_([result])
   let func = builder.get_function()
-  optimize_with_level(func, O2) |> ignore
+  optimize(func) |> ignore
   inspect(
     func.print(),
     content=(

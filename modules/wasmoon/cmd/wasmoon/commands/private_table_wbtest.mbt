@@ -11,7 +11,7 @@ test "a validated host can close a local function table beside mutable externref
     #|   i32.const 0 ref.null extern table.set 0
     #|   local.get 0 i32.const 1 call_indirect 1 (type $t)))
   let m = @core_wat.parse(source)
-  assert_false(use_closed_table(m, closed_store=true, opt_level=2))
+  assert_false(use_closed_table(m, closed_store=true))
   let input = @wasmoon_jit.ValidatedJITInput::parse(@encoder.encode_bytes(m))
   for formbt in [true, false] {
     let open = input.compile(formbt~)
@@ -52,7 +52,6 @@ test "a loaded nonzero-table slot needs a preceding store to justify wrapper inl
     validate_module_for_execution(m),
     debug=false,
     dump_on_trap=false,
-    opt_level=2,
     formbt=true,
     closed_table=true,
   )
@@ -95,7 +94,6 @@ test "equal slots in separate tables use their own target and mutation proof" {
       diagnostics=trace.observer(),
       debug=false,
       dump_on_trap=false,
-      opt_level=3,
       closed_table=true,
     )
     let calls = trace.function(artifact, 2).relocations
@@ -130,7 +128,6 @@ test "only closed standalone table calls with a known valid slot become direct" 
         validated,
         debug=false,
         dump_on_trap=false,
-        opt_level=2,
         formbt~,
         closed_table~,
       )
@@ -169,7 +166,6 @@ test "a stored constant slot becomes direct with the profile's usual getter budg
       validated,
       debug=false,
       dump_on_trap=false,
-      opt_level=3,
       formbt~,
       closed_table=true,
     )
@@ -217,7 +213,6 @@ test "a folded table slot inlines its leaf within the caller's remaining scalar 
     validated,
     debug=false,
     dump_on_trap=false,
-    opt_level=2,
     formbt=true,
   )
   let trace = PrelinkTrace({})
@@ -226,7 +221,6 @@ test "a folded table slot inlines its leaf within the caller's remaining scalar 
     validated,
     debug=false,
     dump_on_trap=false,
-    opt_level=2,
     formbt=true,
     closed_table=true,
   )
@@ -261,7 +255,6 @@ test "inlined table targets retain the faulting instruction and indirect call si
     validate_module_for_execution(m),
     debug=false,
     dump_on_trap=false,
-    opt_level=2,
     formbt=true,
     closed_table=true,
     instruction_sources=sources,
@@ -317,7 +310,6 @@ test "private WASI tables specialize only defined slots in a closed Store" {
         v,
         debug=false,
         dump_on_trap=false,
-        opt_level=2,
         formbt=true,
         closed_table=closed,
       )
@@ -353,7 +345,6 @@ test "inlined wrapper retains the slot across captures but reloads after a write
     validate_module_for_execution(m),
     debug=false,
     dump_on_trap=false,
-    opt_level=2,
     formbt=true,
     closed_table=true,
   )
@@ -392,7 +383,6 @@ test "an inlined wrapper consumes both results of an indirect call in order" {
     validate_module_for_execution(m),
     debug=false,
     dump_on_trap=false,
-    opt_level=2,
     formbt=true,
     closed_table=true,
   )
@@ -428,7 +418,6 @@ test "readonly captures keep both calls direct and polled calls recheck the slot
       validate_module_for_execution(m),
       debug=false,
       dump_on_trap=true,
-      opt_level=2,
       formbt=true,
       closed_table=true,
       enable_cancellation=polling,

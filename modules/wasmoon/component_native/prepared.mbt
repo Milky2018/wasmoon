@@ -3,15 +3,9 @@
 /// executes no guest code. Sessions own their import bindings and Store quotas.
 struct NativeComponentCode {
   target : @wasmoon_jit.NativeTarget
-  opt_level : Int32
   formbt : Bool
   nan_canonicalization : Bool
   artifacts : Map[(Bytes, Int32?), @wasmoon_jit.LoadedArtifact]
-}
-
-///|
-fn component_optimization_level(level : Int32) -> Int32 {
-  Int32::max(0, Int32::min(3, level))
 }
 
 ///|
@@ -33,14 +27,12 @@ fn declared_component_memory_max(module_ : @types.Module) -> Int32? {
 /// share their verified artifact and its instance-independent native image.
 pub fn prepare_native_component_code(
   components : ArrayView[@component_validator.ValidatedComponent],
-  opt_level~ : Int32 = 2,
   formbt~ : Bool = false,
   nan_canonicalization~ : Bool = false,
 ) -> NativeComponentCode raise @runtime_impl.ComponentRuntimeError {
   let target = @wasmoon_jit.host_native_target() catch {
     error => raise NativeEngineUnavailable(error.to_string())
   }
-  let opt_level = component_optimization_level(opt_level)
   let artifacts : Map[(Bytes, Int32?), @wasmoon_jit.LoadedArtifact] = Map([])
   fn prepare(
     component : @component.Component,
@@ -59,7 +51,6 @@ pub fn prepare_native_component_code(
             module_,
             target,
             memory_max,
-            opt_level,
             source_bytes=bytes,
             nan_canonicalization~,
             instruction_sources~,
@@ -79,7 +70,7 @@ pub fn prepare_native_component_code(
     }
     prepare(component)
   }
-  { target, opt_level, formbt, nan_canonicalization, artifacts, }
+  { target, formbt, nan_canonicalization, artifacts, }
 }
 
 ///|
@@ -92,7 +83,6 @@ pub fn NativeComponentCode::open_session(
   on_execution~ : (NativeComponentExecutionEvent) -> Unit = fn(_event) { () },
 ) -> @runtime_impl.CoreExecutionEngine {
   let (engine, _) = native_component_session_with_contexts(
-    self.opt_level,
     on_execution,
     formbt=self.formbt,
     prepared_code=Some(self),

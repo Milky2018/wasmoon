@@ -712,11 +712,6 @@ test "catch observes private struct writes before a local or callee throw" {
       #|   end
       #|   struct.get $box 0))
     assert_true(@testsuite.run_interp_only(source, "run", []) is Ok([I32(22)]))
-    for level in [2, 3] {
-      inspect(
-        @testsuite.compare_jit_interp_with_opt_level(source, "run", [], level),
-        content="matched",
-      )
-    }
+    inspect(@testsuite.compare_jit_interp(source, "run", []), content="matched")
   }
 }

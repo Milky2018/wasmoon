@@ -34,29 +34,23 @@ test "mixed stack reference tail calls cross compile on both native targets" {
         @wasmoon.wasm_frontend_embedding_environment(context_shape=shape),
       )
       let validation = @wasm_frontend.wasm_validation_context(context)
-      for level in [0, 2] {
-        for i, code in module_.codes {
-          let func_type = module_.validated_func_type_at(module_.funcs[i])
-          let function = @wasm_frontend.translate_function_body(
-            context,
-            "call\{i}",
-            func_type,
-            code.locals,
-            code.body,
-          )
-          @wasm_optimize.optimize_core_with_level(
-            function,
-            @wasm_optimize.OptLevel::from_int(level),
-          )
-          |> ignore
-          let compiled = compiler.compile_wasm_body_artifact_function(
-            function,
-            validation,
-            function_index=i + 1,
-            signature=@wasmoon_jit.wasm_function_signature(func_type),
-          )
-          assert_false(compiled.code.is_empty())
-        }
+      for i, code in module_.codes {
+        let func_type = module_.validated_func_type_at(module_.funcs[i])
+        let function = @wasm_frontend.translate_function_body(
+          context,
+          "call\{i}",
+          func_type,
+          code.locals,
+          code.body,
+        )
+        @wasm_optimize.optimize_core(function) |> ignore
+        let compiled = compiler.compile_wasm_body_artifact_function(
+          function,
+          validation,
+          function_index=i + 1,
+          signature=@wasmoon_jit.wasm_function_signature(func_type),
+        )
+        assert_false(compiled.code.is_empty())
       }
     }
   }

@@ -76,8 +76,7 @@ test "loop field forwarding retains observable stores and aliased writes" {
     b.switch_to_block(exit)
     b.return_([current])
     let function = b.get_function()
-    @optimize.optimize_with_level(function, local_struct_context(), O2)
-    |> ignore
+    @optimize.optimize(function, local_struct_context()) |> ignore
     let mut read_in_loop = false
     for loop_ in @milkir.CFG::build(function).find_loops() {
       for block in function.blocks {
@@ -118,7 +117,7 @@ test "private fields merge with existing block arguments and integer widths" {
   b.switch_to_block(join)
   b.return_([b.iadd(extra, @wasm_milkir.struct_get(b, 1, 0, object, I64))])
   let function = b.get_function()
-  @optimize.optimize_with_level(function, local_struct_context(), O2) |> ignore
+  @optimize.optimize(function, local_struct_context()) |> ignore
   assert_eq(remaining_struct_accesses(function), 0)
   @wasm_milkir.verify_function_with_context(function, local_struct_context())
 }
@@ -139,23 +138,8 @@ test "escaping fields remain observable through calls and returns" {
       b.return_([object])
     }
     let function = b.get_function()
-    @optimize.optimize_with_level(function, local_struct_context(), O2)
-    |> ignore
+    @optimize.optimize(function, local_struct_context()) |> ignore
     assert_true(remaining_struct_accesses(function) > 0)
-  }
-}
-
-///|
-test "private scalar promotion respects O0 and O1" {
-  for level in [@generic.OptLevel::O0, O1] {
-    let b = @milkir.FunctionBuilder("private_unoptimized")
-    let object = @wasm_milkir.struct_new(b, 0, [b.iconst_i32(7)])
-    b.add_result(I32)
-    b.return_([@wasm_milkir.struct_get(b, 0, 0, object, I32)])
-    let function = b.get_function()
-    @optimize.optimize_with_level(function, local_struct_context(), level)
-    |> ignore
-    assert_eq(remaining_struct_accesses(function), 1)
   }
 }
 
@@ -174,7 +158,7 @@ test "loop allocations keep their separate dynamic field state" {
   b.add_result(I32)
   b.return_([value])
   let function = b.get_function()
-  @optimize.optimize_with_level(function, local_struct_context(), O2) |> ignore
+  @optimize.optimize(function, local_struct_context()) |> ignore
   assert_eq(remaining_struct_accesses(function), 0)
   assert_true(function.print().contains("struct_new"))
   @wasm_milkir.verify_function_with_context(function, local_struct_context())
@@ -197,7 +181,7 @@ test "private integer struct fields become loop-carried SSA without removing all
   b.switch_to_block(exit)
   b.return_([@wasm_milkir.struct_get(b, 0, 0, object, I32)])
   let function = b.get_function()
-  @optimize.optimize_with_level(function, local_struct_context(), O2) |> ignore
+  @optimize.optimize(function, local_struct_context()) |> ignore
   let mut accesses = 0
   let mut allocations = 0
   for block in function.blocks {
@@ -260,7 +244,7 @@ test "conditional loop boxes promote with initialization at each allocation" {
   b.switch_to_block(exit)
   b.return_([result])
   let function = b.get_function()
-  @optimize.optimize_with_level(function, local_struct_context(), O2) |> ignore
+  @optimize.optimize(function, local_struct_context()) |> ignore
   assert_eq(remaining_struct_accesses(function), 0)
   assert_true(function.print().contains("struct_new"))
   @wasm_milkir.verify_function_with_context(function, local_struct_context())
@@ -293,7 +277,7 @@ test "private reference fields remain SSA roots across calls and loop backedges"
   b.return_([read])
   let function = b.finalize()
   let context = local_struct_context()
-  @optimize.optimize_with_level(function, context, O2) |> ignore
+  @optimize.optimize(function, context) |> ignore
   assert_eq(remaining_struct_accesses(function), 0)
   assert_true(function.print().contains("struct_new"))
   assert_true(
@@ -335,7 +319,7 @@ test "private fields cross ordinary edges after an unrelated switch" {
     b.switch_to_block(done_)
     b.return_([@wasm_milkir.struct_get(b, 0, 0, object, I32)])
     let func = b.get_function()
-    @optimize.optimize_with_level(func, local_struct_context(), O2) |> ignore
+    @optimize.optimize(func, local_struct_context()) |> ignore
     @wasm_milkir.verify_function_with_context(func, local_struct_context())
     assert_eq(remaining_struct_accesses(func) > 0, live_across)
     assert_true(func.print().contains("struct_new"))
@@ -365,7 +349,7 @@ test "private mixed fields follow independent branch values" {
     @wasm_milkir.struct_get(b, 3, 1, pair, I32),
   ])
   let f = b.get_function()
-  @optimize.optimize_with_level(f, local_struct_context(), O2) |> ignore
+  @optimize.optimize(f, local_struct_context()) |> ignore
   assert_eq(remaining_struct_accesses(f), 0)
   assert_true(f.print().contains("struct_new"))
   @wasm_milkir.verify_function_with_context(f, local_struct_context())
@@ -391,6 +375,6 @@ test "escaping allocations leave the private field budget available" {
   b.add_result(I32)
   b.return_([@wasm_milkir.struct_get(b, 0, 0, box, I32)])
   let f = b.get_function()
-  @optimize.optimize_with_level(f, local_struct_context(), O2) |> ignore
+  @optimize.optimize(f, local_struct_context()) |> ignore
   assert_eq(remaining_struct_accesses(f), 0)
 }

@@ -17,7 +17,6 @@ test "conditional RC stores keep the entry poll, signed header and trap frames" 
     let artifact = compile_module(
       diagnostics=trace.observer(),
       bytes,
-      opt_level=2,
       formbt=tuned,
       enable_cancellation=true,
     )
@@ -78,7 +77,6 @@ test "counted checks require the same unmodified bound and a zero-based unit ste
     step : Int32,
     tuned : Bool,
     secondary_offset : Int32,
-    level : @wasm_optimize.OptLevel,
   ) -> Int32 raise {
     let wat =
       $|(module (memory \{memory})
@@ -103,25 +101,21 @@ test "counted checks require the same unmodified bound and a zero-based unit ste
       m.codes[0].locals,
       m.codes[0].body,
     )
-    @wasm_optimize.optimize_with_level(
+    @wasm_optimize.optimize(
       f,
       @wasm_frontend.wasm_validation_context(ctx),
-      level,
       expand_checked_leaves=tuned,
     )
     |> ignore
     f.blocks.filter(b => b.terminator is Some(Trap(_, _))).length()
   }
   for tuned in [false, true] {
-    for level in [@wasm_optimize.OptLevel::O2, O3] {
-      assert_eq(trap_count("1", 0, 1, tuned, 0, level), 0)
-      assert_eq(trap_count("1", 0, 1, tuned, 4, level), 1)
-    }
-    assert_true(trap_count("1", 0, 1, tuned, 0, O1) > 0)
+    assert_eq(trap_count("1", 0, 1, tuned, 0), 0)
+    assert_eq(trap_count("1", 0, 1, tuned, 4), 1)
   }
   for
     (memory, initial, step) in [("1", -1, 1), ("1", 0, 2), ("1 1 shared", 0, 1)] {
-    guard trap_count(memory, initial, step, true, 0, O2) > 0 else {
+    guard trap_count(memory, initial, step, true, 0) > 0 else {
       fail("eliminated check for \{memory}, \{initial}, \{step}")
     }
   }
@@ -155,7 +149,7 @@ test "changed and unrelated lengths trap at the upper check on the first iterati
       fail("expected two unreachable instructions")
     }
     for formbt in [false, true] {
-      let artifact = compile_module(bytes, opt_level=2, formbt~)
+      let artifact = compile_module(bytes, formbt~)
       let jit = @jit.JITModule::load_artifact(
         verify_compiled_jit_artifact(artifact),
         [([I32], [])],
@@ -213,7 +207,6 @@ test "polled range checks take priority and one leaves room for an RC pair" {
   let artifact = compile_module(
     diagnostics=trace.observer(),
     @encoder.encode_bytes(@core_wat.parse(wat)),
-    opt_level=2,
     formbt=true,
     enable_cancellation=true,
   )
@@ -246,7 +239,6 @@ test "conditional decrement keeps the cold call, the signed header and its calle
     validate_module_for_execution(m),
     debug=false,
     dump_on_trap=true,
-    opt_level=2,
     formbt=true,
     instruction_sources=sources,
   )
@@ -312,7 +304,6 @@ test "balanced RC updates preserve overflow and a potentially trapping payload r
       validate_module_for_execution(m),
       debug=false,
       dump_on_trap=true,
-      opt_level=2,
       formbt=true,
     )
     let ir = db.unwrap().get(3).unwrap().ir
@@ -385,7 +376,6 @@ test "balanced RC updates fold across dominating probes and helper calls" {
     validate_module_for_execution(m),
     debug=false,
     dump_on_trap=true,
-    opt_level=2,
     formbt=true,
   )
   let ir = db.unwrap().get(4).unwrap().ir
@@ -431,7 +421,6 @@ test "consecutive RC increments merge into one saturated update" {
     validate_module_for_execution(m),
     debug=false,
     dump_on_trap=true,
-    opt_level=2,
     formbt=true,
   )
   let twice_ir = db.unwrap().get(1).unwrap().ir
@@ -492,7 +481,6 @@ test "consecutive RC increments preserve post-increment reads and intermediate p
     validate_module_for_execution(m),
     debug=false,
     dump_on_trap=true,
-    opt_level=2,
     formbt=true,
   )
   let guarded_ir = db.unwrap().get(1).unwrap().ir
