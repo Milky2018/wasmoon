@@ -105,17 +105,7 @@ static int64_t alloc_exec_internal(int size) {
 
 // ============ Code Copy with Permission Change ============
 
-static int copy_code_internal(int64_t dest, const uint8_t *src, int size) {
-    void *ptr = (void *)dest;
-    if (!ptr || !src || size <= 0) {
-        return -1;
-    }
-#ifdef __APPLE__
-    pthread_jit_write_protect_np(0);
-#endif
-    // Copy code.
-    memcpy(ptr, src, (size_t)size);
-
+static int seal_exec_internal(void *ptr, int size) {
 #ifdef _WIN32
     DWORD ignored = 0;
     if (!VirtualProtect(ptr, (size_t)size, PAGE_EXECUTE_READ, &ignored)) {
@@ -145,6 +135,16 @@ static int copy_code_internal(int64_t dest, const uint8_t *src, int size) {
     return 0;
 }
 
+static int copy_code_internal(int64_t dest, const uint8_t *src, int size) {
+    void *ptr = (void *)dest;
+    if (!ptr || !src || size <= 0) return -1;
+#ifdef __APPLE__
+    pthread_jit_write_protect_np(0);
+#endif
+    memcpy(ptr, src, (size_t)size);
+    return seal_exec_internal(ptr, size);
+}
+
 // ============ Free Executable Memory ============
 
 static int free_exec_internal(int64_t address, int size, int mapped) {
@@ -171,6 +171,57 @@ typedef struct {
     int mapped;
     wasmoon_reservation_t *reservation;
 } managed_exec_code_t;
+
+// Nova's resolver runs on the owning Store thread with guest execution
+// parked. Only change existing direct branches to the expected entry. A
+// veneer or an out-of-range target can keep using the stable stub.
+MOONBIT_FFI_EXPORT void wasmoon_retarget_nova_calls(managed_exec_code_t *code,
+        const int32_t *offsets, int64_t stub, int64_t body) {
+    if (!code || !code->ptr || !code->finalized || code->mapped ||
+        !offsets || stub <= 0 || body <= 0) return;
+    uint8_t *base = (uint8_t *)code->ptr;
+    int writable = 0;
+    int count = Moonbit_array_length(offsets);
+    for (int i = 0; i < count; ++i) {
+        int at = offsets[i];
+        if (at < 0 || at > code->size - 4) continue;
+        uint32_t word;
+        memcpy(&word, base + at, sizeof(word));
+#if defined(__aarch64__) || defined(_M_ARM64)
+        if ((at & 3) || (word & 0x7c000000u) != 0x14000000u) continue;
+        int64_t pc = code->ptr + at;
+        int64_t old_delta = stub - pc, delta = body - pc;
+        if ((old_delta & 3) || (delta & 3) ||
+            old_delta < -134217728 || old_delta >= 134217728 ||
+            delta < -134217728 || delta >= 134217728 ||
+            (word & 0x03ffffffu) != ((uint32_t)(old_delta / 4) & 0x03ffffffu)) continue;
+        word = (word & 0xfc000000u) | ((uint32_t)(delta / 4) & 0x03ffffffu);
+#elif defined(__x86_64__) || defined(_M_X64)
+        if (!at || (base[at - 1] != 0xe8 && base[at - 1] != 0xe9)) continue;
+        int64_t pc = code->ptr + at + 4;
+        int64_t delta = body - pc;
+        if (stub - pc != (int32_t)word || delta < INT32_MIN || delta > INT32_MAX) continue;
+        word = (uint32_t)delta;
+#else
+        continue;
+#endif
+        if (!writable) {
+#ifdef _WIN32
+            DWORD old;
+            if (!VirtualProtect(base, code->size, PAGE_READWRITE, &old)) return;
+#elif defined(__APPLE__)
+            pthread_jit_write_protect_np(0);
+#else
+            if (mprotect(base, code->size, PROT_READ | PROT_WRITE)) return;
+#endif
+            writable = 1;
+        }
+        memcpy(base + at, &word, sizeof(word));
+    }
+    // A parked activation may return into this mapping. Never resume guest
+    // execution with a non-executable page or an incoherent instruction cache.
+    if (writable && seal_exec_internal(base, code->size)) abort();
+}
 
 static void finalize_exec_code(void *self) {
     managed_exec_code_t *code = (managed_exec_code_t *)self;

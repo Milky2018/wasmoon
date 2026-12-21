@@ -476,6 +476,7 @@ pub fn DWARFBuilder::unregister(Self) -> Unit
 type ExecCodeHandle
 pub fn ExecCodeHandle::bind_reservation(Self, Reservation) -> Bool
 pub fn ExecCodeHandle::patch_mapped(Self, Int32, Int64, Int32) -> Bool
+pub fn ExecCodeHandle::retarget_nova_calls(Self, FixedArray[Int32], Int64, Int64) -> Unit
 pub fn ExecCodeHandle::seal_mapped(Self) -> Bool
 
 pub struct FunctionInfo {

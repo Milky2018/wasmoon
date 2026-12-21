@@ -244,7 +244,82 @@ test "Nova preserves direct calls for each caller and callee tier combination" {
 }
 
 ///|
-test "Nova direct calls bind final bodies and follow later promotions through slots" {
+extern "c" fn nova_code_word(address : Int64) -> Int64 = "wasmoon_jit_read_i64"
+
+///|
+// Decode the actual installed branch rather than the original link metadata.
+fn nova_branch_target(address : Int64, arm : Bool) -> Int64 {
+  let base = address & -8L
+  let shift = (address - base).to_int() * 8
+  let low = nova_code_word(base) >> shift
+  let field = if shift <= 32 {
+    low.to_int()
+  } else {
+    (low.reinterpret_as_uint64() & ((1UL << (64 - shift)) - 1UL)).to_int() |
+    (nova_code_word(base + 8L) << (64 - shift)).to_int()
+  }
+  if arm {
+    address + (field << 6 >> 4).to_int64()
+  } else {
+    address + 4L + field.to_int64()
+  }
+}
+
+///|
+test "Nova patches optimized calls and tail calls in ordinary and OSR images" {
+  for (op, ordinal) in [("call", 0), ("return_call", 0), ("call", 1)] {
+    let wat =
+      #|(module (func $inc (param i32) (result i32)
+      #|    block (result i32) local.get 0 i32.const 1 i32.add end)
+      #|  (func (param i32 i32) (result i32)
+      #|    loop local.get 0 i32.const 1 i32.sub local.tee 0 br_if 0 end
+      #|    local.get 1 i32.eqz if i32.const 0 return end
+      $|    local.get 1 call $inc \{op} $inc))
+    let jm = lazy_module(wat, budget=Some(1))
+    defer jm.close()
+    let caller = jm.get_func(1).unwrap()
+    let inc = jm.get_func(0).unwrap()
+    let state = jm.nova.unwrap()
+    if ordinal == 0 {
+      for _ in 0..<2 {
+        assert_eq(jm.call_with_context(caller, [1L, 0L]), [0L])
+      }
+    } else {
+      assert_eq(jm.call_with_context(caller, [2L, 0L]), [0L])
+    }
+    assert_eq(jm.nova_osr_count(), ordinal)
+    let code = state.images[1].functions()[0].code_address()
+    let reference = state.compiler.compile_entry(
+      1,
+      optimize=true,
+      osr_ordinal=ordinal,
+    )
+    let sites = reference.functions[0].relocations.filter(r => {
+      r.target is Code({ name: "wasm.func.0", })
+    })
+    assert_eq(sites.length(), 2)
+    let arm = @compiler.host_native_target() is AArch64
+    let stable = jm.get_func_ptr(0)
+    assert_eq(jm.call_with_context(inc, [2L]), [3L])
+    // A stale record or an unreachable target must leave the stub callable.
+    let offsets = FixedArray::from_array(sites.map(r => r.offset))
+    state.images[1].retarget_nova_calls(offsets, stable + 4L, code)
+    state.images[1].retarget_nova_calls(offsets, stable, code + 0x100000000L)
+    for r in sites {
+      assert_eq(nova_branch_target(code + r.offset.to_int64(), arm), stable)
+    }
+    assert_eq(jm.call_with_context(inc, [3L]), [4L])
+    let final_body = state.images[3].functions()[0].entry_address()
+    for r in sites {
+      assert_eq(nova_branch_target(code + r.offset.to_int64(), arm), final_body)
+    }
+    assert_eq(jm.get_func_ptr(0), stable)
+    assert_eq(jm.call_with_context(caller, [1L, 40L]), [42L])
+  }
+}
+
+///|
+test "Nova direct calls bind final bodies and follow nested promotions" {
   for op in ["call", "return_call"] {
     let wat =
       #|(module (func $inc (param i32) (result i32) block (result i32) local.get 0 i32.const 1 i32.add end)
@@ -257,9 +332,9 @@ test "Nova direct calls bind final bodies and follow later promotions through sl
     assert_eq(jm.call_with_context(caller, [40L]), [41L])
     assert_eq(jm.call_with_context(caller, [41L]), [42L])
     assert_eq(jm.nova_counts(), (2, 2))
-    // The caller was promoted first. Neither version needs a dispatch stub.
+    // The baseline uses a slot. O2 initially links to the stable entry.
     assert_true(images[0].imports().is_empty())
-    assert_true(images[2].imports().is_empty())
+    assert_eq(images[2].entry_address(0), Some(stable))
     assert_eq(jm.call_with_context(caller, [42L]), [43L])
     assert_eq(jm.get_func_ptr(0), stable)
     assert_eq(jm.context.unwrap().ctx.func_ptr(0), stable)
