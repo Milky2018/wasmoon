@@ -131,7 +131,7 @@ fn NativeEntryTable::install_image(
   code_quota~ : @jit_ffi.Quota?,
 ) -> InstalledCode raise Error {
   // This image is owned by the installer and never escapes to an artifact
-  // client. Verify it in place. The publisher registers this body's safepoints
+  // client. Verify it in place. The publisher registers each body's safepoints
   // directly, so a module-sized PreparedSafepoints table would be redundant.
   let compatibility = jit_artifact_compatibility(artifact.manifest)
   compatibility.runtime_symbols.push(ExternalSymbol("nova.bridge"))

@@ -1,4 +1,29 @@
 ///|
+/// Count published function bodies independently of code image ownership.
+pub struct NovaStats {
+  mut baseline : Int32
+  mut promoted : Int32
+  mut experimental : Int32
+  mut osr : Int32
+  mut cached : Int32
+}
+
+///|
+pub fn NovaStats::new() -> NovaStats {
+  { baseline: 0, promoted: 0, experimental: 0, osr: 0, cached: 0, }
+}
+
+///|
+pub fn NovaStats::add_module(self : NovaStats, jm : JITModule) -> Unit {
+  guard jm.nova is Some(state) else { return }
+  self.baseline += state.stats.baseline
+  self.promoted += state.stats.promoted
+  self.experimental += state.stats.experimental
+  self.osr += state.stats.osr
+  self.cached += state.stats.cached
+}
+
+///|
 priv struct NovaState {
   compiler : @compiler.NovaCompiler
   entries : @wasmoon_jit.NativeEntryTable
@@ -8,10 +33,8 @@ priv struct NovaState {
   osr : Map[(Int32, Int32), Int64]
   resolving : Set[Int32]
   mut standalone_error : @runtime.RuntimeError?
-  mut promoted : Int32
+  stats : NovaStats
   mut cache : @wasmoon_jit.TieredCache?
-  mut cached : Int32
-  mut experimental : Int32
 }
 
 ///|
@@ -30,10 +53,8 @@ fn NovaState::new(
     osr: {},
     resolving: Set([]),
     standalone_error: None,
-    promoted: 0,
+    stats: NovaStats::new(),
     cache: None,
-    cached: 0,
-    experimental: 0,
   }
 }
 
@@ -97,33 +118,26 @@ pub fn JITModule::open_tiered_cache(
 ///|
 pub fn JITModule::nova_cached_count(self : JITModule) -> Int32 {
   guard self.nova is Some(state) else { return 0 }
-  state.cached
+  state.stats.cached
 }
 
 ///|
 pub fn JITModule::nova_counts(self : JITModule) -> (Int32, Int32) {
   guard self.nova is Some(state) else { return (0, 0) }
-  (
-    state.images.length() -
-    state.promoted -
-    state.cached -
-    state.experimental -
-    state.osr.length(),
-    state.promoted,
-  )
+  (state.stats.baseline, state.stats.promoted)
 }
 
 ///|
 pub fn JITModule::nova_experimental_count(self : JITModule) -> Int32 {
   guard self.nova is Some(state) else { return 0 }
-  state.experimental
+  state.stats.experimental
 }
 
 ///|
 /// Count installed loop continuations separately from ordinary promotions.
 pub fn JITModule::nova_osr_count(self : JITModule) -> Int32 {
   guard self.nova is Some(state) else { return 0 }
-  state.osr.length()
+  state.stats.osr
 }
 
 ///|
@@ -172,11 +186,8 @@ fn JITModule::publish_entry(
   if !promote &&
     ordinal == 0 &&
     state.cache is Some(cache) &&
-    cache.install_cached(state.entries, index, code_quota~, (i, image) => {
-      self.publish_body(state, i, image, Cached)
-    })
-    is Some(entry) {
-    return entry
+    cache.install_cached(state.entries, index, code_quota~) is Some(image) {
+    return self.publish_image(state, image, Cached)
   }
   fn install(optimize : Bool) -> @wasmoon_jit.InstalledCode raise Error {
     state.entries.install(
@@ -194,7 +205,7 @@ fn JITModule::publish_entry(
   let image = install(promote) catch {
     @compiler.JITCompileError::NovaExperimental(_, _) if !promote &&
       state.budget is Some(_) =>
-      return self.publish_body(state, index, install(true), Experimental)
+      return self.publish_image(state, install(true), Experimental)
     e => raise e
   }
   let kind : NovaBodyKind = if ordinal != 0 {
@@ -204,7 +215,7 @@ fn JITModule::publish_entry(
   } else {
     Baseline
   }
-  self.publish_body(state, index, image, kind)
+  self.publish_image(state, image, kind)
 }
 
 ///|
@@ -217,45 +228,66 @@ priv enum NovaBodyKind {
 }
 
 ///|
-fn JITModule::publish_body(
+fn JITModule::publish_image(
   self : JITModule,
   state : NovaState,
-  index : Int32,
   image : @wasmoon_jit.InstalledCode,
   kind : NovaBodyKind,
 ) -> Int64 raise Error {
   errdefer image.release()
   guard self.context is Some(context) else { fail("missing Nova context") }
-  let body = image.functions()[0]
-  let sources = body.sources()
+  let bodies = image.functions_view()
+  let root = bodies[0]
   // OSR continuations cannot allocate guest objects. Their private code
   // must not overwrite the ordinary entry's allocation stack maps.
-  guard kind is Osr(_) ||
-    context.ctx.register_safepoints(index, body.safepoints()) else {
-    fail("Nova safepoint registration failed")
+  if !(kind is Osr(_)) {
+    for body in bodies {
+      guard context.ctx.register_safepoints(
+        body.function_index(),
+        body.safepoints(),
+      ) else {
+        fail("Nova safepoint registration failed")
+      }
+    }
   }
   // Keep earlier versions alive across nested calls and suspended invocations.
   state.images.push(image)
-  let start = body.code_address()
-  let position = match
-    self.address_ranges.binary_search_by(r => r.start.compare(start)) {
+  // The installer lays out bodies in order in a single allocation. Move the
+  // suffix once and preserve the array shared with the trap reporter.
+  let addresses = self.address_ranges
+  let first = root.code_address()
+  let position = match addresses.binary_search_by(r => r.start.compare(first)) {
     Ok(i) | Err(i) => i
   }
-  self.address_ranges.insert(position, {
-    sources: Some(sources),
-    start,
-    end: body.code_address() + body.code_size().to_int64(),
-    func_idx: index,
-  })
-  self.cached_code_ranges = None
-  if !(kind is Osr(_)) && self.func_store.get(index) is Some(current) {
-    self.func_store.overrides[index] = {
-      ..current,
-      code_size: body.code_size(),
-      source_ranges: sources,
-      lazy_sources: None,
+  for i, body in bodies {
+    let index = body.function_index()
+    let sources = body.sources()
+    let start = body.code_address()
+    let range = {
+      sources: Some(sources),
+      start,
+      end: start + body.code_size().to_int64(),
+      func_idx: index,
+    }
+    if i == 0 {
+      let count = addresses.length()
+      addresses.resize(count + bodies.length(), range)
+      addresses[position:count].blit_to(
+        addresses,
+        dst_offset=position + bodies.length(),
+      )
+    }
+    addresses[position + i] = range
+    if !(kind is Osr(_)) && self.func_store.get(index) is Some(current) {
+      self.func_store.overrides[index] = {
+        ..current,
+        code_size: body.code_size(),
+        source_ranges: sources,
+        lazy_sources: None,
+      }
     }
   }
+  self.cached_code_ranges = None
   let ranges = self.native_code_ranges()
   context.ctx.set_code_ranges(ranges)
   if self.linked_code is Some(code) {
@@ -266,22 +298,22 @@ fn JITModule::publish_body(
   }
   match kind {
     Osr(ordinal) => {
-      state.osr[(index, ordinal)] = body.entry_address()
-      return body.entry_address()
+      state.osr[(root.function_index(), ordinal)] = root.entry_address()
+      state.stats.osr += 1
+      return root.entry_address()
     }
-    Cached => state.cached += 1
-    Promoted => state.promoted += 1
-    Experimental => state.experimental += 1
-    Baseline => ()
+    Cached => state.stats.cached += bodies.length()
+    Promoted => state.stats.promoted += 1
+    Experimental => state.stats.experimental += 1
+    Baseline => state.stats.baseline += 1
   }
-  state.entries.publish(
-    index,
-    body.entry_address(),
-    if kind is Baseline {
-      state.budget.unwrap_or(-1).to_int64()
-    } else {
-      -1L
-    },
-  )
-  body.entry_address()
+  let budget = if kind is Baseline {
+    state.budget.unwrap_or(-1).to_int64()
+  } else {
+    -1L
+  }
+  for body in bodies {
+    state.entries.publish(body.function_index(), body.entry_address(), budget)
+  }
+  root.entry_address()
 }

@@ -145,6 +145,16 @@ pub fn JITModule::throw_exception_tag(Self, Int32) -> Unit raise @wasmoon_jit.Na
 pub fn JITModule::throw_exception_values(Self, Int32, Array[Int64]) -> Unit raise @wasmoon_jit.NativeSetupError
 pub fn JITModule::throw_store_exception_values(Self, Int32, Array[Int64]) -> Unit raise @wasmoon_jit.NativeSetupError
 
+pub struct NovaStats {
+  mut baseline : Int32
+  mut promoted : Int32
+  mut experimental : Int32
+  mut osr : Int32
+  mut cached : Int32
+}
+pub fn NovaStats::add_module(Self, JITModule) -> Unit
+pub fn NovaStats::new() -> Self
+
 // Type aliases
 
 // Traits

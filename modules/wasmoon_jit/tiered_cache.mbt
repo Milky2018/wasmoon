@@ -74,38 +74,41 @@ fn TieredCache::record(
 }
 
 ///|
-/// Resolve direct callees in postorder before fixing up immutable calls.
-/// A back edge to an active ancestor retains its stable instance entry.
+/// Link the requested body and its cached direct callees in one image.
+/// The installer assigns all addresses before fixing up recursive calls.
 pub fn TieredCache::install_cached(
   self : TieredCache,
   entries : NativeEntryTable,
   index : Int32,
   code_quota~ : @jit_ffi.Quota?,
-  publish : (Int32, InstalledCode) -> Int64 raise Error,
-) -> Int64? raise Error {
-  guard self.bodies.contains(index) else { return None }
-  let pending : Array[(Int32, @artifact.Artifact?)] = [(index, None)]
-  let seen = Set([])
-  while pending.pop() is Some((i, image)) {
-    if image is Some(artifact) {
-      let address = publish(i, entries.install_image(artifact, code_quota~))
-      if i == index {
-        return Some(address)
-      }
-      continue
-    }
-    guard entries.has_body(i) is Some(false) &&
-      self.bodies.get(i) is Some(body) &&
-      seen.insert_and_check(i) else {
-      continue
-    }
-    let artifact = self.compiler.entry_from_code(self.manifest, body)
-    pending.push((i, Some(artifact)))
+) -> InstalledCode? raise Error {
+  guard self.bodies.get(index) is Some(root) else { return None }
+  let functions = [root]
+  let imports = []
+  let seen = Set([index])
+  let mut cursor = 0
+  while cursor < functions.length() {
+    let artifact = self.compiler.entry_from_code(
+      self.manifest,
+      functions[cursor],
+    )
+    cursor += 1
     for imp in artifact.imports {
-      pending.push((imp.function_index, None))
+      let i = imp.function_index
+      guard seen.insert_and_check(i) else { continue }
+      if entries.has_body(i) is Some(false) && self.bodies.get(i) is Some(body) {
+        functions.push(body)
+      } else {
+        imports.push(imp)
+      }
     }
   }
-  None
+  Some(
+    entries.install_image(
+      { manifest: self.manifest, imports, functions, },
+      code_quota~,
+    ),
+  )
 }
 
 ///|

@@ -4,25 +4,107 @@ fn lazy_module(
   budget~ : Int32? = None,
   enable_cancellation~ : Bool = false,
   resource_budget~ : @runtime.ResourceBudget? = None,
+  cache_dir? : String,
 ) -> JITModule raise Error {
   let mod_ = @wat.parse(source)
   let validated = @validator.ValidatedModule::new(mod_)
   let compiler = @compiler.NovaCompiler::prepare(
     validated,
     @compiler.host_native_target(),
+    source_module=cache_dir.map(_ => @encoder.encode_bytes(mod_)),
     enable_cancellation~,
   )
   let signatures = mod_.funcs.map(t => {
     let ft = mod_.validated_func_type_at(t)
     (ft.params[:].to_owned(), ft.results[:].to_owned())
   })
-  JITModule::load_nova(
+  let jm = JITModule::load_nova(
     compiler,
     signatures,
     _ => UnsupportedImportFunction,
     budget~,
     resource_budget~,
   )
+  if cache_dir is Some(dir) {
+    assert_true(jm.open_tiered_cache(dir, Map([])))
+  }
+  jm
+}
+
+///|
+async fn cache_nova_dependencies(dir : String) -> String {
+  let source =
+    #|(module
+    #|  (func $leaf (param i32) (result i32)
+    #|    local.get 0 if unreachable end i32.const 1)
+    #|  (func $middle (param i32) (result i32) local.get 0 call $leaf)
+    #|  (func (param i32) (result i32)
+    #|    local.get 0 call $middle local.get 0 call $leaf i32.add)
+    #|  (func (result i32) i32.const 42))
+  let cold = lazy_module(source, budget=Some(1), cache_dir=dir)
+  defer cold.close()
+  for i in 0..<3 {
+    let f = cold.get_func(i).unwrap()
+    for _ in 0..<2 {
+      ignore(cold.call_with_context(f, [0L]))
+    }
+  }
+  assert_eq(cold.nova_counts(), (3, 3))
+  assert_true(cold.nova.unwrap().cache.unwrap().flush() is Some(Ok(_)))
+  source
+}
+
+///|
+async test "cached Nova dependencies share an image and retain distinct trap ranges" {
+  let dir = @fs.tmpdir(prefix="wasmoon-nova-")
+  defer @fs.remove(dir, recursive=true)
+  let source = cache_nova_dependencies(dir)
+  let warm = lazy_module(source, budget=Some(1), cache_dir=dir)
+  defer warm.close()
+  let caller = warm.get_func(2).unwrap()
+  assert_eq(warm.call_with_context(caller, [0L]), [2L])
+  assert_eq(warm.nova_cached_count(), 3)
+  assert_eq(warm.nova.unwrap().images.length(), 1)
+  assert_eq(warm.nova_counts(), (0, 0))
+  assert_eq(warm.call_with_context(warm.get_func(3).unwrap(), []), [42L])
+  assert_eq(warm.nova_counts(), (1, 0))
+  try warm.call_with_context(caller, [1L]) catch {
+    JITTrap(Unreachable, _) => ()
+    e => fail("unexpected trap: \{e}")
+  } noraise {
+    _ => fail("expected unreachable")
+  }
+  assert_eq(warm.get_last_trap_report().unwrap().wasm_func_idx, Some(0))
+}
+
+///|
+async test "cached Nova batch retries after quota failure and reuses a published leaf" {
+  let dir = @fs.tmpdir(prefix="wasmoon-nova-")
+  defer @fs.remove(dir, recursive=true)
+  let source = cache_nova_dependencies(dir)
+  let limit = 1048576L
+  let budget = @runtime.ResourceBudget::new(code_bytes=limit)
+  let warm = lazy_module(
+    source,
+    budget=Some(1),
+    cache_dir=dir,
+    resource_budget=Some(budget),
+  )
+  defer warm.close()
+  assert_eq(warm.call_with_context(warm.get_func(0).unwrap(), [0L]), [1L])
+  let caller = warm.get_func(2).unwrap()
+  let lease = budget.reserve(CodeBytes, limit - budget.used(CodeBytes))
+  try warm.call_with_context(caller, [0L]) catch {
+    JITResourceLimit(CodeBytes) => ()
+    e => fail("unexpected quota failure: \{e}")
+  } noraise {
+    _ => fail("expected code quota failure")
+  }
+  lease.release()
+  assert_eq(warm.nova_cached_count(), 1)
+  assert_eq(warm.call_with_context(caller, [0L]), [2L])
+  assert_eq(warm.nova_cached_count(), 3)
+  assert_eq(warm.nova.unwrap().images.length(), 2)
 }
 
 ///|

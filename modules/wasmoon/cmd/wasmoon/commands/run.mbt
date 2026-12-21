@@ -385,19 +385,10 @@ pub async fn run_with_options(
       }
     }
   })
-  let mut baseline = 0
-  let mut optimized = 0
-  let mut experimental = 0
-  let mut osr = 0
-  let mut cached_bodies = 0
+  let stats = @jit.NovaStats::new()
   fn close_context(ctx : @core_jit.JITModuleContext) -> Unit {
     if debug && nova is Some(_) {
-      let (compiled, promoted) = ctx.jit_module.nova_counts()
-      baseline += compiled
-      optimized += promoted
-      experimental += ctx.jit_module.nova_experimental_count()
-      osr += ctx.jit_module.nova_osr_count()
-      cached_bodies += ctx.jit_module.nova_cached_count()
+      stats.add_module(ctx.jit_module)
     }
     ctx.close()
   }
@@ -405,9 +396,9 @@ pub async fn run_with_options(
     for i in 0..<preload_contexts.length() {
       close_context(preload_contexts[preload_contexts.length() - 1 - i])
     }
-    if baseline > 0 || experimental > 0 || cached_bodies > 0 {
+    if stats.baseline > 0 || stats.experimental > 0 || stats.cached > 0 {
       @logger.debug(
-        "Nova: \{baseline} baseline, \{optimized} promoted, \{experimental} experimental, \{osr} OSR, \{cached_bodies} cached",
+        "Nova: \{stats.baseline} baseline, \{stats.promoted} promoted, \{stats.experimental} experimental, \{stats.osr} OSR, \{stats.cached} cached",
       )
     }
   }

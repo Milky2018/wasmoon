@@ -19,10 +19,12 @@ Nova with an initial budget of 32,000,000 per function.
 
 After a complete image miss, Tiered checks one `.cwasm.tiered` file per
 unchanged binary module and verifies the image before start. On the first
-call to a cached O2 body, Tiered installs its cached direct dependencies
-before linking the caller. This can install a callee on an untaken branch.
-An edge that closes a cycle uses the instance's stable entry. Other functions
-start in Nova.
+call to a cached O2 body, Tiered collects the cached bodies reachable through
+direct call relocations, stopping at targets already installed in the instance.
+The installer assigns addresses to the whole batch in one code image before
+linking calls. Direct calls within the image use those addresses, including
+self-recursion and mutual recursion. This can install a callee on an untaken
+branch. Unrelated cached bodies stay on demand.
 
 Instances with the same cache path share the unlinked bodies within a command.
 Each instance resolves symbols against its own targets. When a command adds
@@ -56,7 +58,7 @@ resumable calls preserve compilation diagnostics and `JITResourceLimit(CodeBytes
 | When | Action |
 | --- | --- |
 | Before start | Install the entry table inside the [instantiation transaction](../modules/wasmoon/executor/instantiate.mbt). |
-| First call with a cached promotion | Install cached direct dependencies, publish the O2 entry and enter it. |
+| First call with a cached promotion | Link and publish the batch, then enter the requested O2 body. |
 | First call without a cached promotion | Compile only the requested body with Nova, publish Tier 0 code and enter it. |
 | Baseline execution | Debit the function's budget on returns, tail calls and taken loop backedges. |
 | Exhausted budget on an eligible backedge | Transfer the current invocation to a private Tier 1 loop continuation. |
@@ -221,8 +223,8 @@ as do recursive calls inside a final body. Published code stays immutable.
    [verify](../modules/wasmoon_jit/artifact/loader/loader.mbt) and
    [install](../modules/wasmoon_jit/artifact/installer/install.mbt) the image,
    charge the [code budget](resource-budgets.md) and register traps, roots
-   and unwind data. Single-body installation verifies the image in place
-   and registers only that function’s safepoints.
+   and unwind data. The publisher registers safepoints per ordinary body
+   and refreshes the instance’s code ranges once per image.
 3. Switch the target before entering guest code so recursive calls see a
    complete entry. Retain published bodies and metadata until all active
    and suspended invocations have finished.
