@@ -1,6 +1,6 @@
 name = "Milky2018/objdump"
 
-version = "0.24.0"
+version = "0.25.0"
 
 readme = "disasm/README.mbt.md"
 
@@ -13,8 +13,8 @@ keywords = [ "disassembler", "objdump", "x64", "aarch64" ]
 description = "Portable x64 and AArch64 machine code disassembler and command-line tool"
 
 import {
-  "Milky2018/x64_target@0.24.0",
-  "Milky2018/aarch64_target@0.24.0",
+  "Milky2018/x64_target@0.25.0",
+  "Milky2018/aarch64_target@0.25.0",
 }
 
 preferred_target = "native"

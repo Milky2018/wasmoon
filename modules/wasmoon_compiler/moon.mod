@@ -1,6 +1,6 @@
 name = "Milky2018/wasmoon_compiler"
 
-version = "0.24.0"
+version = "0.25.0"
 
 readme = "README.mbt.md"
 
@@ -14,10 +14,10 @@ description = "Portable WebAssembly compiler and offline compilation explorer fo
 
 import {
   "Milky2018/sha256@0.1.0",
-  "Milky2018/wasm_core@0.24.0",
-  "Milky2018/milkir@0.24.0",
-  "Milky2018/aarch64_target@0.24.0",
-  "Milky2018/x64_target@0.24.0",
+  "Milky2018/wasm_core@0.25.0",
+  "Milky2018/milkir@0.25.0",
+  "Milky2018/aarch64_target@0.25.0",
+  "Milky2018/x64_target@0.25.0",
 }
 
 preferred_target = "wasm-gc"

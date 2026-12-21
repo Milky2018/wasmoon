@@ -12,7 +12,7 @@ version `0.23.0`.
 | Mooncakes `Milky2018/wasmoon_jit@0.23.0` | Compiler and codec in `wasmoon_jit` | 14 | 8 | `direct-vcode-83` |
 | Checkout at 2f44d28c | Separate `wasmoon_compiler` and `objdump` modules | 14 | 9 | `direct-vcode-85` |
 | Wasmoon 0.24.0 | Separate `wasmoon_compiler` and `objdump` modules | 14 | 9 | `direct-vcode-88` |
-| Checkout on main | Separate `wasmoon_compiler` and `objdump` modules | 15 | 10 | `direct-vcode-90` |
+| Wasmoon 0.25.0 | [Nova and tiered execution](nova.md) available alongside the optimizing JIT | 15 | 10 | `direct-vcode-92` |
 
 The [format](../modules/wasmoon_compiler/artifact/types.mbt) determines
 the [cache namespace](../modules/wasmoon_jit/artifact_cache.mbt).
@@ -26,17 +26,19 @@ dependencies that have yet to reach the registry. For the published release,
 run outside the checkout in a fresh directory on a native host.
 
 ```sh
-moon view Milky2018/wasmoon@0.24.0
-moon view Milky2018/wasmoon_jit@0.24.0
-moon install Milky2018/wasmoon/cmd/wasmoon@0.24.0 --bin .
-moon install Milky2018/wasmoon/cmd/wasmoon-tools@0.24.0 --bin .
+moon view Milky2018/wasmoon@0.25.0
+moon view Milky2018/wasmoon_jit@0.25.0
+moon install Milky2018/wasmoon/cmd/wasmoon@0.25.0 --bin .
+moon install Milky2018/wasmoon/cmd/wasmoon-tools@0.25.0 --bin .
 echo '(module (func (export "add") (param i32 i32) (result i32) local.get 0 local.get 1 i32.add))' > add.wat
 ./wasmoon-tools validate add.wat
 ./wasmoon run add.wat --invoke add --arg 5 --arg 3
 ./wasmoon run add.wat --invoke add --arg 5 --arg 3 --no-jit
+./wasmoon run --engine nova add.wat --invoke add --arg 5 --arg 3
+./wasmoon run --engine tiered add.wat --invoke add --arg 5 --arg 3
 ```
 
-Both engines should return `8`. In the 0.23.0 comparison above, both returned
+All four commands should return `8`. In the 0.23.0 comparison above, the JIT and interpreter returned
 `8` on macOS AArch64 with the published CLIs and the checkout build.
 In a separate Mooncakes consumer the four numeric
 README tests and the async import example also passed on native. These
