@@ -86,6 +86,16 @@ fn NativeEntryTable::bind(
 }
 
 ///|
+/// Only a final local body has a negative budget. Baseline bodies still
+/// dispatch through the entry stub, even after their budget reaches zero.
+fn NativeEntryTable::is_mutable_callee(
+  self : NativeEntryTable,
+  index : Int32,
+) -> Bool {
+  index >= self.first && self.cells[2 * index + 1] >= 0L
+}
+
+///|
 /// Keep an unresolved edge mutable even if the caller reaches its final
 /// tier first. A final recursive edge can bind to the image being installed.
 pub fn NativeEntryTable::install(
@@ -111,9 +121,7 @@ pub fn NativeEntryTable::install(
     optimize~,
     osr_ordinal~,
     mutable_callee=Some(fn(i) {
-      i >= self.first &&
-      !(i == index && budget is None) &&
-      self.cells[2 * i + 1] >= 0L
+      !(i == index && budget is None) && self.is_mutable_callee(i)
     }),
   )
   let image = self.install_image(artifact, code_quota~)

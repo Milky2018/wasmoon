@@ -1,4 +1,41 @@
 ///|
+/// One command shares a cache directory and one unlinked image per path.
+pub struct TieredCaches {
+  directory : String
+  priv modules : Map[String, TieredCache]
+}
+
+///|
+/// Open each instance with its own compiler. Flush once per distinct path.
+///
+/// ```moonbit check
+/// async test "aliases share one cache file" {
+///   let dir = @fs.tmpdir(prefix="wasmoon-tiered-")
+///   defer @fs.remove(dir, recursive=true)
+///   let caches = @wasmoon_jit.TieredCaches::new(dir)
+///   let bytes = b"\x00asm\x01\x00\x00\x00"
+///   let validated = @validator.ValidatedModule::new(@parser.parse_module(bytes))
+///   for _ in 0..<2 {
+///     let compiler = @wasmoon_jit.NovaCompiler::prepare(
+///       validated,
+///       @wasmoon_jit.host_native_target(),
+///       source_module=Some(bytes),
+///     )
+///     assert_true(caches.open(compiler) is Some(_))
+///   }
+///   inspect(caches.values().count(), content="1")
+/// }
+/// ```
+pub fn TieredCaches::new(directory : String) -> TieredCaches {
+  { directory, modules: {}, }
+}
+
+///|
+pub fn TieredCaches::values(self : TieredCaches) -> Iter[TieredCache] {
+  self.modules.values()
+}
+
+///|
 /// Aliases share the unlinked image and dirty flag within one command.
 /// Binding each entry still uses the requesting instance's compiler.
 pub struct TieredCache {
@@ -11,14 +48,13 @@ pub struct TieredCache {
 }
 
 ///|
-pub fn TieredCache::open(
-  directory : String,
+pub fn TieredCaches::open(
+  self : TieredCaches,
   compiler : @compiler.NovaCompiler,
-  caches : Map[String, TieredCache],
 ) -> TieredCache? {
   guard compiler.promotion_manifest() is Some(manifest) else { return None }
-  let path = jit_cache_file(directory, manifest) + ".tiered"
-  if caches.get(path) is Some(shared) {
+  let path = jit_cache_file(self.directory, manifest) + ".tiered"
+  if self.modules.get(path) is Some(shared) {
     return Some({ ..shared, compiler, })
   }
   let cache = {
@@ -41,7 +77,7 @@ pub fn TieredCache::open(
   } catch {
     _ => ()
   }
-  caches[path] = cache
+  self.modules[path] = cache
   Some(cache)
 }
 
@@ -96,7 +132,9 @@ pub fn TieredCache::install_cached(
     for imp in artifact.imports {
       let i = imp.function_index
       guard seen.insert_and_check(i) else { continue }
-      if entries.has_body(i) is Some(false) && self.bodies.get(i) is Some(body) {
+      // Another instance can promote this callee after we ran its baseline.
+      // Include the final body before fixing up the caller's immutable edge.
+      if entries.is_mutable_callee(i) && self.bodies.get(i) is Some(body) {
         functions.push(body)
       } else {
         imports.push(imp)

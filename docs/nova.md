@@ -20,7 +20,10 @@ Nova with an initial budget of 32,000,000 per function.
 After a complete image miss, Tiered checks one `.cwasm.tiered` file per
 unchanged binary module and verifies the image before start. On the first
 call to a cached O2 body, Tiered collects the cached bodies reachable through
-direct call relocations, stopping at targets already installed in the instance.
+direct call relocations, stopping at targets that already have final code
+in this instance. If another instance promoted a callee while this one was
+running its baseline, the batch includes the cached O2 callee. This keeps
+the direct call from binding permanently to the baseline entry stub.
 The installer assigns addresses to the whole batch in one code image before
 linking calls. Direct calls within the image use those addresses, including
 self-recursion and mutual recursion. This can install a callee on an untaken
@@ -62,7 +65,7 @@ resumable calls preserve compilation diagnostics and `JITResourceLimit(CodeBytes
 | First call without a cached promotion | Compile only the requested body with Nova, publish Tier 0 code and enter it. |
 | Baseline execution | Debit the function's budget on returns, tail calls and taken loop backedges. |
 | Exhausted budget on an eligible backedge | Transfer the current invocation to a private Tier 1 loop continuation. |
-| First ordinary call after exhaustion | Compile the complete function through MilkIR and publish its Tier 1 entry. |
+| First ordinary call after exhaustion | Reuse a promotion from another instance if available. Otherwise compile the complete function through MilkIR and publish its Tier 1 entry. |
 
 Nova estimates work from emitted machine code. A backedge costs the byte
 distance from its loop header plus 20. A return or tail call costs the byte

@@ -376,9 +376,20 @@ pub async fn run_with_options(
     None
   }
   let preload_contexts : Array[@core_jit.JITModuleContext] = []
-  let tiered_caches : Map[String, @wasmoon_jit.TieredCache] = Map([])
+  let func_name = invoke.unwrap_or("_start")
+  let entry = find_exported_func_idx(mod_, func_name)
+  let tiered_caches = if nova is Some(Tiered) && options.explore_output is None {
+    let has_binary = (entry is Some(_) && wasm_binary is Some(_)) ||
+      inputs.any(input => input.bytes is Some(_))
+    run_cache_directory(has_binary, dump_on_trap).map(
+      @wasmoon_jit.TieredCaches::new,
+    )
+  } else {
+    None
+  }
   defer @async.protect_from_cancel(() => {
-    for cache in tiered_caches.values() {
+    guard tiered_caches is Some(caches) else { return }
+    for cache in caches.values() {
       let tick = @perf.tick_now()
       if report_cache_write(cache.flush()) is Some(true) && debug {
         @logger.debug("Tiered cache write: \{@perf.elapsed_us(tick)} us")
@@ -402,8 +413,6 @@ pub async fn run_with_options(
       )
     }
   }
-  let func_name = invoke.unwrap_or("_start")
-  let entry = find_exported_func_idx(mod_, func_name)
   async fn instantiate(
     module_ : @types.Module,
     evidence : @validator.ValidatedModule,
@@ -421,14 +430,12 @@ pub async fn run_with_options(
       let instance = @executor.instantiate_validated_module_with_imports_unstarted(
         store, evidence, imports,
       )
-      let cache_dir = if mode is Tiered &&
-        options.explore_output is None &&
-        (preload || entry is Some(_)) {
-        run_cache_directory(bytes, options.dump_on_trap)
+      let caches = if bytes is Some(_) && (preload || entry is Some(_)) {
+        tiered_caches
       } else {
         None
       }
-      let cached = if cache_dir is Some(directory) {
+      let cached = if caches is Some(group) {
         bind_cached_jit(
           module_,
           evidence,
@@ -436,7 +443,7 @@ pub async fn run_with_options(
           store,
           bytes,
           options,
-          directory,
+          group.directory,
           entry=if preload { None } else { entry },
         )
       } else {
@@ -455,9 +462,9 @@ pub async fn run_with_options(
         )
       }
       errdefer close_context(ctx)
-      if cached is None && cache_dir is Some(directory) {
+      if cached is None && caches is Some(group) {
         let tick = @perf.tick_now()
-        if ctx.jit_module.open_tiered_cache(directory, tiered_caches) && debug {
+        if ctx.jit_module.open_tiered_cache(group) && debug {
           @logger.debug("Tiered cache lookup: \{@perf.elapsed_us(tick)} us")
         }
       }
@@ -745,10 +752,10 @@ fn should_use_run_jit_cache(
 
 ///|
 async fn run_cache_directory(
-  binary : Bytes?,
+  has_binary : Bool,
   dump_on_trap : Bool,
 ) -> String? noraise {
-  if binary is Some(_) &&
+  if has_binary &&
     should_use_run_jit_cache(
       dump_on_trap~,
       perf_metrics_enabled=@perf.enabled(),
@@ -864,7 +871,7 @@ async fn run_with_jit(
     input.validated,
     source_module=wasm_binary,
     cache_dir=if explore is None {
-      run_cache_directory(wasm_binary, dump_on_trap)
+      run_cache_directory(wasm_binary is Some(_), dump_on_trap)
     } else {
       None
     },

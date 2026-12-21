@@ -4,14 +4,14 @@ fn lazy_module(
   budget~ : Int32? = None,
   enable_cancellation~ : Bool = false,
   resource_budget~ : @runtime.ResourceBudget? = None,
-  cache_dir? : String,
+  caches? : @wasmoon_jit.TieredCaches,
 ) -> JITModule raise Error {
   let mod_ = @wat.parse(source)
   let validated = @validator.ValidatedModule::new(mod_)
   let compiler = @compiler.NovaCompiler::prepare(
     validated,
     @compiler.host_native_target(),
-    source_module=cache_dir.map(_ => @encoder.encode_bytes(mod_)),
+    source_module=caches.map(_ => @encoder.encode_bytes(mod_)),
     enable_cancellation~,
   )
   let signatures = mod_.funcs.map(t => {
@@ -25,14 +25,18 @@ fn lazy_module(
     budget~,
     resource_budget~,
   )
-  if cache_dir is Some(dir) {
-    assert_true(jm.open_tiered_cache(dir, Map([])))
+  if caches is Some(group) {
+    assert_true(jm.open_tiered_cache(group))
   }
   jm
 }
 
 ///|
-async fn cache_nova_dependencies(dir : String) -> String {
+async fn warm_nova_module(
+  resource_budget~ : @runtime.ResourceBudget? = None,
+) -> JITModule {
+  let dir = @fs.tmpdir(prefix="wasmoon-nova-")
+  defer @fs.remove(dir, recursive=true)
   let source =
     #|(module
     #|  (func $leaf (param i32) (result i32)
@@ -41,7 +45,8 @@ async fn cache_nova_dependencies(dir : String) -> String {
     #|  (func (param i32) (result i32)
     #|    local.get 0 call $middle local.get 0 call $leaf i32.add)
     #|  (func (result i32) i32.const 42))
-  let cold = lazy_module(source, budget=Some(1), cache_dir=dir)
+  let caches = @wasmoon_jit.TieredCaches::new(dir)
+  let cold = lazy_module(source, budget=Some(1), caches~)
   defer cold.close()
   for i in 0..<3 {
     let f = cold.get_func(i).unwrap()
@@ -50,21 +55,27 @@ async fn cache_nova_dependencies(dir : String) -> String {
     }
   }
   assert_eq(cold.nova_counts(), (3, 3))
-  assert_true(cold.nova.unwrap().cache.unwrap().flush() is Some(Ok(_)))
-  source
+  guard caches.values().to_array() is [cache] else {
+    fail("expected one module cache")
+  }
+  assert_true(cache.flush() is Some(Ok(_)))
+  lazy_module(
+    source,
+    budget=Some(1),
+    caches=@wasmoon_jit.TieredCaches::new(dir),
+    resource_budget~,
+  )
 }
 
 ///|
 async test "cached Nova dependencies share an image and retain distinct trap ranges" {
-  let dir = @fs.tmpdir(prefix="wasmoon-nova-")
-  defer @fs.remove(dir, recursive=true)
-  let source = cache_nova_dependencies(dir)
-  let warm = lazy_module(source, budget=Some(1), cache_dir=dir)
+  let warm = warm_nova_module()
   defer warm.close()
+  let state = warm.nova.unwrap()
   let caller = warm.get_func(2).unwrap()
   assert_eq(warm.call_with_context(caller, [0L]), [2L])
-  assert_eq(warm.nova_cached_count(), 3)
-  assert_eq(warm.nova.unwrap().images.length(), 1)
+  assert_eq(state.stats.cached, 3)
+  assert_eq(state.images.length(), 1)
   assert_eq(warm.nova_counts(), (0, 0))
   assert_eq(warm.call_with_context(warm.get_func(3).unwrap(), []), [42L])
   assert_eq(warm.nova_counts(), (1, 0))
@@ -79,18 +90,11 @@ async test "cached Nova dependencies share an image and retain distinct trap ran
 
 ///|
 async test "cached Nova batch retries after quota failure and reuses a published leaf" {
-  let dir = @fs.tmpdir(prefix="wasmoon-nova-")
-  defer @fs.remove(dir, recursive=true)
-  let source = cache_nova_dependencies(dir)
   let limit = 1048576L
   let budget = @runtime.ResourceBudget::new(code_bytes=limit)
-  let warm = lazy_module(
-    source,
-    budget=Some(1),
-    cache_dir=dir,
-    resource_budget=Some(budget),
-  )
+  let warm = warm_nova_module(resource_budget=Some(budget))
   defer warm.close()
+  let state = warm.nova.unwrap()
   assert_eq(warm.call_with_context(warm.get_func(0).unwrap(), [0L]), [1L])
   let caller = warm.get_func(2).unwrap()
   let lease = budget.reserve(CodeBytes, limit - budget.used(CodeBytes))
@@ -101,10 +105,10 @@ async test "cached Nova batch retries after quota failure and reuses a published
     _ => fail("expected code quota failure")
   }
   lease.release()
-  assert_eq(warm.nova_cached_count(), 1)
+  assert_eq(state.stats.cached, 1)
   assert_eq(warm.call_with_context(caller, [0L]), [2L])
-  assert_eq(warm.nova_cached_count(), 3)
-  assert_eq(warm.nova.unwrap().images.length(), 2)
+  assert_eq(state.stats.cached, 3)
+  assert_eq(state.images.length(), 2)
 }
 
 ///|

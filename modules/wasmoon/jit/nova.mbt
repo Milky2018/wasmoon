@@ -101,24 +101,13 @@ pub fn JITModule::load_nova(
 ///|
 pub fn JITModule::open_tiered_cache(
   self : JITModule,
-  directory : String,
-  caches : Map[String, @wasmoon_jit.TieredCache],
+  caches : @wasmoon_jit.TieredCaches,
 ) -> Bool {
   guard self.nova is Some(state) && state.budget is Some(_) else {
     return false
   }
-  state.cache = @wasmoon_jit.TieredCache::open(
-    directory,
-    state.compiler,
-    caches,
-  )
+  state.cache = caches.open(state.compiler)
   state.cache is Some(_)
-}
-
-///|
-pub fn JITModule::nova_cached_count(self : JITModule) -> Int32 {
-  guard self.nova is Some(state) else { return 0 }
-  state.stats.cached
 }
 
 ///|
@@ -183,8 +172,7 @@ fn JITModule::publish_entry(
     fail("invalid Nova function index")
   }
   let code_quota = state.resources.map(b => b.native_quota(CodeBytes))
-  if !promote &&
-    ordinal == 0 &&
+  if ordinal == 0 &&
     state.cache is Some(cache) &&
     cache.install_cached(state.entries, index, code_quota~) is Some(image) {
     return self.publish_image(state, image, Cached)
@@ -240,7 +228,8 @@ fn JITModule::publish_image(
   let root = bodies[0]
   // OSR continuations cannot allocate guest objects. Their private code
   // must not overwrite the ordinary entry's allocation stack maps.
-  if !(kind is Osr(_)) {
+  let ordinary = !(kind is Osr(_))
+  if ordinary {
     for body in bodies {
       guard context.ctx.register_safepoints(
         body.function_index(),
@@ -278,7 +267,7 @@ fn JITModule::publish_image(
       )
     }
     addresses[position + i] = range
-    if !(kind is Osr(_)) && self.func_store.get(index) is Some(current) {
+    if ordinary && self.func_store.get(index) is Some(current) {
       self.func_store.overrides[index] = {
         ..current,
         code_size: body.code_size(),

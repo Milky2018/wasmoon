@@ -606,7 +606,14 @@ pub struct TieredCache {
 }
 pub async fn TieredCache::flush(Self) -> Result[Unit, String]? noraise
 pub fn TieredCache::install_cached(Self, NativeEntryTable, Int32, code_quota~ : @ffi.Quota?) -> @installer.InstalledCode? raise
-pub fn TieredCache::open(String, @wasmoon_compiler.NovaCompiler, Map[String, Self]) -> Self?
+
+pub struct TieredCaches {
+  directory : String
+  // private fields
+}
+pub fn TieredCaches::new(String) -> Self
+pub fn TieredCaches::open(Self, @wasmoon_compiler.NovaCompiler) -> TieredCache?
+pub fn TieredCaches::values(Self) -> Iter[TieredCache]
 
 pub struct TrapDetails {
   signal : Int32

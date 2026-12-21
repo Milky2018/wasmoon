@@ -163,7 +163,7 @@ async fn main {
   let hot = tmp + "/hot.wasm"
   @fs.write_text(hot + ".wat", (
     #|(module (global $g (mut i32) (i32.const 0))
-    #|  (func $inc global.get $g i32.const 1 i32.add global.set $g)
+    #|  (func $inc (export "inc") global.get $g i32.const 1 i32.add global.set $g)
     #|  (func $caller (export "once") (param i32) (result i32)
     #|    local.get 0 if call $inc end global.get $g)
     #|  (func (export "spin") (local $n i32)
@@ -226,6 +226,24 @@ async fn main {
   ]
   ignore(check(alias_args, 0, env=tiered_env, err_has=["2 promoted", "Tiered cache write"]))
   ignore(check(alias_args, 0, env=tiered_env, err_has=["0 promoted", "2 cached"]))
+  // The second instance has a baseline callee when the first instance
+  // promotes both bodies. Link both cached bodies in the second instance.
+  @fs.write_text(aliases, (
+    #|(module
+    #|  (import "first" "_start" (func $train (result i32)))
+    #|  (import "second" "inc" (func $inc))
+    #|  (import "second" "once" (func $once (param i32) (result i32)))
+    #|  (import "second" "_start" (func $run (result i32)))
+    #|  (func (export "promote") (result i32)
+    #|    i32.const 0 call $once drop call $train drop call $run)
+    #|  (func (export "_start") (result i32)
+    #|    call $inc call $train drop i32.const 1 call $once))
+  ))
+  let interleaved = { "WASMOON_JIT_CACHE_DIR": tmp + "/interleaved" }
+  ignore(check(alias_args, 0, stdout="2\n", env=interleaved, err_has=["2 promoted", "2 cached"]))
+  // A caller that started in baseline can also reuse a later promotion.
+  ignore(check([..alias_args, "--invoke", "promote"], 0, stdout="300000\n",
+    env={ "WASMOON_JIT_CACHE_DIR": tmp + "/promote" }, err_has=["2 promoted", "2 cached"]))
   let named = [tiered, "--invoke", "run"]
   ignore(check(["run", "--engine", "jit", ..named], 0, stdout="42\n", env=tiered_env))
   ignore(check(["run", "--engine", "tiered", ..named], 0, stdout="42\n", env=tiered_env))
