@@ -20,6 +20,8 @@ priv struct Asm {
   mut source : @native.SourceLocation?
   // Last successful memory32 check (memory, local slot, exclusive end offset).
   mut checked_local : (Int32, Int32, Int64)?
+  // AArch64 IP0/IP1 hold one unshared memory's base and length within a block.
+  mut cached_memory : Int32
 }
 
 ///|
@@ -50,6 +52,7 @@ fn Asm::new(arm : Bool, mutable_callee~ : ((Int32) -> Bool)? = None) -> Asm {
     sources: [],
     source: None,
     checked_local: None,
+    cached_memory: -1,
   }
 }
 
@@ -74,6 +77,7 @@ fn Asm::label(self : Asm) -> Int32 {
 ///|
 fn Asm::bind(self : Asm, label : Int32) -> Unit {
   self.checked_local = None
+  self.cached_memory = -1
   if self.arm {
     self.a.bind_label(label)
   } else {
@@ -126,6 +130,7 @@ fn arm_condition(c : @x64.RawCondition) -> UInt32 {
 ///|
 fn Asm::call(self : Asm, target : @obj.RelocationTarget) -> Unit {
   self.checked_local = None
+  self.cached_memory = -1
   if self.arm {
     self.relocations.push(Relocation(self.pc(), AArch64Call26, target))
     self.a.emit_word(0x94000000U)
@@ -152,10 +157,15 @@ fn Asm::check(
   ok : @x64.RawCondition,
   reason : @native.TrapReason,
 ) -> Unit {
-  let resume_ = self.label()
-  self.jump(resume_, cond=ok)
+  if self.arm {
+    // The success edge always skips exactly one BRK. No label or veneer.
+    self.a.emit_word(0x54000040U | arm_condition(ok))
+  } else {
+    // Short Jcc over INT3 and its two-byte trap payload.
+    self.x.emit_byte(0x70 | (@x64.x86_cond_to_jcc_opcode(ok) & 15))
+    self.x.emit_byte(3)
+  }
   self.trap(reason)
-  self.bind(resume_)
 }
 
 ///|

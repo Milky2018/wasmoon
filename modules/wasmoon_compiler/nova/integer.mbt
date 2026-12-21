@@ -341,7 +341,7 @@ fn Compiler::counter_update(self : Compiler, subtract : Bool) -> Bool {
 }
 
 ///|
-fn CacheState::compare_reg(
+fn CacheState::read_reg(
   self : CacheState,
   value : Location,
   scratch : Int32,
@@ -366,7 +366,7 @@ fn Compiler::compare(
   let out = cache.out
   let rhs = cache.pop()
   let lhs = cache.pop()
-  let left = cache.compare_reg(lhs, 0)
+  let left = cache.read_reg(lhs, 0)
   if rhs is Const(0L) {
     out.test_zero(left, wide~)
   } else if out.arm && rhs is Const(k) && k >= 0L && k <= 4095L {
@@ -378,7 +378,7 @@ fn Compiler::compare(
   } else if !out.arm && rhs is Const(k) && k == k.to_int().to_int64() {
     out.x.x86_emit_gpr_imm(Cmp, if wide { R64 } else { R32 }, left, k.to_int())
   } else {
-    let right = cache.compare_reg(rhs, 1)
+    let right = cache.read_reg(rhs, 1)
     out.cmp(left, right, wide~)
   }
   self.condition_result(cond)
@@ -403,7 +403,7 @@ fn Compiler::condition_result(
 ///|
 fn Compiler::false_condition(self : Compiler) -> @x64.RawCondition {
   guard self.condition is Some(cond) else {
-    let reg = self.cache.compare_reg(self.cache.pop(), 0)
+    let reg = self.cache.read_reg(self.cache.pop(), 0)
     self.cache.out.test_zero(reg)
     return RawEq
   }

@@ -215,6 +215,7 @@ fn CacheState::invoke(
   let out = self.out
   let (plan, sig) = layout
   out.checked_local = None
+  out.cached_memory = -1
   let first = self.stack.length() + 1 - plan.arguments.length()
   // A nested call's hidden result pointer overwrites callee-saved R12 on
   // x64. Keep its original value above the results, preserving alignment.

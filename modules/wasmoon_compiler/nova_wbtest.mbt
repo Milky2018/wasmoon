@@ -177,6 +177,33 @@ test "Nova passes cached integers directly and uses single immediate instruction
 }
 
 ///|
+test "Nova skips a fixed trap and reuses the checked memory32 address" {
+  let source =
+    #|(module (memory 1) (func (param i32)
+    #|  local.get 0 i32.const 1 i32.add local.tee 0
+    #|  local.get 0 i64.load i64.const 1 i64.add i64.store))
+  let validated = @validator.ValidatedModule::new(@core_wat.parse(source))
+  for target in [NativeTarget::AArch64, X64] {
+    let body = NovaCompiler::prepare(validated, target).compile_function(0)
+    let traps = body.traps.filter(t => t.reason is MemoryOutOfBounds)
+    assert_eq(traps.length(), 1)
+    let pc = traps[0].offset
+    if target is AArch64 {
+      // b.ls .+8 skips BRK. The store can use [X16, W3, UXTW] directly.
+      assert_eq(body.code[pc - 4:pc].to_owned(), [0x49, 0, 0, 0x54])
+      let store = body.sources
+        .iter()
+        .find_first(s => s.source.line == 9)
+        .unwrap()
+      assert_eq(store.length, 4)
+    } else {
+      // jbe +3 skips the trap and its payload.
+      assert_eq(body.code[pc - 2:pc].to_owned(), [0x76, 0x03])
+    }
+  }
+}
+
+///|
 test "Nova skips only proven scalar memory checks on both targets" {
   let source =
     #|(module (memory 1) (memory 1 2 shared)

@@ -206,6 +206,45 @@ test "Nova checks uncovered memory32 ranges after changes to address or control 
 }
 
 ///|
+test "Nova keeps indexed memory32 loads and stores correct across growth and calls" {
+  let wat =
+    #|(module (memory 1 2) (memory 1)
+    #|  (func $grow i32.const 1 memory.grow drop)
+    #|  (func (export "run") (param i64) (result i64 i64 i32 i32) (local i32)
+    #|    local.get 0 i32.wrap_i64 local.tee 1
+    #|    local.get 1 i64.load i64.const -128 i64.add i64.store
+    #|    local.get 1 i64.load8_s
+    #|    local.get 1 i64.load16_s
+    #|    local.get 1 local.get 1 i32.store8 1
+    #|    local.get 1 i32.load8_u 1
+    #|    local.get 1 i32.load drop
+    #|    call $grow
+    #|    local.get 1 i32.const 8 i32.add local.tee 1
+    #|    i32.const 42 i32.store
+    #|    local.get 1 i32.load))
+  inspect(
+    @testsuite.compare_jit_interp(wat, "run", [I64(4295032824L)], nova=true),
+    content="matched",
+  )
+}
+
+///|
+test "Nova reloads memory bounds at control joins and after vector spills" {
+  let wat =
+    #|(module (memory 1) (memory 2)
+    #|  (func (export "run") (param i32) (result i32) (local i32 v128)
+    #|    local.get 0 i32.load 1 drop
+    #|    local.get 0 if local.get 0 i32.load drop end
+    #|    local.get 0 i32.load drop
+    #|    v128.const i32x4 1 2 3 4 local.set 2
+    #|    local.get 0 i32.const 65536 i32.add i32.load))
+  for n in [0, 4] {
+    let trap = @testsuite.compare_jit_interp(wat, "run", [I32(n)], nova=true)
+    assert_true(@testsuite.compare_result_errors_contain(trap, "out of bounds"))
+  }
+}
+
+///|
 test "Nova folds scalar displacements and signed loads at the memory boundary" {
   let wat =
     #|(module (memory 1)
