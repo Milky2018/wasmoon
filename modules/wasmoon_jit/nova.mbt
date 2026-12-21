@@ -41,7 +41,12 @@ pub fn NativeEntryTable::new(
   let target = host_native_target() catch {
     e => raise PublicationFailed(message=e.to_string())
   }
-  let bytes = build_hostcall_import_bytes([I32], [], NOVA_RESOLVE, target) catch {
+  let bytes = build_hostcall_import_bytes(
+    [I32, I32],
+    [I64],
+    NOVA_RESOLVE,
+    target,
+  ) catch {
     e => raise PublicationFailed(message=e.to_string())
   }
   let installer = JitCodeInstaller(fn(_) { None }, code_quota~)
@@ -55,6 +60,8 @@ pub fn NativeEntryTable::new(
   }
   let slow = installer.install_trampoline_bytes(resolver)
   let cells = FixedArray::make(count * 2, 0L)
+  let runtime = RuntimeSymbolResolver::with_wasmoon_runtime_symbols()
+  runtime.add_symbol("nova.bridge", bridge.entry_address())
   {
     first,
     cells,
@@ -62,7 +69,7 @@ pub fn NativeEntryTable::new(
     bridge,
     slow,
     arm,
-    runtime: RuntimeSymbolResolver::with_wasmoon_runtime_symbols(),
+    runtime,
   }
 }
 
@@ -87,12 +94,21 @@ pub fn NativeEntryTable::install(
   index : Int32,
   budget~ : Int32?,
   optimize~ : Bool,
+  osr_ordinal~ : Int32 = 0,
   code_quota~ : @jit_ffi.Quota?,
 ) -> InstalledCode raise Error {
+  // OSR branches before storing the exhausted counter. Leave a nested
+  // promotion's -1 intact and request an ordinary promotion on reentry.
+  if osr_ordinal != 0 &&
+    self.has_body(index) is Some(true) &&
+    self.cells[2 * index + 1] > 0L {
+    self.cells[2 * index + 1] = 0L
+  }
   let artifact = compiler.compile_entry(
     index,
     budget~,
     optimize~,
+    osr_ordinal~,
     mutable_callee=Some(fn(i) {
       i >= self.first &&
       !(i == index && budget is None) &&
@@ -102,10 +118,9 @@ pub fn NativeEntryTable::install(
   // This image is owned by the installer and never escapes to an artifact
   // client. Verify it in place. The publisher registers this body's safepoints
   // directly, so a module-sized PreparedSafepoints table would be redundant.
-  let loaded = @artifact_loader.verify_artifact(
-    artifact,
-    jit_artifact_compatibility(artifact.manifest),
-  )
+  let compatibility = jit_artifact_compatibility(artifact.manifest)
+  compatibility.runtime_symbols.push(ExternalSymbol("nova.bridge"))
+  let loaded = @artifact_loader.verify_artifact(artifact, compatibility)
   // Only imports and final bodies have symbolic edges. Mutable callees
   // use slots, so no cached binding can go stale after a promotion.
   let runtime = self.runtime

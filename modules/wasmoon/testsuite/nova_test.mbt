@@ -717,3 +717,153 @@ test "Nova reloads the outer loop register after leaving a try" {
     content="matched",
   )
 }
+
+///|
+test "Tiered shuffles mixed register and stack values across loop calls" {
+  for seed in 1..<25 {
+    let mut state = seed
+    let types = []
+    let values = []
+    let order = []
+    // Keep enough live values to overflow both ABI register banks. Only
+    // swap like-typed parameters so the result can feed the next iteration.
+    for i in 0..<(16 + seed) {
+      state = fuzz_next_state(state)
+      let x = state % 10000
+      let (ty, value) = match state / 10000 % 4 {
+        0 => ("i32", "local.get 0 i32.const \{x} i32.add")
+        1 => ("i64", "i64.const \{state} i64.const 33 i64.shl")
+        2 => ("f64", "f64.const \{x} f64.const 0.5 f64.add")
+        _ => ("v128", "v128.const i64x2 \{x} \{state}")
+      }
+      types.push(ty)
+      values.push(value)
+      order.push(i)
+      let j = state % (i + 1)
+      if types[j] == ty {
+        order.swap(i, j)
+      }
+    }
+    let signature = types.join(" ")
+    let wat =
+      $|(module (type $t (func (param \{signature}) (result \{signature})))
+      $| (func $mix (type $t) \{order.map(i => "local.get \{i}").join(" ")})
+      $| (func (export "run") (param i32) (result \{signature})
+      $|   \{values.join(" ")}
+      #|   loop (type $t)
+      #|     call $mix
+      #|     local.get 0 i32.const 1 i32.sub local.tee 0 br_if 0
+      #|   end))
+    for (nova, osr) in [(true, false), (false, false), (false, true)] {
+      let result = @testsuite.compare_jit_interp_with_opt_level(
+        wat,
+        "run",
+        [I32(5)],
+        2,
+        nova~,
+        osr~,
+      )
+      if !result.matched() {
+        fail("seed=\{seed} nova=\{nova} osr=\{osr}: \{result}")
+      }
+    }
+  }
+}
+
+///|
+test "OSR comparison excludes continuations installed by the start function" {
+  let wat =
+    #|(module
+    #|  (func $start (local i32)
+    #|    i32.const 10 local.set 0
+    #|    loop local.get 0 i32.const 1 i32.sub local.tee 0 br_if 0 end)
+    #|  (start $start)
+    #|  (func (export "run") (result i32) i32.const 42))
+  let result = @testsuite.compare_jit_interp(wat, "run", [], osr=true)
+  inspect(
+    result,
+    content=(
+      #|JIT: Error: expected an OSR continuation
+      #|Interpreter: I32(42)
+      #|Result: MISMATCH
+    ),
+  )
+}
+
+///|
+test "OSR discards temporaries from an unreachable else arm before a loop" {
+  let wat =
+    #|(module (func (export "run") (result i32) (local i32)
+    #|  i32.const 1
+    #|  if
+    #|  else
+    #|    i32.const 4 i32.const 5 unreachable
+    #|  end
+    #|  loop
+    #|    local.get 0 i32.const 1 i32.add local.tee 0
+    #|    i32.const 2 i32.lt_u br_if 0
+    #|  end
+    #|  local.get 0))
+  inspect(
+    @testsuite.compare_jit_interp(wat, "run", [], osr=true),
+    content="matched",
+  )
+}
+
+///|
+test "OSR keeps the stack prefix and if result after an else branch to end" {
+  let wat =
+    #|(module (func (export "run") (param i32) (result i32)
+    #|  i32.const 37
+    #|  local.get 0
+    #|  if (result i32)
+    #|    i32.const 3
+    #|  else
+    #|    i32.const 98 i32.const 99 i32.const 5 br 0
+    #|  end
+    #|  i32.const 2 local.set 0
+    #|  loop
+    #|    local.get 0 i32.const 1 i32.sub local.tee 0 br_if 0
+    #|  end
+    #|  i32.add))
+  for cond in [0, 1] {
+    inspect(
+      @testsuite.compare_jit_interp(wat, "run", [I32(cond)], osr=true),
+      content="matched",
+    )
+  }
+}
+
+///|
+test "OSR preserves memory on a taken br_table" {
+  let wat =
+    #|(module (memory 1)
+    #| (func (export "run") (param i32) (result i32)
+    #|   i32.const 0 i32.const 7 i32.store
+    #|   block $done
+    #|     loop $again
+    #|       i32.const 0 i32.const 0 i32.load local.get 0 i32.add i32.store
+    #|       local.get 0 i32.const 1 i32.sub local.tee 0
+    #|       br_table $done $again
+    #|     end
+    #|   end
+    #|   i32.const 0 i32.load))
+  inspect(
+    @testsuite.compare_jit_interp(wat, "run", [I32(100)], osr=true),
+    content="matched",
+  )
+}
+
+///|
+test "OSR enters a deeply nested loop and exits to an enclosing block" {
+  let wat = "(module (func (export \"run\") (param i32) (result i32) " +
+    "i32.const 37 block $exit " +
+    "loop ".repeat(32) +
+    "local.get 0 i32.const 1 i32.sub local.tee 0 br_table $exit 0 " +
+    "end ".repeat(32) +
+    "end i32.const 5 i32.add))"
+  inspect(
+    @testsuite.compare_jit_interp(wat, "run", [I32(20)], osr=true),
+    content="matched",
+  )
+}

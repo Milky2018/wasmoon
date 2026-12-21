@@ -98,6 +98,7 @@ pub fn translate_function_body(
   locals : ArrayView[@types.ValueType],
   body : ArrayView[@types.Instruction],
   instruction_sources~ : Array[@types.InstructionSource] = [],
+  osr_ordinal~ : Int32 = 0,
 ) -> @milkir.Function {
   @ir.translate_function_body(
     ctx,
@@ -106,8 +107,9 @@ pub fn translate_function_body(
     locals,
     body,
     instruction_sources~,
+    osr_ordinal~,
   )
 }
 
 ///|
-pub using @ir {independent_scalar_body}
+pub using @ir {independent_scalar_body, scalar_callee_candidate}

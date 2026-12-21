@@ -363,7 +363,7 @@ pub struct CompilationPlan {
   priv formbt : Bool
   priv closed_table : Bool
   priv mutable_callee : ((Int32) -> Bool)?
-  priv promotion : (Int32, NovaCompiler)?
+  priv promotion : (Int32, NovaCompiler, Int32)?
 }
 
 ///|
@@ -978,22 +978,35 @@ fn compile_trusted_module_to_jit(
 }
 
 ///|
-priv struct ProductLeaves {
-  pending : Set[Int32]
-  templates : Map[Int32, @milkir.Function]
+priv enum InlineCandidate {
+  Scalar
+  Product
 }
 
 ///|
-// Limb multiplication often exceeds the raw scalar leaf limit. Index
-// plausible bodies once, but only translate them on a direct call.
-fn ProductLeaves::collect(
+priv struct InlineLeaves {
+  pending : Map[Int32, InlineCandidate]
+  templates : Map[Int32, @milkir.Function]
+  osr : Map[Int32, @milkir.Function]
+}
+
+///|
+// A promotion compiles one caller at a time. Index candidates once and
+// translate each target only when a promoted body references it.
+fn InlineLeaves::collect(
   module_ : @types.Module,
   imports : Int32,
   level : Int32,
-) -> ProductLeaves {
-  let pending = Set([])
+  promotion~ : Bool,
+) -> InlineLeaves {
+  let pending : Map[Int32, InlineCandidate] = Map([])
   if level >= 2 {
     for i, code in module_.codes {
+      if promotion && @wasm_frontend.scalar_callee_candidate(module_, i) {
+        pending[imports + i] = Scalar
+        continue
+      }
+      // Limb multiplication often exceeds the raw scalar leaf limit.
       guard code.locals.length() <= 8 &&
         code.body.length() <= 96 &&
         code.body is [.., I64Store(_, _, _)] &&
@@ -1007,11 +1020,11 @@ fn ProductLeaves::collect(
       if ty.results.is_empty() &&
         ty.params.all(p => p is (I32 | I64)) &&
         @wasm_frontend.independent_scalar_body(code, ty, false) {
-        pending.insert(imports + i)
+        pending[imports + i] = Product
       }
     }
   }
-  { pending, templates: Map([]), }
+  { pending, templates: Map([]), osr: Map([]), }
 }
 
 ///|
@@ -1062,8 +1075,8 @@ pub fn CompilationPlan::compile(
       log_debug("JIT: indirect-call exact mode enabled (canonical type ids)")
     }
   }
-  let (translation_ctx, wasm_validation_context, products) = if promotion
-    is Some((_, nova)) &&
+  let (translation_ctx, wasm_validation_context, candidates) = if promotion
+    is Some((_, nova, _)) &&
     nova.frontend is Some(frontend) {
     frontend
   } else {
@@ -1075,9 +1088,18 @@ pub fn CompilationPlan::compile(
       ),
       memory_max_override=actual_memory_max,
     )
-    let products = ProductLeaves::collect(mod_, num_imports, opt_level)
-    let frontend = (ctx, @wasm_frontend.wasm_validation_context(ctx), products)
-    if promotion is Some((_, nova)) {
+    let candidates = InlineLeaves::collect(
+      mod_,
+      num_imports,
+      opt_level,
+      promotion=promotion is Some(_),
+    )
+    let frontend = (
+      ctx,
+      @wasm_frontend.wasm_validation_context(ctx),
+      candidates,
+    )
+    if promotion is Some((_, nova, _)) {
       nova.frontend = Some(frontend)
     }
     frontend
@@ -1105,22 +1127,27 @@ pub fn CompilationPlan::compile(
     }
     leaves
   } else {
-    products.templates
+    candidates.templates
   }
-  fn prepare_products(caller : @milkir.Function) -> Unit {
+  fn prepare_candidates(caller : @milkir.Function) -> Unit {
     for block in caller.blocks {
       for id in block.instruction_ids() {
         guard caller.instruction_at(id).opcode is Ext(ext, _) &&
-          @wasm_milkir.decode(ext) is Some(WasmCall(index)) &&
-          products.pending.contains(index) else {
+          @wasm_milkir.decode(ext) is Some(op) else {
           continue
         }
-        products.pending.remove(index)
+        let index = match op {
+          WasmCall(i) => i
+          GetFuncRef(i) if promotion is Some(_) => i
+          _ => continue
+        }
+        guard candidates.pending.get(index) is Some(kind) else { continue }
+        candidates.pending.remove(index)
         let i = index - num_imports
         let code = mod_.codes[i]
         let body = @wasm_frontend.translate_function_body(
           translation_ctx,
-          "product_\{index}",
+          "inline_\{index}",
           mod_.validated_func_type_at(mod_.funcs[i]),
           code.locals,
           code.body,
@@ -1129,16 +1156,33 @@ pub fn CompilationPlan::compile(
         if nan_canonicalization {
           @optimize.canonicalize_nans(body)
         }
-        @optimize.optimize_with_level(body, O2) |> ignore
-        if body.blocks is [leaf] &&
-          leaf
-          .instruction_ids()
-          .any(j => {
-            body.instruction_at(j).opcode is Scalar(IntBinary(UnsignedMulHigh))
-          }) {
-          scalar_callees[index] = body
+        if kind is Product {
+          @optimize.optimize_with_level(body, O2) |> ignore
+          guard body.blocks is [leaf] &&
+            leaf
+            .instruction_ids()
+            .any(j => {
+              body.instruction_at(j).opcode
+              is Scalar(IntBinary(UnsignedMulHigh))
+            }) else {
+            continue
+          }
         }
-        if products.pending.is_empty() {
+        scalar_callees[index] = body
+        // Private continuations cannot own allocation stack maps. Filter
+        // translated blocks, including the arms of checked leaves.
+        if promotion is Some(_) &&
+          !body.blocks.any(b => {
+            b
+            .instruction_ids()
+            .any(j => {
+              let opcode = body.instruction_at(j).opcode
+              opcode is Ext(_, _) && @effects.analyze(opcode).allocation
+            })
+          }) {
+          candidates.osr[index] = body
+        }
+        if candidates.pending.is_empty() {
           return
         }
       }
@@ -1214,6 +1258,14 @@ pub fn CompilationPlan::compile(
       func_name=Some(func_name),
     )
     let code = mod_.codes[i]
+    let sources = instruction_sources.get(i).unwrap_or([])
+    let (func_type, locals, osr_ordinal) = if promotion
+      is Some((_, nova, ordinal)) &&
+      ordinal != 0 {
+      (nova.osr[(func_idx, ordinal)], ReadOnlyArray::from_array([]), ordinal)
+    } else {
+      (func_type, code.locals, 0)
+    }
     let translation_tick = if perf_on && @perf.detail_enabled() {
       Some(@perf.tick_now())
     } else {
@@ -1234,13 +1286,10 @@ pub fn CompilationPlan::compile(
         translation_ctx,
         func_name,
         func_type,
-        code.locals,
+        locals,
         code.body,
-        instruction_sources=if i < instruction_sources.length() {
-          instruction_sources[i]
-        } else {
-          []
-        },
+        instruction_sources=sources,
+        osr_ordinal~,
       )
       if nan_canonicalization {
         @optimize.canonicalize_nans(translated)
@@ -1278,14 +1327,18 @@ pub fn CompilationPlan::compile(
       }
       @perf.install_milkir_metrics_sink()
     }
-    if !products.pending.is_empty() {
-      prepare_products(ir_func)
+    if !candidates.pending.is_empty() {
+      prepare_candidates(ir_func)
     }
     let _ = @wasm_optimize.optimize_with_level(
       ir_func,
       wasm_validation_context,
       @optimize.OptLevel::from_int(opt_level),
-      scalar_callees~,
+      scalar_callees=if osr_ordinal == 0 {
+        scalar_callees
+      } else {
+        candidates.osr
+      },
       specialize_bulk_memory=fn(f) { translation_ctx.specialize_bulk_memory(f) },
       immutable_tables~,
       expand_checked_leaves=formbt,
@@ -1486,7 +1539,7 @@ pub fn CompilationPlan::compile(
       )
     }
   }
-  if promotion is Some((body, _)) {
+  if promotion is Some((body, _, _)) {
     compile_body(body, num_imports + body, None)
   } else {
     compile_planned_functions(

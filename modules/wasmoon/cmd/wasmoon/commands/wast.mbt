@@ -34,7 +34,19 @@ async fn run_wast(
   // report below it, and a heading with no report reads like a run that was
   // cut short rather than one that never started.
   println("Running WAST script: \{wast_path}")
-  let jit_status = if use_jit { "enabled" } else { "disabled" }
+  let tiered = use_jit &&
+    is_truthy_env(@env.get_env_var("WASMOON_WAST_TIERED").unwrap_or(""))
+  if tiered && formbt {
+    @logger.error("WASMOON_WAST_TIERED does not support --formbt")
+    return 1
+  }
+  let jit_status = if tiered {
+    "tiered"
+  } else if use_jit {
+    "enabled"
+  } else {
+    "disabled"
+  }
   println("JIT: \{jit_status}")
   println("=".repeat(50))
 
@@ -47,6 +59,25 @@ async fn run_wast(
     Some(
       JITCompiler((mod_, instance, store) => {
         attempts += 1
+        if tiered {
+          // Resolve lazily and exhaust the budget on the first backedge
+          // or return. Cooperative WAST threads also require poll sites.
+          try {
+            let ctx = @core_jit.bind_nova(
+              store,
+              @validator.ValidatedModule::new_with_context(mod_, features~),
+              instance,
+              budget=Some(1),
+              enable_cancellation=true,
+              source_module=None,
+              instruction_sources=[],
+            )
+            compiled_modules += 1
+            return Ok(ctx)
+          } catch {
+            e => return Err("WAST tiered: \{e}")
+          }
+        }
         compile_native_module_context(
           mod_,
           instance,
@@ -104,9 +135,15 @@ async fn run_wast(
       Some(v) => is_truthy_env(v)
       None => false
     }) {
-    println(
-      "WAST JIT trace: attempts=\{attempts} compiled_modules=\{compiled_modules} compiled_functions=\{compiled_functions}",
-    )
+    if tiered {
+      println(
+        "WAST tiered trace: attempts=\{attempts} bound_modules=\{compiled_modules}",
+      )
+    } else {
+      println(
+        "WAST JIT trace: attempts=\{attempts} compiled_modules=\{compiled_modules} compiled_functions=\{compiled_functions}",
+      )
+    }
   }
   println("=".repeat(50))
   // A test runner reports its verdict through its exit status. Printing the

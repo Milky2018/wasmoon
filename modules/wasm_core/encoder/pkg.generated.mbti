@@ -12,6 +12,8 @@ pub fn encode_bytes(@types.Module) -> Bytes
 
 pub fn encoded_body_size(@types.FunctionCode) -> Int32
 
+pub fn resolve_block_types(@types.Module) -> @types.Module
+
 // Errors
 
 // Types and methods

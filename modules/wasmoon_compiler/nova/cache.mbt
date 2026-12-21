@@ -153,8 +153,10 @@ fn CacheState::spill(self : CacheState, i : Int32) -> Unit {
   match self.stack[i] {
     Slot(j) | Root(j) | Vector(j) if j == home => return
     Vector(j) => {
-      self.out.vector_slot(15, j * 8, false)
-      self.out.vector_slot(15, home * 8, true)
+      // AAPCS64 preserves d8-d15. Nova has no callee-save area for them.
+      let scratch = if self.out.arm { 16 } else { 15 }
+      self.out.vector_slot(scratch, j * 8, false)
+      self.out.vector_slot(scratch, home * 8, true)
       self.stack[i] = Vector(home)
       return
     }

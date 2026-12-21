@@ -7,6 +7,8 @@ priv struct Control {
   params : Array[@native.ValueType]
   results : Array[@native.ValueType]
   header : (Int32, Int32, Int32)?
+  ordinal : Int32
+  mut osr_label : Int32?
   handler : Int32?
   end_label : Int32
   mut incoming : Bool
@@ -20,6 +22,9 @@ priv struct Compiler {
   index : Int32
   budget : Int32?
   incoming : Int32
+  mut osr : Map[(Int32, Int32), @types.FuncType]?
+  slow_paths : Array[OsrExit]
+  osr_signatures : Map[Array[@types.ValueType], @types.FuncType?]
   mut condition : @x64.RawCondition?
   mut handlers : Int32
   mut live : Bool
@@ -69,7 +74,7 @@ fn Compiler::enter(
     out.bind(label)
     let start = out.pc()
     if self.ctx.poll is Some(poll) {
-      out.poll(poll)
+      cache.poll(poll)
     }
     Some((label, start, cache.dirty))
   } else {
@@ -86,6 +91,8 @@ fn Compiler::enter(
     params,
     results,
     header,
+    ordinal: self.ordinal,
+    osr_label: None,
     handler,
     end_label: out.label(),
     incoming: false,
@@ -146,14 +153,17 @@ fn Compiler::sync_branch(self : Compiler, depth : Int32) -> Unit {
 }
 
 ///|
-fn Compiler::branch(self : Compiler, depth : Int32) -> Unit {
+fn Compiler::branch(self : Compiler, depth : Int32) -> Unit raise Error {
   self.close_handlers(depth)
   let dest = self.frames[self.frames.length() - 1 - depth]
   match dest.header {
     Some((loop_, start, mask)) => {
       self.cache.merge_locals(mask)
       self.cache.transfer(dest.base, dest.params.length())
-      self.debit(loop_header=start)
+      self.debit(
+        loop_header=start,
+        osr=self.osr_label(depth, dest, loop_, mask),
+      )
       self.cache.out.jump(loop_)
     }
     None => {
@@ -197,6 +207,7 @@ pub fn Context::compile_function(
   budget~ : Int32? = None,
   mutable_callee~ : ((Int32) -> Bool)? = None,
   sources~ : Array[@types.InstructionSource] = [],
+  osr~ : Map[(Int32, Int32), @types.FuncType]? = None,
 ) -> (@obj.UnlinkedCodeObject, Int32) raise Error {
   guard index >= self.imports && index < self.signatures.length() else {
     raise CompileError("expected a defined function")
@@ -213,7 +224,10 @@ pub fn Context::compile_function(
   guard cache.base <= 4096 else { raise CompileError("too many locals") }
   cache.enter(plan)
   if self.poll is Some(poll) {
-    out.poll(poll)
+    cache.poll(poll)
+    guard cache.peak <= 4096 else {
+      raise CompileError("entry frame too large")
+    }
   }
   let c : Compiler = {
     ctx: self,
@@ -226,6 +240,13 @@ pub fn Context::compile_function(
     index,
     budget,
     incoming: plan.stack_size,
+    osr: if budget is Some(_) && !cache.locals.iter().any(loc => loc is Root(_)) {
+      osr
+    } else {
+      None
+    },
+    slow_paths: [],
+    osr_signatures: {},
   }
   c.enter(code.body, [], sig.results)
   let symbol = "wasm.func.\{index}"
@@ -238,12 +259,13 @@ pub fn Context::compile_function(
     let op = frame.body[frame.cursor]
     frame.cursor += 1
     c.ordinal += 1
+    c.check_osr(op)
     if !c.live {
       // Count nested instructions for diagnostics even in dead regions.
       match op {
         Block(_, body) | Loop(_, body) | TryTable(_, _, body) =>
-          c.ordinal += count_dead(body)
-        If(_, yes, no) => c.ordinal += count_dead(yes) + count_dead(no)
+          c.ordinal += c.count_dead(body)
+        If(_, yes, no) => c.ordinal += c.count_dead(yes) + c.count_dead(no)
         _ => ()
       }
       continue
@@ -269,17 +291,22 @@ pub fn Context::compile_function(
     c.debit()
     cache.leave(plan)
   }
+  c.emit_osr()
   let (obj, bytes) = out.finish((cache.peak * 8 + 15) / 16 * 16)
   (obj, bytes)
 }
 
 ///|
-fn count_dead(body : ReadOnlyArray[@types.Instruction]) -> Int32 {
+fn Compiler::count_dead(
+  self : Compiler,
+  body : ReadOnlyArray[@types.Instruction],
+) -> Int32 {
   let pending = [body]
   let mut n = 0
   while pending.pop() is Some(ops) {
     n += ops.length()
     for op in ops {
+      self.check_osr(op)
       match op {
         Loop(_, b) | Block(_, b) | TryTable(_, _, b) => pending.push(b)
         If(_, yes, no) => {

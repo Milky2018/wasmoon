@@ -90,6 +90,12 @@ fn Translator::translate_if(
 
   // Save locals at entry for else branch
   let saved_locals = self.locals.copy()
+  // Only an OSR edge can replace the immutable prefix in the then arm.
+  let saved_stack = if self.osr is Some(_) && !self.value_stack.is_empty() {
+    Some(self.value_stack.copy())
+  } else {
+    None
+  }
 
   // Translate then body
   self.builder.switch_to_block(then_block)
@@ -124,6 +130,11 @@ fn Translator::translate_if(
   }
 
   // Restore locals to entry state for else branch
+  if saved_stack is Some(stack) {
+    for i, v in stack {
+      self.value_stack[i] = v
+    }
+  }
   for i, loc in saved_locals {
     self.locals[i] = loc
   }
@@ -154,6 +165,9 @@ fn Translator::translate_if(
   } else if block.terminator is None {
     self.builder.trap(Unreachable, message="unreachable if else branch")
   }
+
+  // A terminating else arm can leave temporaries above the shared prefix.
+  self.value_stack.truncate(frame.stack_height)
 
   let continuation_reachable = self.block_stack[frame_idx].has_predecessor
 
@@ -593,7 +607,7 @@ fn Translator::translate_br_table(
   fn get_target(
     self : Translator,
     depth : Int32,
-  ) -> (Block, Array[Type], Array[Int32], Int32) {
+  ) -> (Block, Array[Type], CarriedParams, Int32) {
     let idx = self.block_stack.length() - 1 - depth
     if idx >= 0 && idx < self.block_stack.length() {
       let frame = self.block_stack[idx]
@@ -602,7 +616,7 @@ fn Translator::translate_br_table(
     } else {
       // Function level
       let ret_cont = self.get_or_create_return_continuation()
-      (ret_cont, self.func_result_types, [], 0)
+      (ret_cont, self.func_result_types, { locals: [], prefix: 0, }, 0)
     }
   }
 
@@ -630,7 +644,7 @@ fn Translator::translate_br_table(
   }
   fn target_args(
     self : Translator,
-    local_params : Array[Int32],
+    local_params : CarriedParams,
   ) -> Array[Value] {
     let args = result_args.copy()
     self.push_local_args(args, local_params)

@@ -48,6 +48,7 @@ test "promoted callers inline a folded limb product but not a changed carry" {
 
 ///|
 test "Nova preserves absolute function indices and stable call targets on both architectures" {
+  // Keep the second call out of the scalar leaf inliner on both tiers.
   let source =
     #|(module
     #| (import "env" "foo" (func $foo (param i32) (result i32)))
@@ -59,7 +60,7 @@ test "Nova preserves absolute function indices and stable call targets on both a
     #|     local.get 0 i32.const 1 i32.sub call $first call $second
     #|   end)
     #| (func $second (param i32) (result i32)
-    #|   local.get 0 i32.const 3 i32.div_s))
+    #|   block (result i32) local.get 0 i32.const 3 i32.div_s end))
   let validated = @validator.ValidatedModule::new(@core_wat.parse(source))
   for target in [NativeTarget::AArch64, X64] {
     let offsets = FixedArray::make(3, -1)
@@ -130,6 +131,26 @@ test "Nova preserves absolute function indices and stable call targets on both a
       }),
     )
   }
+}
+
+///|
+test "Nova AArch64 spills vector aliases without clobbering callee-saved lanes" {
+  let wat =
+    #|(module (func (param v128) (result i32)
+    #|  local.get 0 local.get 0 local.set 0
+    #|  i32x4.extract_lane 0))
+  let input = @validator.ValidatedModule::new(@core_wat.parse(wat))
+  let code = NovaCompiler::prepare(input, AArch64).compile_function(0).code
+  // LDR Qt, [Xn, #imm] overwrites the whole vector, including its D lane.
+  let mut saw_load = false
+  for i = 0; i < code.length(); i = i + 4 {
+    if code[i + 3] == 0x3d && (code[i + 2].to_int() & 0xc0) == 0xc0 {
+      saw_load = true
+      let reg = code[i].to_int() & 31
+      assert_false(reg >= 8 && reg <= 15)
+    }
+  }
+  assert_true(saw_load)
 }
 
 ///|
@@ -358,5 +379,101 @@ test "Nova keeps both loop locals in registers on the backedge" {
     // The decrement sets the flags. Only the conditional jump remains,
     // including the reserved word for a possible long branch on AArch64.
     assert_eq(edge.length, if target is AArch64 { 8 } else { 6 })
+  }
+}
+
+///|
+test "Nova cold loop overhead is independent of the number of locals" {
+  fn size(
+    target : NativeTarget,
+    locals : Int32,
+    loops : Int32,
+  ) -> Int32 raise Error {
+    let wat = "(module (func (local" +
+      " i32".repeat(locals) +
+      ") " +
+      "loop i32.const 0 br_if 0 end ".repeat(loops) +
+      "))"
+    let input = @validator.ValidatedModule::new(@core_wat.parse(wat))
+    let c = NovaCompiler::prepare(input, target)
+    c.compile_function(0, budget=Some(10000)).code.length()
+  }
+  for target in [NativeTarget::AArch64, X64] {
+    let small = size(target, 1, 100) - size(target, 1, 1)
+    let large = size(target, 1000, 100) - size(target, 1000, 1)
+    assert_eq(large, small)
+  }
+}
+
+///|
+test "Nova OSR uses a private signature and original byte offsets on both targets" {
+  let wat =
+    #|(module (func (param i32) (local i64)
+    #|   nop loop nop
+    #|     loop local.get 0 i32.const 1 i32.sub local.tee 0 br_if 0 end
+    #|   end unreachable))
+  let bytes = @encoder.encode_bytes(@core_wat.parse(wat))
+  let (mod_, sources) = @parser.parse_module_with_sources(bytes)
+  let input = @validator.ValidatedModule::new(mod_)
+  for target in [NativeTarget::AArch64, X64] {
+    let c = NovaCompiler::prepare(input, target, instruction_sources=sources)
+    let baseline = c.compile_entry(0, budget=Some(1))
+    assert_true(
+      baseline.functions[0].relocations.any(r => {
+        r.target is External({ name: "nova.bridge", })
+      }),
+    )
+    let osr = c.compile_entry(0, optimize=true, osr_ordinal=4).functions[0]
+    assert_eq(osr.identity.signature.params, [I32, I64])
+    let offset = sources[0].last().unwrap().byte_offset.to_int64()
+    assert_true(osr.sources.any(s => s.source.byte_offset == Some(offset)))
+    let ordinary = c.compile_entry(0, optimize=true).functions[0]
+    assert_eq(ordinary.identity.signature.params, [I32])
+  }
+}
+
+///|
+test "promoted entries and OSR inline scalar leaves at absolute indices" {
+  let wat =
+    #|(module (import "env" "unused" (func))
+    #| (func (param i32) (result i32)
+    #|   loop local.get 0 call $dec local.tee 0 br_if 0 end local.get 0)
+    #| (func $dec (param i32) (result i32) local.get 0 i32.const 1 i32.sub))
+  let input = @validator.ValidatedModule::new(@core_wat.parse(wat))
+  for target in [NativeTarget::AArch64, X64] {
+    let c = NovaCompiler::prepare(input, target)
+    c.compile_entry(1, budget=Some(1)) |> ignore
+    for ordinal in [1, 0, 1] {
+      let image = c.compile_entry(1, optimize=true, osr_ordinal=ordinal)
+      assert_true(image.imports.is_empty())
+      assert_true(image.manifest.policy.call_binding is StableEntry)
+      c.compile_entry(2, optimize=true) |> ignore
+    }
+  }
+}
+
+///|
+test "OSR keeps allocating leaves out of private code even after promotion" {
+  let wat =
+    #|(module (type $box (struct (field i32)))
+    #| (func (param i32) (result (ref $box))
+    #|   loop local.get 0 i32.const 1 i32.sub local.tee 0 br_if 0 end
+    #|   local.get 0 call $new)
+    #| (func $new (param i32) (result (ref $box)) local.get 0 struct.new $box))
+  let input = @validator.ValidatedModule::new(@core_wat.parse(wat))
+  for target in [NativeTarget::AArch64, X64] {
+    let c = NovaCompiler::prepare(input, target)
+    c.compile_entry(0, budget=Some(1)) |> ignore
+    for ordinal in [0, 1, 0] {
+      let image = c.compile_entry(0, optimize=true, osr_ordinal=ordinal)
+      assert_eq(
+        image.imports.map(i => i.function_index),
+        if ordinal == 0 {
+          []
+        } else {
+          [1]
+        },
+      )
+    }
   }
 }

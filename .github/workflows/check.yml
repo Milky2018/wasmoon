@@ -185,6 +185,14 @@ jobs:
       - name: run CLI behaviour tests
         run: moonx scripts/cli_behavior_test.mbtx
 
+      - name: run tiered Core WAST tests with first-backedge OSR
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 10
+        env:
+          WASMOON_WAST_TIERED: "1"
+          VCODE_REGALLOC_VALIDATION: "1"
+        run: moonx scripts/run_all_wast.mbtx --dir tests/upstream/core-spec --rec --only-jit
+
       - name: run core WAST tests
         # Preserve independent core diagnostics after a misc failure.
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}

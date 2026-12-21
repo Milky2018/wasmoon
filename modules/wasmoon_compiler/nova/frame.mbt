@@ -122,20 +122,24 @@ fn Asm::resolve(self : Asm) -> Unit raise Error {
 }
 
 ///|
-fn Asm::poll(self : Asm, symbol : @native.ExternalSymbol) -> Unit {
-  // Host helpers use the guest ABI (SysV on x64, including the Windows bridge).
-  let ctx = if self.arm { 0 } else { 7 }
-  self.load(ctx, self.sp, 0)
-  self.polls.push(self.pc())
-  self.call(External(symbol))
+fn CacheState::poll(self : CacheState, symbol : @native.ExternalSymbol) -> Unit {
+  // Entry and loop headers already have canonical homes. A cooperative
+  // yield snapshots the root chain before transferring control to the host.
+  let frame = self.enter_roots(self.next())
+  let out = self.out
+  out.load(if out.arm { 0 } else { 7 }, out.sp, 0)
+  out.polls.push(out.pc())
+  out.call(External(symbol))
+  if frame is Some(slot) {
+    self.leave_roots(slot)
+  }
 }
 
 ///|
 /// Stage the new arguments below the frame. Save the return chain before
 /// overwriting it and leave SP below the staged values until the last read.
-fn Asm::tail_call(
+fn Asm::prepare_tail_frame(
   self : Asm,
-  index : Int32?,
   incoming : Int32,
   outgoing : Int32,
 ) -> Unit {
@@ -162,6 +166,16 @@ fn Asm::tail_call(
     self.mov(4, 5)
     self.mov(5, 10)
   }
+}
+
+///|
+fn Asm::tail_call(
+  self : Asm,
+  index : Int32?,
+  incoming : Int32,
+  outgoing : Int32,
+) -> Unit {
+  self.prepare_tail_frame(incoming, outgoing)
   if index is Some(i) {
     let target = @obj.RelocationTarget::Code(CodeSymbol("wasm.func.\{i}"))
     if self.arm {
