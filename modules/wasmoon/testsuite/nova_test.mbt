@@ -1,4 +1,19 @@
 ///|
+test "Nova clears the last local when reusing a large frame" {
+  let wat =
+    #|(module
+    $|  (func $swap (param i32) (result i32) (local \{"i32 ".repeat(4096)})
+    #|    local.get 4096 local.get 0 local.set 4096)
+    #|  (func (export "run") (result i32)
+    #|    i32.const 37 call $swap drop
+    #|    i32.const 42 call $swap))
+  inspect(
+    @testsuite.compare_jit_interp(wat, "run", [], nova=true),
+    content="matched",
+  )
+}
+
+///|
 test "Nova distinguishes arithmetic and logical right shifts" {
   let wat =
     #|(module (func (export "run") (param i64 i64) (result i64 i64 i32 i32)

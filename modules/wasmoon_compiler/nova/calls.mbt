@@ -134,10 +134,7 @@ fn CacheState::enter(self : CacheState, plan : @abi.InternalCallPlan) -> Unit {
     }
   }
   if self.locals.length() > plan.arguments.length() {
-    out.imm(0, 0L)
-    for i in self.locals[plan.arguments.length()].slot()..<self.base {
-      out.store(0, i * 8)
-    }
+    out.zero_locals(self.locals[plan.arguments.length()].slot(), self.base)
   }
   if plan.result_area_register() is Some(r) {
     out.store(r.id, (self.base - 1) * 8)
@@ -271,12 +268,21 @@ fn CacheState::pass_arguments(
 }
 
 ///|
+/// The end slot is exclusive. The last byte must fit a signed displacement
+/// after shifting SP for the outgoing call.
+fn check_call_offset(end : Int32, shift : Int32) -> Unit raise CompileError {
+  guard end.to_int64() * 8L + shift.to_int64() <= @types.I32_MAX.to_int64() + 1L else {
+    raise CompileError("outgoing frame too large")
+  }
+}
+
+///|
 fn CacheState::invoke(
   self : CacheState,
   index : Int32?,
   layout : (@abi.InternalCallPlan, @native.Signature),
   tail~ : Int32? = None,
-) -> Unit raise Error {
+) -> Unit raise CompileError {
   let out = self.out
   let (plan, sig) = layout
   out.invalidate_memory_cache()
@@ -290,14 +296,14 @@ fn CacheState::invoke(
     plan.result_area_size + (if save_r12 { 16 } else { 0 })
   }
   let total = plan.stack_size + area
-  let mut result_end = self.homes[first]
-  for ty in sig.results {
-    result_end += if ty is V128 { 2 } else { 1 }
-  }
-  guard self.next() * 8 + total <= 32768 && result_end * 8 + area <= 32768 else {
-    raise CompileError("outgoing frame too large")
-  }
+  check_call_offset(self.next(), total)
   let roots = if tail is None {
+    let mut result_end = self.homes[first]
+    for ty in sig.results {
+      result_end += if ty is V128 { 2 } else { 1 }
+    }
+    // The callee pops its stack arguments before results are copied back.
+    check_call_offset(result_end, area)
     self.enter_roots(result_end, indirect=index is None)
   } else {
     None

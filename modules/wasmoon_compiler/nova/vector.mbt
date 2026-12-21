@@ -1,6 +1,13 @@
 ///|
 fn Asm::stack_address(self : Asm, dst : Int32, offset : Int32) -> Unit {
-  if self.arm {
+  if !self.arm {
+    self.x.x86_emit_lea_disp(R64, dst, 4, offset)
+  } else if offset >= 1 << 24 {
+    // The two ADD immediates below cover only the low 24 bits.
+    self.imm(dst, offset.to_int64())
+    let r = dst.reinterpret_as_uint()
+    self.a.emit_word(0x8b2063e0U | (r << 16) | r) // add Xd, sp, Xd
+  } else {
     self.a.emit_word(
       0x910003e0U |
       ((offset % 4096).reinterpret_as_uint() << 10) |
@@ -13,8 +20,6 @@ fn Asm::stack_address(self : Asm, dst : Int32, offset : Int32) -> Unit {
         (dst * 33).reinterpret_as_uint(),
       )
     }
-  } else {
-    self.x.x86_emit_lea_disp(R64, dst, 4, offset)
   }
 }
 

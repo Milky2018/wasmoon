@@ -218,7 +218,7 @@ test "Nova compile failure cannot mask a later guest trap" {
   let store = @runtime.Store::with_c_heap()
   defer store.close()
   let input = nova_input(
-    "(module (func unreachable) (func (local \{"i32 ".repeat(4096)})))",
+    "(module (func unreachable) (func call 2 unreachable) (func (result \{"i64 ".repeat(4112)}) unreachable))",
   )
   let (instance, ctx) = instantiate_nova(store, input, Imports(store))
   defer ctx.close()
@@ -226,7 +226,7 @@ test "Nova compile failure cannot mask a later guest trap" {
     try ctx.call_core_func(store, instance, index, []) catch {
       Trap(Unreachable, _) if index == 0 => ()
       HostInvocation(LinkErrorDetail(message)) if index == 1 =>
-        assert_true(message.contains("too many locals"))
+        assert_true(message.contains("stack argument area too large"))
       e => fail("unexpected error for function \{index}: \{e}")
     } noraise {
       _ => fail("expected failure")
@@ -455,8 +455,89 @@ test "OSR releases parked caller roots after host resume, trap or cancellation" 
 }
 
 ///|
-test "Tiered never retries a Nova frame limit through the optimizing compiler" {
-  let input = nova_input("(module (func (local \{"i32 ".repeat(4096)})))")
+test "Nova and cold Tiered execute large frames without promotion" {
+  let store = @runtime.Store::with_c_heap()
+  defer store.close()
+  for count in [4095, 4096, 6145] {
+    let input = nova_input(
+      (
+        $|(module (func (local \{"i32 ".repeat(count)}))
+        $| (func (param i32) (result i32) (local \{"i32 ".repeat(count)})
+        $|   local.get \{count} local.get 0 i32.add local.set \{count}
+        $|   call 0 local.get \{count}))
+      ),
+    )
+    for budget in [None, Some(32000000)] {
+      let (instance, ctx) = instantiate_nova(
+        store,
+        input,
+        Imports(store),
+        budget~,
+      )
+      defer ctx.close()
+      assert_eq(ctx.call_core_func(store, instance, 0, []), [])
+      assert_eq(ctx.call_core_func(store, instance, 1, [I32(42)]), [I32(42)])
+      assert_eq(ctx.jit_module.nova_counts(), (2, 0))
+    }
+  }
+}
+
+///|
+test "Nova preserves the result pointer and memory bounds across far accesses" {
+  let input = nova_input(
+    (
+      #|(module (memory 1)
+      #| (func (param i32) (result i32 i32 i32 i32 i32 i32 i32 i32 i32)
+      $|   (local \{"i32 ".repeat(4096)})
+      #|   local.get 0 i32.load local.set 4096
+      #|   local.get 0 i32.load offset=8192
+      #|   local.get 4096 local.get 1 local.get 2 local.get 3
+      #|   local.get 4 local.get 5 local.get 6 i32.const 42)
+      $| (func (result i32) (local \{"i32 ".repeat(4096)})
+      #|   i32.const 0 call 0
+      #|   i32.add i32.add i32.add i32.add i32.add i32.add i32.add i32.add))
+    ),
+  )
+  let store = @runtime.Store::with_c_heap()
+  defer store.close()
+  let (instance, ctx) = instantiate_nova(store, input, Imports(store))
+  defer ctx.close()
+  assert_eq(ctx.call_core_func(store, instance, 1, []), [I32(42)])
+}
+
+///|
+test "Nova addresses far SIMD, floating point and GC slots across calls" {
+  let input = nova_input(
+    (
+      #|(module (type $s (struct (field i32)))
+      #| (func (param v128 f64) (result f64 v128) local.get 1 local.get 0)
+      $| (func (result i32) (local \{"i32 ".repeat(8193)})
+      #|   (local $obj (ref $s)) (local $v v128) (local $f f64)
+      #|   i32.const 19 struct.new $s local.set $obj
+      #|   v128.const i32x4 1 2 3 20 local.set $v
+      #|   f64.const 3 local.set $f
+      #|   local.get $v local.get $f call 0
+      #|   i32x4.extract_lane 3 local.get $obj struct.get $s 0 i32.add
+      #|   local.set 0 i32.trunc_f64_s local.get 0 i32.add))
+    ),
+  )
+  let store = @runtime.Store::with_c_heap()
+  defer store.close()
+  let (instance, ctx) = instantiate_nova(
+    store,
+    input,
+    Imports(store),
+    enable_cancellation=true,
+  )
+  defer ctx.close()
+  assert_eq(ctx.call_core_func(store, instance, 1, []), [I32(42)])
+}
+
+///|
+test "Tiered never retries a Nova call ABI limit through the optimizing compiler" {
+  let input = nova_input(
+    "(module (func call 1 unreachable) (func (result \{"i64 ".repeat(4112)}) unreachable))",
+  )
   let store = @runtime.Store::with_c_heap()
   defer store.close()
   let (instance, ctx) = instantiate_nova(
@@ -468,7 +549,7 @@ test "Tiered never retries a Nova frame limit through the optimizing compiler" {
   defer ctx.close()
   try ctx.call_core_func(store, instance, 0, []) catch {
     HostInvocation(LinkErrorDetail(msg)) =>
-      assert_true(msg.contains("too many locals"))
+      assert_true(msg.contains("stack argument area too large"))
     e => fail("unexpected error \{e}")
   } noraise {
     _ => fail("expected a strict compilation failure")

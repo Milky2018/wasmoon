@@ -1,4 +1,32 @@
 ///|
+/// Parameters are already in their homes. Preserve the hidden result
+/// pointer (x8 or R12) until the caller's result area is saved.
+fn Asm::zero_locals(self : Asm, first : Int32, end : Int32) -> Unit {
+  let count = end - first
+  if count <= 8 {
+    self.imm(0, 0L)
+    for i in first..<end {
+      self.store(0, i * 8)
+    }
+  } else if self.arm {
+    self.stack_address(0, first * 8)
+    self.imm(1, count.to_int64())
+    let again = self.label()
+    self.bind(again)
+    self.a.emit_word(0xf800841fU) // str xzr, [x0], #8
+    self.add_immediate(-1, true, dst=1, flags=true)
+    self.jump(again, cond=RawNe)
+  } else {
+    self.stack_address(7, first * 8)
+    self.imm(1, count.to_int64())
+    self.imm(0, 0L)
+    self.x.emit_byte(0xf3) // rep stosq
+    self.x.emit_byte(0x48)
+    self.x.emit_byte(0xab)
+  }
+}
+
+///|
 /// Slot 0 holds VMContext. The callee removes its aligned stack arguments.
 fn Asm::ret(self : Asm, pop : Int32) -> Unit {
   if self.arm {
@@ -40,12 +68,24 @@ fn Asm::adjust(self : Asm, bytes : Int32, subtract : Bool) -> Unit {
 }
 
 ///|
+/// Return the aligned allocation and the total including saved registers.
+fn frame_sizes(slots : Int32, arm~ : Bool) -> (Int32, Int32) raise CompileError {
+  let bytes = (slots.to_int64() * 8L + 15L) / 16L * 16L
+  let total = bytes + (if arm { 16L } else { 8L })
+  guard total <= @types.I32_MAX.to_int64() else {
+    raise CompileError("frame too large")
+  }
+  (bytes.to_int(), total.to_int())
+}
+
+///|
 /// The frame high water mark is known only after emission. Prepend the
 /// prologue and translate metadata offsets once. Local branches stay relative.
 fn Asm::finish(
   self : Asm,
-  bytes : Int32,
+  slots : Int32,
 ) -> (@obj.UnlinkedCodeObject, Int32) raise Error {
+  let (bytes, total) = frame_sizes(slots, arm=self.arm)
   let head = Asm::new(self.arm)
   let unwind : Array[@obj.UnwindDirective] = []
   if self.arm {
@@ -104,7 +144,7 @@ fn Asm::finish(
     unwind~,
     sources~,
   )
-  (object, bytes + (if self.arm { 16 } else { 8 }))
+  (object, total)
 }
 
 ///|

@@ -221,13 +221,9 @@ pub fn Context::compile_function(
     code.locals,
     plan.result_area_size > 0,
   )
-  guard cache.base <= 4096 else { raise CompileError("too many locals") }
   cache.enter(plan)
   if self.poll is Some(poll) {
     cache.poll(poll)
-    guard cache.peak <= 4096 else {
-      raise CompileError("entry frame too large")
-    }
   }
   let c : Compiler = {
     ctx: self,
@@ -283,17 +279,13 @@ pub fn Context::compile_function(
     if out.pc() > start {
       out.sources.push(SourceSite(start, source, length=out.pc() - start))
     }
-    guard cache.peak <= 4096 else {
-      raise CompileError("frame too large at instruction \{c.ordinal}")
-    }
   }
   if c.live {
     c.debit()
     cache.leave(plan)
   }
   c.emit_osr()
-  let (obj, bytes) = out.finish((cache.peak * 8 + 15) / 16 * 16)
-  (obj, bytes)
+  out.finish(cache.peak)
 }
 
 ///|

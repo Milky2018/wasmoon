@@ -213,6 +213,19 @@ fn Asm::arm_mem(
   base : Int32,
   offset : Int32,
 ) -> Unit {
+  if offset >= 4096 {
+    // Use [base, x17, LSL #size] with the same scaled slot index.
+    // IP1 no longer holds the cached memory length.
+    self.cached_memory = -1
+    self.imm(17, offset.to_int64())
+    self.a.emit_word(
+      (opcode & 0xfeffffffU) |
+      0x00317800U |
+      (base.reinterpret_as_uint() << 5) |
+      reg.reinterpret_as_uint(),
+    )
+    return
+  }
   self.a.emit_word(
     opcode |
     (offset.reinterpret_as_uint() << 10) |
