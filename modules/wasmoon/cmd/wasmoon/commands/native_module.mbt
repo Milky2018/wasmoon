@@ -58,12 +58,9 @@ async fn bind_cached_jit(
   store : @runtime.Store,
   source : Bytes?,
   options : RunOptions,
+  directory : String,
   entry~ : Int32?,
 ) -> @core_jit.JITModuleContext? raise @runtime.RuntimeError {
-  guard options.explore_output is None &&
-    run_cache_directory(source, options.dump_on_trap) is Some(directory) else {
-    return None
-  }
   let preload = entry is None
   let input = match
     prepare_native_module(
@@ -154,7 +151,7 @@ async fn compile_preload(
     instruction_sources~,
     opt_level~,
     formbt~,
-    cache_dir=run_cache_directory(source_module, dump_on_trap),
+    cache_dir=run_cache_directory(source_module is Some(_), dump_on_trap),
     actual_memory_max=input.actual_memory_max,
     local_compile_mask=input.local_compile_mask,
     force_subtype_indirect_check=Some(true),

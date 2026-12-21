@@ -376,11 +376,43 @@ pub async fn run_with_options(
     None
   }
   let preload_contexts : Array[@core_jit.JITModuleContext] = []
-  defer (for i in 0..<preload_contexts.length() {
-    preload_contexts[preload_contexts.length() - 1 - i].close()
-  })
   let func_name = invoke.unwrap_or("_start")
   let entry = find_exported_func_idx(mod_, func_name)
+  let tiered_caches = if nova is Some(Tiered) && options.explore_output is None {
+    let has_binary = (entry is Some(_) && wasm_binary is Some(_)) ||
+      inputs.any(input => input.bytes is Some(_))
+    run_cache_directory(has_binary, dump_on_trap).map(
+      @wasmoon_jit.TieredCaches::new,
+    )
+  } else {
+    None
+  }
+  defer @async.protect_from_cancel(() => {
+    guard tiered_caches is Some(caches) else { return }
+    for cache in caches.values() {
+      let tick = @perf.tick_now()
+      if report_cache_write(cache.flush()) is Some(true) && debug {
+        @logger.debug("Tiered cache write: \{@perf.elapsed_us(tick)} us")
+      }
+    }
+  })
+  let stats = @jit.NovaStats::new()
+  fn close_context(ctx : @core_jit.JITModuleContext) -> Unit {
+    if debug && nova is Some(_) {
+      stats.add_module(ctx.jit_module)
+    }
+    ctx.close()
+  }
+  defer {
+    for i in 0..<preload_contexts.length() {
+      close_context(preload_contexts[preload_contexts.length() - 1 - i])
+    }
+    if stats.baseline > 0 || stats.experimental > 0 || stats.cached > 0 {
+      @logger.debug(
+        "Nova: \{stats.baseline} baseline, \{stats.promoted} promoted, \{stats.experimental} experimental, \{stats.osr} OSR, \{stats.cached} cached",
+      )
+    }
+  }
   async fn instantiate(
     module_ : @types.Module,
     evidence : @validator.ValidatedModule,
@@ -398,7 +430,12 @@ pub async fn run_with_options(
       let instance = @executor.instantiate_validated_module_with_imports_unstarted(
         store, evidence, imports,
       )
-      let cached = if mode is Tiered && (preload || entry is Some(_)) {
+      let caches = if bytes is Some(_) && (preload || entry is Some(_)) {
+        tiered_caches
+      } else {
+        None
+      }
+      let cached = if caches is Some(group) {
         bind_cached_jit(
           module_,
           evidence,
@@ -406,6 +443,7 @@ pub async fn run_with_options(
           store,
           bytes,
           options,
+          group.directory,
           entry=if preload { None } else { entry },
         )
       } else {
@@ -423,7 +461,13 @@ pub async fn run_with_options(
           budget=if mode is Tiered { Some(32_000_000) } else { None },
         )
       }
-      errdefer ctx.close()
+      errdefer close_context(ctx)
+      if cached is None && caches is Some(group) {
+        let tick = @perf.tick_now()
+        if ctx.jit_module.open_tiered_cache(group) && debug {
+          @logger.debug("Tiered cache lookup: \{@perf.elapsed_us(tick)} us")
+        }
+      }
       if !preload && mode is Tiered {
         report_run_jit_cache(false, None, cache_hit=cached is Some(_))
       }
@@ -523,14 +567,6 @@ pub async fn run_with_options(
           )
           return 1
         }
-      }
-      let (baseline, optimized) = ctx.jit_module.nova_counts()
-      let experimental = ctx.jit_module.nova_experimental_count()
-      let osr = ctx.jit_module.nova_osr_count()
-      if baseline > 0 || experimental > 0 {
-        @logger.debug(
-          "Nova: \{baseline} baseline, \{optimized} promoted, \{experimental} experimental, \{osr} OSR",
-        )
       }
       if !results.is_empty() {
         println(results.map(format_value).join(" "))
@@ -716,10 +752,10 @@ fn should_use_run_jit_cache(
 
 ///|
 async fn run_cache_directory(
-  binary : Bytes?,
+  has_binary : Bool,
   dump_on_trap : Bool,
 ) -> String? noraise {
-  if binary is Some(_) &&
+  if has_binary &&
     should_use_run_jit_cache(
       dump_on_trap~,
       perf_metrics_enabled=@perf.enabled(),
@@ -835,7 +871,7 @@ async fn run_with_jit(
     input.validated,
     source_module=wasm_binary,
     cache_dir=if explore is None {
-      run_cache_directory(wasm_binary, dump_on_trap)
+      run_cache_directory(wasm_binary is Some(_), dump_on_trap)
     } else {
       None
     },

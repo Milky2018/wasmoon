@@ -9,8 +9,11 @@ import {
 }
 
 import {
+  "Milky2018/wasm_core/encoder",
   "Milky2018/wasm_core/wat",
   "Milky2018/wasm_core/validator",
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/fs",
 } for "wbtest"
 
 options(
