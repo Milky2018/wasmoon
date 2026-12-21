@@ -86,6 +86,16 @@ fn NativeEntryTable::bind(
 }
 
 ///|
+/// Only a final local body has a negative budget. Baseline bodies still
+/// dispatch through the entry stub, even after their budget reaches zero.
+fn NativeEntryTable::is_mutable_callee(
+  self : NativeEntryTable,
+  index : Int32,
+) -> Bool {
+  index >= self.first && self.cells[2 * index + 1] >= 0L
+}
+
+///|
 /// Keep an unresolved edge mutable even if the caller reaches its final
 /// tier first. A final recursive edge can bind to the image being installed.
 pub fn NativeEntryTable::install(
@@ -95,6 +105,7 @@ pub fn NativeEntryTable::install(
   budget~ : Int32?,
   optimize~ : Bool,
   osr_ordinal~ : Int32 = 0,
+  cache~ : TieredCache? = None,
   code_quota~ : @jit_ffi.Quota?,
 ) -> InstalledCode raise Error {
   // OSR branches before storing the exhausted counter. Leave a nested
@@ -110,19 +121,30 @@ pub fn NativeEntryTable::install(
     optimize~,
     osr_ordinal~,
     mutable_callee=Some(fn(i) {
-      i >= self.first &&
-      !(i == index && budget is None) &&
-      self.cells[2 * i + 1] >= 0L
+      !(i == index && budget is None) && self.is_mutable_callee(i)
     }),
   )
+  let image = self.install_image(artifact, code_quota~)
+  errdefer image.release()
+  if optimize && osr_ordinal == 0 && cache is Some(c) {
+    c.record(compiler, artifact)
+  }
+  image
+}
+
+///|
+fn NativeEntryTable::install_image(
+  self : NativeEntryTable,
+  artifact : @artifact.Artifact,
+  code_quota~ : @jit_ffi.Quota?,
+) -> InstalledCode raise Error {
   // This image is owned by the installer and never escapes to an artifact
-  // client. Verify it in place. The publisher registers this body's safepoints
+  // client. Verify it in place. The publisher registers each body's safepoints
   // directly, so a module-sized PreparedSafepoints table would be redundant.
   let compatibility = jit_artifact_compatibility(artifact.manifest)
   compatibility.runtime_symbols.push(ExternalSymbol("nova.bridge"))
   let loaded = @artifact_loader.verify_artifact(artifact, compatibility)
-  // Only imports and final bodies have symbolic edges. Mutable callees
-  // use slots, so no cached binding can go stale after a promotion.
+  // Symbolic edges bind to this instance's current targets.
   let runtime = self.runtime
   for imp in artifact.imports {
     runtime.add_symbol(imp.symbol.name, self.targets[imp.function_index])

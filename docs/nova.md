@@ -14,8 +14,30 @@ A hit runs cached JIT code, including any local start function. An imported
 start uses the exporter's bound entry regardless of the importer's cache hit.
 On a miss, for a text module or for a start-only main module, Tiered uses
 Nova with an initial budget of 32,000,000 per function.
-Tiered leaves the cache cold on a miss. Use `--engine jit` to populate it.
+`--engine jit` populates the complete module cache.
 `--engine nova` always skips the cache.
+
+After a complete image miss, Tiered checks one `.cwasm.tiered` file per
+unchanged binary module and verifies the image before start. On the first
+call to a cached MilkIR body, Tiered collects the cached bodies reachable through
+direct call relocations, stopping at targets that already have final code
+in this instance. If another instance promoted a callee while this one was
+running its baseline, the batch includes the cached MilkIR callee. This keeps
+the direct call from binding permanently to the baseline entry stub.
+The installer assigns addresses to the whole batch in one code image before
+linking calls. Direct calls within the image use those addresses, including
+self-recursion and mutual recursion. This can install a callee on an untaken
+branch. Unrelated cached bodies stay on demand.
+
+Instances with the same cache path share the unlinked bodies within a command.
+Each instance resolves symbols against its own targets. When a command adds
+ordinary promotions, Tiered writes the combined set of old and new bodies
+once per affected path at exit. Each replacement is atomic, but concurrent
+processes can overwrite each other's additions.
+Baseline code, experimental bypasses and private OSR entries stay in memory.
+Use `-D logging` to see lookup and write times. The Nova counters include
+all preloads and the main module, including runs that call WASI `proc_exit`.
+The JIT cache report still describes complete images only.
 
 The [emitter](../modules/wasmoon_compiler/nova/emit.mbt) matches every
 decoded instruction. Only experimental stack switching (`cont.new`,
@@ -39,10 +61,11 @@ resumable calls preserve compilation diagnostics and `JITResourceLimit(CodeBytes
 | When | Action |
 | --- | --- |
 | Before start | Install the entry table inside the [instantiation transaction](../modules/wasmoon/executor/instantiate.mbt). |
-| First call | Resolve the function, compile only its body with Nova, publish Tier 0 code and enter it. |
+| First call with a cached promotion | Link and publish the batch, then enter the requested MilkIR body. |
+| First call without a cached promotion | Compile only the requested body with Nova, publish Tier 0 code and enter it. |
 | Baseline execution | Debit the function's budget on returns, tail calls and taken loop backedges. |
 | Exhausted budget on an eligible backedge | Transfer the current invocation to a private Tier 1 loop continuation. |
-| First ordinary call after exhaustion | Compile the complete function through MilkIR and publish its Tier 1 entry. |
+| First ordinary call after exhaustion | Reuse a promotion from another instance if available. Otherwise compile the complete function through MilkIR and publish its Tier 1 entry. |
 
 Nova estimates work from emitted machine code. A backedge costs the byte
 distance from its loop header plus 20. A return or tail call costs the byte
@@ -203,8 +226,8 @@ as do recursive calls inside a final body. Published code stays immutable.
    [verify](../modules/wasmoon_jit/artifact/loader/loader.mbt) and
    [install](../modules/wasmoon_jit/artifact/installer/install.mbt) the image,
    charge the [code budget](resource-budgets.md) and register traps, roots
-   and unwind data. Single-body installation verifies the image in place
-   and registers only that function’s safepoints.
+   and unwind data. The publisher registers safepoints per ordinary body
+   and refreshes the instance’s code ranges once per image.
 3. Switch the target before entering guest code so recursive calls see a
    complete entry. Retain published bodies and metadata until all active
    and suspended invocations have finished.

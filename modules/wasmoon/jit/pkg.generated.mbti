@@ -118,6 +118,7 @@ pub fn JITModule::load_with_import_resolver(@wasmoon_jit.LoadedArtifact, Array[(
 pub fn JITModule::nova_counts(Self) -> (Int32, Int32)
 pub fn JITModule::nova_experimental_count(Self) -> Int32
 pub fn JITModule::nova_osr_count(Self) -> Int32
+pub fn JITModule::open_tiered_cache(Self, @wasmoon_jit.TieredCaches) -> Bool
 pub fn JITModule::own_store_registration(Self, @runtime.Store, @runtime.StoreFuncrefRegistration) -> Unit
 pub fn JITModule::prepare_continuations(Self, Array[@types.SubType], @execution.NativeExecutionState) -> Unit raise JITTrap
 pub fn JITModule::prepare_gc_environment(Self, ArrayView[@types.SubType], ArrayView[Int32], ArrayView[Int32]) -> @wasmoon_jit.PreparedGCEnvironment raise @wasmoon_jit.GCSetupError
@@ -142,6 +143,16 @@ pub fn JITModule::teardown_gc(Self) -> Unit
 pub fn JITModule::throw_exception_tag(Self, Int32) -> Unit raise @wasmoon_jit.NativeSetupError
 pub fn JITModule::throw_exception_values(Self, Int32, Array[Int64]) -> Unit raise @wasmoon_jit.NativeSetupError
 pub fn JITModule::throw_store_exception_values(Self, Int32, Array[Int64]) -> Unit raise @wasmoon_jit.NativeSetupError
+
+pub struct NovaStats {
+  mut baseline : Int32
+  mut promoted : Int32
+  mut experimental : Int32
+  mut osr : Int32
+  mut cached : Int32
+}
+pub fn NovaStats::add_module(Self, JITModule) -> Unit
+pub fn NovaStats::new() -> Self
 
 // Type aliases
 

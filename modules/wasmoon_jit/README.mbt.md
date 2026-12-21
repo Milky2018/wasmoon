@@ -152,8 +152,17 @@ Source ranges for inlined loads retain the logical callee and the physical
 caller so that a cached artifact can report both locations on a trap.
 See [current compatibility and release evidence](https://github.com/Milky2018/wasmoon/blob/main/docs/support.md#source-and-release).
 
-`wasmoon run` caches binary preloads and the main module separately. On a
-module miss, the CLI and `ValidatedJITInput::load_or_compile` can reuse large
+`wasmoon run` caches binary preloads and the main module separately.
+[Tiered](../../docs/nova.md) checks the complete image first. On a miss it
+reads ordinary MilkIR promotions from a separate `.cwasm.tiered` file for the
+unchanged binary. A command shares one `TieredCaches` across instances.
+Each instance links cached callers and their direct dependencies against
+its own targets, replacing baseline callees when a cached promotion is
+available. At exit, `TieredCache::flush` atomically replaces each changed
+file once. Concurrent writers can overwrite each other's additions.
+Use `-D logging` to see lookup and write times and the number of cached bodies.
+
+On a module miss, the JIT engine and `ValidatedJITInput::load_or_compile` can reuse large
 scalar functions from the same module or related binaries in the same trusted
 cache directory. Functions with at least 256 Wasm instructions are candidates.
 Identical keys share a single lookup, compilation and write. A unique body
