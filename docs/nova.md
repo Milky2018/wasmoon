@@ -57,16 +57,21 @@ Only the selected function gets a new native entry.
 ### On-stack replacement
 
 Tiered can switch a running loop to O2 without repeating earlier instructions.
-Nova records the loop's preorder instruction ordinal and entry signature.
-Taken backedges first move operands and merge cached locals into the header's
-expected locations. Only the [cold path](../modules/wasmoon_compiler/nova/osr.mbt)
-spills the header registers and calls the resolver. Ordinal zero selects
-ordinary entry resolution.
+Nova records the loop's preorder instruction ordinal and shares entry
+signatures across loops with the same operand layout. Taken backedges move
+operands and merge cached locals into the header's expected locations.
+The [cold path](../modules/wasmoon_compiler/nova/osr.mbt) spills the header
+registers and passes the ordinal to a shared resolver call. Ordinal zero
+selects ordinary entry resolution.
 
 The continuation receives current parameters, declared locals, the operand
 stack below the loop arguments, and the loop arguments in that order. It
-retains the original result signature. A native tail call replaces the Nova
-frame and forwards the caller's return address and result area.
+retains the original result signature. On the first transfer, the compiler
+appends the argument moves to the optimized body and sets the private entry
+offset to these moves. The resolver returns that address while the Nova frame
+is still intact. A native tail call then replaces the frame and forwards the
+caller's return address and result area. Cold loops pay no code space for
+argument moves.
 
 The frontend translates the original body to preserve branch targets and
 source offsets. A private entry jumps directly to the selected loop header.
@@ -86,8 +91,10 @@ that later calls the same function can pay for a second O2 compilation.
 Loops can be nested at any depth inside loops, blocks and either arm of an
 `if`. Locals, stack values and loop arguments must be numeric or SIMD values
 and fit Nova's outgoing call layout. Functions with `try_table` or GC allocation
-instructions retain ordinary entry promotion. Allocation stack maps currently
-have one owner per function index.
+instructions retain ordinary entry promotion. Nova checks these constraints
+during emission and binds pending backedges after the last instruction, so a
+later allocation also rules out earlier OSR exits. Allocation stack maps
+currently have one owner per function index.
 
 ## Compiler interface
 

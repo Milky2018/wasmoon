@@ -604,7 +604,7 @@ fn Translator::translate_br_table(
   fn get_target(
     self : Translator,
     depth : Int32,
-  ) -> (Block, Array[Type], Array[Int32], Int32) {
+  ) -> (Block, Array[Type], CarriedParams, Int32) {
     let idx = self.block_stack.length() - 1 - depth
     if idx >= 0 && idx < self.block_stack.length() {
       let frame = self.block_stack[idx]
@@ -613,7 +613,7 @@ fn Translator::translate_br_table(
     } else {
       // Function level
       let ret_cont = self.get_or_create_return_continuation()
-      (ret_cont, self.func_result_types, [], 0)
+      (ret_cont, self.func_result_types, { locals: [], prefix: 0, }, 0)
     }
   }
 
@@ -641,7 +641,7 @@ fn Translator::translate_br_table(
   }
   fn target_args(
     self : Translator,
-    local_params : Array[Int32],
+    local_params : CarriedParams,
   ) -> Array[Value] {
     let args = result_args.copy()
     self.push_local_args(args, local_params)

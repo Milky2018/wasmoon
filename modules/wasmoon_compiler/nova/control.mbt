@@ -22,9 +22,9 @@ priv struct Compiler {
   index : Int32
   budget : Int32?
   incoming : Int32
-  osr : Map[(Int32, Int32), @types.FuncType]?
+  mut osr : Map[(Int32, Int32), @types.FuncType]?
   slow_paths : Array[OsrExit]
-  mut osr_safe : Bool?
+  osr_signatures : Map[Array[@types.ValueType], @types.FuncType?]
   mut condition : @x64.RawCondition?
   mut handlers : Int32
   mut live : Bool
@@ -160,7 +160,10 @@ fn Compiler::branch(self : Compiler, depth : Int32) -> Unit raise Error {
     Some((loop_, start, mask)) => {
       self.cache.merge_locals(mask)
       self.cache.transfer(dest.base, dest.params.length())
-      self.debit(loop_header=start, osr=self.osr_label(depth, dest, mask))
+      self.debit(
+        loop_header=start,
+        osr=self.osr_label(depth, dest, loop_, mask),
+      )
       self.cache.out.jump(loop_)
     }
     None => {
@@ -237,9 +240,13 @@ pub fn Context::compile_function(
     index,
     budget,
     incoming: plan.stack_size,
-    osr,
+    osr: if budget is Some(_) && !cache.locals.iter().any(loc => loc is Root(_)) {
+      osr
+    } else {
+      None
+    },
     slow_paths: [],
-    osr_safe: None,
+    osr_signatures: {},
   }
   c.enter(code.body, [], sig.results)
   let symbol = "wasm.func.\{index}"
@@ -252,12 +259,13 @@ pub fn Context::compile_function(
     let op = frame.body[frame.cursor]
     frame.cursor += 1
     c.ordinal += 1
+    c.check_osr(op)
     if !c.live {
       // Count nested instructions for diagnostics even in dead regions.
       match op {
         Block(_, body) | Loop(_, body) | TryTable(_, _, body) =>
-          c.ordinal += count_dead(body)
-        If(_, yes, no) => c.ordinal += count_dead(yes) + count_dead(no)
+          c.ordinal += c.count_dead(body)
+        If(_, yes, no) => c.ordinal += c.count_dead(yes) + c.count_dead(no)
         _ => ()
       }
       continue
@@ -283,20 +291,22 @@ pub fn Context::compile_function(
     c.debit()
     cache.leave(plan)
   }
-  for exit in c.slow_paths {
-    c.emit_osr(exit)
-  }
+  c.emit_osr()
   let (obj, bytes) = out.finish((cache.peak * 8 + 15) / 16 * 16)
   (obj, bytes)
 }
 
 ///|
-fn count_dead(body : ReadOnlyArray[@types.Instruction]) -> Int32 {
+fn Compiler::count_dead(
+  self : Compiler,
+  body : ReadOnlyArray[@types.Instruction],
+) -> Int32 {
   let pending = [body]
   let mut n = 0
   while pending.pop() is Some(ops) {
     n += ops.length()
     for op in ops {
+      self.check_osr(op)
       match op {
         Loop(_, b) | Block(_, b) | TryTable(_, _, b) => pending.push(b)
         If(_, yes, no) => {

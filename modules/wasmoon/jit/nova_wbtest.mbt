@@ -401,11 +401,28 @@ test "OSR trap PC is in the continuation during the first invocation" {
   let state = jm.nova.unwrap()
   let body = state.images[1].functions()[0]
   assert_eq(state.osr[(0, 1)], body.entry_address())
+  // Guest traps belong to the optimized body before the transfer code.
   assert_true(
-    report.pc >= body.code_address() &&
-    report.pc < body.code_address() + body.code_size().to_int64(),
+    report.pc >= body.code_address() && report.pc < body.entry_address(),
   )
   assert_eq(report.wasm_func_idx, Some(0))
+}
+
+///|
+test "a large frame pays for argument moves only on the taken OSR exit" {
+  let wat = "(module (func (param i32) (result i32) (local" +
+    " i32".repeat(1000) +
+    ") i32.const 42 local.set 1000 " +
+    "loop i32.const 0 br_if 0 end ".repeat(100) +
+    "loop local.get 0 i32.const 1 i32.sub local.tee 0 br_if 0 end local.get 1000))"
+  let budget = @runtime.ResourceBudget::new(code_bytes=1048576L)
+  let jm = lazy_module(wat, budget=Some(12), resource_budget=Some(budget))
+  defer jm.close()
+  let f = jm.get_func(0).unwrap()
+  assert_eq(jm.call_with_context(f, [1L]), [42L])
+  assert_eq(jm.nova_osr_count(), 0)
+  assert_eq(jm.call_with_context(f, [20L]), [42L])
+  assert_eq(jm.nova_osr_count(), 1)
 }
 
 ///|
@@ -632,6 +649,28 @@ test "Tiered keeps reference prefixes out of numeric OSR signatures" {
     assert_eq(jm.call_with_context(f, [10L]), [expected])
     assert_eq(jm.nova_osr_count(), 0)
     assert_eq(jm.call_with_context(f, [10L]), [expected])
+    assert_eq(jm.nova_counts(), (1, 1))
+  }
+}
+
+///|
+test "late try tables and allocations keep earlier loops on ordinary promotion" {
+  for
+    suffix in [
+      "i32.const 0 if try_table nop end end", "i32.const 0 if struct.new_default 0 drop end",
+      "i32.const 42 return block struct.new_default 0 drop end",
+    ] {
+    let wat =
+      $|(module (type (struct (field i32)))
+      $|  (func (param i32) (result i32)
+      $|    loop local.get 0 i32.const 1 i32.sub local.tee 0 br_if 0 end
+      $|    \{suffix} i32.const 42))
+    let jm = lazy_module(wat, budget=Some(1))
+    defer jm.close()
+    let f = jm.get_func(0).unwrap()
+    assert_eq(jm.call_with_context(f, [10L]), [42L])
+    assert_eq(jm.nova_osr_count(), 0)
+    assert_eq(jm.call_with_context(f, [10L]), [42L])
     assert_eq(jm.nova_counts(), (1, 1))
   }
 }

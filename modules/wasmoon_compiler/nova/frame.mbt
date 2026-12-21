@@ -138,9 +138,8 @@ fn CacheState::poll(self : CacheState, symbol : @native.ExternalSymbol) -> Unit 
 ///|
 /// Stage the new arguments below the frame. Save the return chain before
 /// overwriting it and leave SP below the staged values until the last read.
-fn Asm::tail_call(
+fn Asm::prepare_tail_frame(
   self : Asm,
-  index : Int32?,
   incoming : Int32,
   outgoing : Int32,
 ) -> Unit {
@@ -167,6 +166,16 @@ fn Asm::tail_call(
     self.mov(4, 5)
     self.mov(5, 10)
   }
+}
+
+///|
+fn Asm::tail_call(
+  self : Asm,
+  index : Int32?,
+  incoming : Int32,
+  outgoing : Int32,
+) -> Unit {
+  self.prepare_tail_frame(incoming, outgoing)
   if index is Some(i) {
     let target = @obj.RelocationTarget::Code(CodeSymbol("wasm.func.\{i}"))
     if self.arm {

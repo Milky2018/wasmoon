@@ -555,6 +555,7 @@ test "OSR preserves cached locals, loop exits and exactly-once side effects" {
     )
     defer ctx.close()
     assert_eq(ctx.call_core_func(store, instance, 0, [I32(20)]), [I32(1217)])
+    assert_eq(ctx.jit_module.nova_osr_count(), 1)
     assert_eq(ctx.call_core_func(store, instance, 0, [I32(10)]), [I32(2062)])
     assert_eq(ctx.jit_module.nova_counts(), (1, 1))
   }

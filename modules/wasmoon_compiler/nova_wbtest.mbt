@@ -325,6 +325,29 @@ test "Nova keeps both loop locals in registers on the backedge" {
 }
 
 ///|
+test "Nova cold loop overhead is independent of the number of locals" {
+  fn size(
+    target : NativeTarget,
+    locals : Int32,
+    loops : Int32,
+  ) -> Int32 raise Error {
+    let wat = "(module (func (local" +
+      " i32".repeat(locals) +
+      ") " +
+      "loop i32.const 0 br_if 0 end ".repeat(loops) +
+      "))"
+    let input = @validator.ValidatedModule::new(@core_wat.parse(wat))
+    let c = NovaCompiler::prepare(input, target)
+    c.compile_function(0, budget=Some(10000)).code.length()
+  }
+  for target in [NativeTarget::AArch64, X64] {
+    let small = size(target, 1, 100) - size(target, 1, 1)
+    let large = size(target, 1000, 100) - size(target, 1000, 1)
+    assert_eq(large, small)
+  }
+}
+
+///|
 test "Nova OSR uses a private signature and original byte offsets on both targets" {
   let wat =
     #|(module (func (param i32) (local i64)

@@ -71,10 +71,8 @@ priv struct Translator {
 priv struct BlockFrame {
   block : Block // The continuation block
   result_types : Array[Type]
-  // Local indices the block carries as parameters, in parameter order, from
-  // `region_local_params`. A branch to this frame supplies one argument per
-  // entry after the explicit results.
-  local_params : Array[Int32]
+  // Branches supply these values after the explicit results.
+  local_params : CarriedParams
   // Stack height at block entry
   stack_height : Int32
   // Number of runtime try_table handlers that remain active at this target.

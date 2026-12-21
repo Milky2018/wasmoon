@@ -1,73 +1,69 @@
 ///|
-/// Locals written in the region and live at its branch target, in index order.
+/// Block parameters after the explicit results, in branch argument order.
+#valtype
+priv struct CarriedParams {
+  locals : Array[Int32]
+  prefix : Int32
+}
+
+///|
 fn Translator::region_local_params(
   self : Translator,
   prefix? : Int32,
-) -> Array[Int32] {
+) -> CarriedParams {
   let region = self.local_regions[self.region_cursor]
-  let params = region.params
-  // On the path to the OSR loop the stack below each label can also
-  // arrive from the new entry. Negative indices encode these stack slots.
-  if self.osr is Some(entry) &&
+  // Only labels enclosing the OSR entry can receive a different stack prefix.
+  let count = if self.osr is Some(entry) &&
     self.region_cursor <= entry.region &&
     entry.region < region.subtree_end {
-    for i in 0..<prefix.unwrap_or(self.value_stack.length()) {
-      params.push(-1 - i)
-    }
+    prefix.unwrap_or(self.value_stack.length())
+  } else {
+    0
   }
   self.region_cursor += 1
-  params
+  { locals: region.params, prefix: count, }
 }
 
 ///|
-fn Translator::carried(self : Translator, idx : Int32) -> Value {
-  if idx < 0 {
-    self.value_stack[-1 - idx]
-  } else {
-    self.locals[idx]
-  }
-}
-
-///|
-/// Give `block` one parameter per carried local, typed from the local it
-/// stands for. Call once, right after the block's explicit parameters.
 fn Translator::add_local_block_params(
   self : Translator,
   block : Block,
-  local_params : Array[Int32],
+  params : CarriedParams,
 ) -> Unit {
-  for idx in local_params {
-    self.builder.add_block_param(block, self.carried(idx).ty) |> ignore
+  for idx in params.locals {
+    self.builder.add_block_param(block, self.locals[idx].ty) |> ignore
+  }
+  for i in 0..<params.prefix {
+    self.builder.add_block_param(block, self.value_stack[i].ty) |> ignore
   }
 }
 
 ///|
-/// Append the current value of each local the target block carries, in
-/// parameter order, to a branch's argument list.
 fn Translator::push_local_args(
   self : Translator,
   args : Array[Value],
-  local_params : Array[Int32],
+  params : CarriedParams,
 ) -> Unit {
-  for idx in local_params {
-    args.push(self.carried(idx))
+  for idx in params.locals {
+    args.push(self.locals[idx])
+  }
+  if params.prefix > 0 {
+    args.append(self.value_stack[:params.prefix])
   }
 }
 
 ///|
-/// Adopt a merge block's parameters as the current values of the locals it
-/// carries. Locals it does not carry are left alone: they are unchanged or dead on entry.
 fn Translator::adopt_local_params(
   self : Translator,
   block : Block,
-  local_params : Array[Int32],
+  params : CarriedParams,
   start : Int32,
 ) -> Unit {
-  for i, idx in local_params {
-    if idx < 0 {
-      self.value_stack[-1 - idx] = block.params[start + i].0
-    } else {
-      self.locals[idx] = block.params[start + i].0
-    }
+  for i, idx in params.locals {
+    self.locals[idx] = block.params[start + i].0
+  }
+  let prefix_start = start + params.locals.length()
+  for i in 0..<params.prefix {
+    self.value_stack[i] = block.params[prefix_start + i].0
   }
 }

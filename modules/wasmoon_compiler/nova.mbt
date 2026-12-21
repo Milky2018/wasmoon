@@ -180,7 +180,20 @@ pub fn NovaCompiler::compile_entry(
       image.functions[0].identity.function_index == index else {
       raise LoweringFailed(index, "unexpected tier-up image")
     }
-    (image.functions[0], image.manifest)
+    let function = image.functions[0]
+    let code = if osr_ordinal != 0 {
+      let bytes = self.context.osr_code(
+        index,
+        function.identity.signature,
+        function.code[:],
+      ) catch {
+        e => raise LoweringFailed(index, e.to_string())
+      }
+      { ..function, entry_offset: function.code.length(), code: bytes, }
+    } else {
+      function
+    }
+    (code, image.manifest)
   } else {
     (self.compile_function(index, budget~, mutable_callee~), manifest)
   }
