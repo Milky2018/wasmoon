@@ -285,8 +285,7 @@ pub fn Context::compile_function(
     cache.leave(plan)
   }
   c.emit_osr()
-  let (obj, bytes) = out.finish((cache.peak * 8 + 15) / 16 * 16)
-  (obj, bytes)
+  out.finish(cache.peak)
 }
 
 ///|

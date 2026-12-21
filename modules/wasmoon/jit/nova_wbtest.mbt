@@ -168,10 +168,18 @@ test "Nova preserves lazy compilation errors after a suspended host call" {
 }
 
 ///|
-test "Nova fibers preserve compiler diagnostics across successive calls" {
-  let jm = lazy_module(
-    "(module (func call 2 unreachable) (func unreachable) (func (result \{"i64 ".repeat(4112)}) unreachable))",
+fn nova_diagnostic_module() -> JITModule raise Error {
+  lazy_module(
+    (
+      #|(module (func call $large unreachable) (func unreachable)
+      $|  (func $large (result \{"i64 ".repeat(4112)}) unreachable))
+    ),
   )
+}
+
+///|
+test "Nova fibers preserve compiler diagnostics across successive calls" {
+  let jm = nova_diagnostic_module()
   defer jm.close()
   for i in [1, 0, 1] {
     try jm.start_continuation_call(jm.get_func(i).unwrap(), []) catch {
@@ -438,9 +446,7 @@ test "Nova handles target and budget offsets beyond the AArch64 load immediate" 
 
 ///|
 test "Nova standalone calls distinguish compilation failures from guest traps" {
-  let jm = lazy_module(
-    "(module (func call 2 unreachable) (func unreachable) (func (result \{"i64 ".repeat(4112)}) unreachable))",
-  )
+  let jm = nova_diagnostic_module()
   defer jm.close()
   for i in 0..<2 {
     try jm.call_with_context(jm.get_func(i).unwrap(), []) catch {

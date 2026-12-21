@@ -68,12 +68,24 @@ fn Asm::adjust(self : Asm, bytes : Int32, subtract : Bool) -> Unit {
 }
 
 ///|
+/// Return the aligned allocation and the total including saved registers.
+fn frame_sizes(slots : Int32, arm~ : Bool) -> (Int32, Int32) raise CompileError {
+  let bytes = (slots.to_int64() * 8L + 15L) / 16L * 16L
+  let total = bytes + (if arm { 16L } else { 8L })
+  guard total <= @types.I32_MAX.to_int64() else {
+    raise CompileError("frame too large")
+  }
+  (bytes.to_int(), total.to_int())
+}
+
+///|
 /// The frame high water mark is known only after emission. Prepend the
 /// prologue and translate metadata offsets once. Local branches stay relative.
 fn Asm::finish(
   self : Asm,
-  bytes : Int32,
+  slots : Int32,
 ) -> (@obj.UnlinkedCodeObject, Int32) raise Error {
+  let (bytes, total) = frame_sizes(slots, arm=self.arm)
   let head = Asm::new(self.arm)
   let unwind : Array[@obj.UnwindDirective] = []
   if self.arm {
@@ -132,7 +144,7 @@ fn Asm::finish(
     unwind~,
     sources~,
   )
-  (object, bytes + (if self.arm { 16 } else { 8 }))
+  (object, total)
 }
 
 ///|
