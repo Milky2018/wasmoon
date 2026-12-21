@@ -95,6 +95,7 @@ pub fn NativeEntryTable::install(
   budget~ : Int32?,
   optimize~ : Bool,
   osr_ordinal~ : Int32 = 0,
+  cache~ : TieredCache? = None,
   code_quota~ : @jit_ffi.Quota?,
 ) -> InstalledCode raise Error {
   // OSR branches before storing the exhausted counter. Leave a nested
@@ -104,17 +105,27 @@ pub fn NativeEntryTable::install(
     self.cells[2 * index + 1] > 0L {
     self.cells[2 * index + 1] = 0L
   }
-  let artifact = compiler.compile_entry(
-    index,
-    budget~,
-    optimize~,
-    osr_ordinal~,
-    mutable_callee=Some(fn(i) {
-      i >= self.first &&
-      !(i == index && budget is None) &&
-      self.cells[2 * i + 1] >= 0L
-    }),
-  )
+  if cache is Some(c) && !physical_equal(c.compiler, compiler) {
+    fail("Tiered cache belongs to another compiler")
+  }
+  let artifact = if osr_ordinal == 0 &&
+    !optimize &&
+    cache is Some(c) &&
+    c.bodies.get(index) is Some(body) {
+    compiler.entry_from_code(c.manifest, body)
+  } else {
+    compiler.compile_entry(
+      index,
+      budget~,
+      optimize~,
+      osr_ordinal~,
+      mutable_callee=Some(fn(i) {
+        i >= self.first &&
+        !(i == index && budget is None) &&
+        self.cells[2 * i + 1] >= 0L
+      }),
+    )
+  }
   // This image is owned by the installer and never escapes to an artifact
   // client. Verify it in place. The publisher registers this body's safepoints
   // directly, so a module-sized PreparedSafepoints table would be redundant.
@@ -136,7 +147,12 @@ pub fn NativeEntryTable::install(
     },
     code_quota~,
   )
-  installer.install(loaded)
+  let image = installer.install(loaded)
+  if optimize && osr_ordinal == 0 && cache is Some(c) {
+    c.merge(artifact)
+    c.dirty = true
+  }
+  image
 }
 
 ///|

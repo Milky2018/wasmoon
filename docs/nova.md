@@ -14,8 +14,18 @@ A hit runs cached JIT code, including any local start function. An imported
 start uses the exporter's bound entry regardless of the importer's cache hit.
 On a miss, for a text module or for a start-only main module, Tiered uses
 Nova with an initial budget of 32,000,000 per function.
-Tiered leaves the cache cold on a miss. Use `--engine jit` to populate it.
+`--engine jit` populates the complete module cache.
 `--engine nova` always skips the cache.
+
+After a complete image miss, Tiered checks one `.cwasm.tiered` file per
+unchanged binary module. It verifies the image before start and installs each
+cached O2 body on its first call, resolving symbols against the new instance.
+Other functions start in Nova. When the command exits, Tiered writes one
+atomic replacement per module with new ordinary promotions, retaining the
+previously cached bodies. Concurrent writers can lose another run's additions.
+Baseline code, experimental bypasses and private OSR entries stay in memory.
+Use `-D logging` to see cache lookup and write times and the number of cached
+bodies installed. The JIT cache report still describes complete images only.
 
 The [emitter](../modules/wasmoon_compiler/nova/emit.mbt) matches every
 decoded instruction. Only experimental stack switching (`cont.new`,

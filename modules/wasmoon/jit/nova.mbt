@@ -9,6 +9,8 @@ priv struct NovaState {
   resolving : Set[Int32]
   mut standalone_error : @runtime.RuntimeError?
   mut promoted : Int32
+  mut cache : @wasmoon_jit.TieredCache?
+  mut cached : Int32
   mut experimental : Int32
 }
 
@@ -29,6 +31,8 @@ fn NovaState::new(
     resolving: Set([]),
     standalone_error: None,
     promoted: 0,
+    cache: None,
+    cached: 0,
     experimental: 0,
   }
 }
@@ -74,11 +78,28 @@ pub fn JITModule::load_nova(
 }
 
 ///|
+pub fn JITModule::open_tiered_cache(
+  self : JITModule,
+  directory : String,
+) -> @wasmoon_jit.TieredCache? {
+  guard self.nova is Some(state) && state.budget is Some(_) else { return None }
+  state.cache = @wasmoon_jit.TieredCache::open(directory, state.compiler)
+  state.cache
+}
+
+///|
+pub fn JITModule::nova_cached_count(self : JITModule) -> Int32 {
+  guard self.nova is Some(state) else { return 0 }
+  state.cached
+}
+
+///|
 pub fn JITModule::nova_counts(self : JITModule) -> (Int32, Int32) {
   guard self.nova is Some(state) else { return (0, 0) }
   (
     state.images.length() -
     state.promoted -
+    state.cached -
     state.experimental -
     state.osr.length(),
     state.promoted,
@@ -148,6 +169,7 @@ fn JITModule::publish_entry(
       budget=if optimize { None } else { state.budget },
       optimize~,
       osr_ordinal=ordinal,
+      cache=if optimize && !promote { None } else { state.cache },
       code_quota=state.resources.map(b => b.native_quota(CodeBytes)),
     )
   }
@@ -201,7 +223,10 @@ fn JITModule::publish_entry(
     state.osr[(index, ordinal)] = body.entry_address()
     return body.entry_address()
   }
-  if promote {
+  let cached = !promote && state.cache is Some(cache) && cache.contains(index)
+  if cached {
+    state.cached += 1
+  } else if promote {
     state.promoted += 1
   } else if experimental {
     state.experimental += 1
@@ -209,7 +234,7 @@ fn JITModule::publish_entry(
   state.entries.publish(
     index,
     body.entry_address(),
-    if promote || experimental {
+    if promote || experimental || cached {
       -1L
     } else {
       state.budget.unwrap_or(-1).to_int64()

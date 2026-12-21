@@ -5,6 +5,7 @@ pub struct NovaCompiler {
   priv context : @nova.Context
   priv imports : Array[@artifact.ImportIdentity]
   priv manifest : @artifact.CompatibilityManifest
+  priv has_source : Bool
   priv sources : Array[Array[@types.InstructionSource]]
   priv osr : Map[(Int32, Int32), @types.FuncType]
   priv mut frontend : (
@@ -70,7 +71,6 @@ pub fn NovaCompiler::prepare(
     signature=wasm_function_signature,
     canonical=nan_canonicalization,
   )
-  // Instance-local images never enter the persistent artifact cache.
   // WAT and rewritten modules have no source binary to hash.
   let source = source_module.unwrap_or(b"")
   let manifest = build_artifact_manifest(
@@ -84,6 +84,7 @@ pub fn NovaCompiler::prepare(
     context,
     imports,
     manifest,
+    has_source: source_module is Some(_),
     sources: instruction_sources,
     frontend: None,
     osr: {},
@@ -128,6 +129,32 @@ pub fn NovaCompiler::entry_image(self : NovaCompiler) -> @artifact.Artifact {
 }
 
 ///|
+/// Only an unchanged binary identifies reusable, ordinary O2 entries.
+pub fn NovaCompiler::promotion_manifest(
+  self : NovaCompiler,
+) -> @artifact.CompatibilityManifest? {
+  guard self.has_source else { return None }
+  Some(self.entry_manifest(true))
+}
+
+///|
+fn NovaCompiler::entry_manifest(
+  self : NovaCompiler,
+  optimize : Bool,
+) -> @artifact.CompatibilityManifest {
+  let policy = {
+    ..self.manifest.policy,
+    call_binding: StableEntry,
+    optimization_level: if optimize {
+      O2
+    } else {
+      O0
+    },
+  }
+  { ..self.manifest, policy, required_cpu_features: [], }
+}
+
+///|
 /// Produce a transient single-body image. A mutable callee uses its instance
 /// slot. Final callees keep symbolic relocations for the native linker.
 pub fn NovaCompiler::compile_entry(
@@ -142,15 +169,14 @@ pub fn NovaCompiler::compile_entry(
   guard body_index >= 0 && body_index < self.context.module_.codes.length() else {
     raise LoweringFailed(index, "expected a defined Nova function")
   }
-  let policy = { ..self.manifest.policy, call_binding: StableEntry, }
-  let manifest = { ..self.manifest, policy, }
+  let manifest = self.entry_manifest(optimize)
   if osr_ordinal != 0 && (!optimize || !self.osr.contains((index, osr_ordinal))) {
     raise LoweringFailed(index, "invalid Nova OSR entry")
   }
   let (code, manifest) = if optimize {
     let plan : CompilationPlan = {
       code: self.context.module_,
-      manifest: { ..manifest, policy: { ..policy, optimization_level: O2, }, },
+      manifest,
       opt_level: 2,
       actual_memory_max: None,
       subtype_reason: Some("tiered"),
@@ -197,6 +223,17 @@ pub fn NovaCompiler::compile_entry(
   } else {
     (self.compile_function(index, budget~, mutable_callee~), manifest)
   }
+  self.entry_from_code(manifest, code)
+}
+
+///|
+/// Rebuild the symbolic dependencies of one body before instance binding.
+pub fn NovaCompiler::entry_from_code(
+  self : NovaCompiler,
+  manifest : @artifact.CompatibilityManifest,
+  code : @artifact.FunctionCode,
+) -> @artifact.Artifact raise JITCompileError {
+  let index = code.identity.function_index
   let imports = []
   let seen = Set([index])
   for r in code.relocations {
@@ -205,18 +242,20 @@ pub fn NovaCompiler::compile_entry(
       External(s) => s.name
       _ => continue
     }
-    if name.strip_prefix("wasm.func.") is Some(suffix) &&
-      (Some(@string.parse_int(suffix, radix=10)) catch { _ => None }) is Some(i) &&
+    if @artifact.parse_default_wasm_func_symbol(name) is Some(i) &&
       seen.insert_and_check(i) {
       if i < self.imports.length() {
         imports.push(self.imports[i])
       } else {
+        guard self.context.signatures.get(i) is Some(signature) else {
+          raise LoweringFailed(index, "invalid Nova call target")
+        }
         imports.push({
           function_index: i,
           module_name: "nova",
           function_name: name,
           symbol: ExternalSymbol(name),
-          signature: self.context.signatures[i],
+          signature,
         })
       }
     }

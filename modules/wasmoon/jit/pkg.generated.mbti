@@ -115,9 +115,11 @@ pub fn JITModule::init_shared_tables(Self, Array[@ffi.JITTable?], Array[(Int32, 
 pub fn JITModule::load_artifact(@wasmoon_jit.LoadedArtifact, Array[(Array[@types.ValueType], Array[@types.ValueType])], function_names? : Array[String], name_resolver? : ((Int32) -> String?)?, readonly_signatures? : FixedArray[@types.FuncType]?, callable_mask? : ReadOnlyArray[Bool]?, debug_db? : @wasmoon_compiler.JITDebugDB?, resource_budget? : @runtime.ResourceBudget?, entry_cache? : @wasmoon_jit.EntryTrampolineCache) -> Self raise JITModuleLoadError
 pub fn JITModule::load_nova(@wasmoon_compiler.NovaCompiler, Array[(Array[@types.ValueType], Array[@types.ValueType])], (@artifact.ImportIdentity) -> @wasmoon_jit.ImportFunctionResolution, function_names? : Array[String], resource_budget? : @runtime.ResourceBudget?, budget? : Int32?) -> Self raise
 pub fn JITModule::load_with_import_resolver(@wasmoon_jit.LoadedArtifact, Array[(Array[@types.ValueType], Array[@types.ValueType])], (@artifact.ImportIdentity) -> @wasmoon_jit.ImportFunctionResolution, start? : Int32?, function_names? : Array[String], name_resolver? : ((Int32) -> String?)?, readonly_signatures? : FixedArray[@types.FuncType]?, callable_mask? : ReadOnlyArray[Bool]?, debug_db? : @wasmoon_compiler.JITDebugDB?, resource_budget? : @runtime.ResourceBudget?, entry_cache? : @wasmoon_jit.EntryTrampolineCache) -> Self raise JITModuleLoadError
+pub fn JITModule::nova_cached_count(Self) -> Int32
 pub fn JITModule::nova_counts(Self) -> (Int32, Int32)
 pub fn JITModule::nova_experimental_count(Self) -> Int32
 pub fn JITModule::nova_osr_count(Self) -> Int32
+pub fn JITModule::open_tiered_cache(Self, String) -> @wasmoon_jit.TieredCache?
 pub fn JITModule::own_store_registration(Self, @runtime.Store, @runtime.StoreFuncrefRegistration) -> Unit
 pub fn JITModule::prepare_continuations(Self, Array[@types.SubType], @execution.NativeExecutionState) -> Unit raise JITTrap
 pub fn JITModule::prepare_gc_environment(Self, ArrayView[@types.SubType], ArrayView[Int32], ArrayView[Int32]) -> @wasmoon_jit.PreparedGCEnvironment raise @wasmoon_jit.GCSetupError

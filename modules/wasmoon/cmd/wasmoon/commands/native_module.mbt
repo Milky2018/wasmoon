@@ -58,12 +58,9 @@ async fn bind_cached_jit(
   store : @runtime.Store,
   source : Bytes?,
   options : RunOptions,
+  directory : String,
   entry~ : Int32?,
 ) -> @core_jit.JITModuleContext? raise @runtime.RuntimeError {
-  guard options.explore_output is None &&
-    run_cache_directory(source, options.dump_on_trap) is Some(directory) else {
-    return None
-  }
   let preload = entry is None
   let input = match
     prepare_native_module(
