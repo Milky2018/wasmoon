@@ -112,4 +112,4 @@ pub fn translate_function_body(
 }
 
 ///|
-pub using @ir {independent_scalar_body}
+pub using @ir {independent_scalar_body, scalar_callee_candidate}

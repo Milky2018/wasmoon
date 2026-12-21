@@ -137,6 +137,9 @@ test "Nova lazy entry and promotion" {
   assert_eq(jm.call_with_context(f, [40L]), [42L])
   assert_eq(jm.nova_counts(), (2, 0))
   assert_eq(jm.call_with_context(f, [41L]), [43L])
+  // The promoted caller inlines $add. Its standalone entry is still lazy.
+  assert_eq(jm.nova_counts(), (2, 1))
+  assert_eq(jm.call_with_context(jm.get_func(0).unwrap(), [41L]), [43L])
   assert_eq(jm.nova_counts(), (2, 2))
   assert_eq(jm.get_func_ptr(1), entry)
 }
@@ -215,7 +218,7 @@ test "Nova transfers the current invocation before promoting the ordinary entry"
 ///|
 test "Nova preserves direct calls for each caller and callee tier combination" {
   let wat =
-    #|(module (func $inc (param i32) (result i32) local.get 0 i32.const 1 i32.add)
+    #|(module (func $inc (param i32) (result i32) block (result i32) local.get 0 i32.const 1 i32.add end)
     #|  (func (param i32) (result i32)
     #|    local.get 0 if (result i32) local.get 0 call $inc else i32.const 0 end))
   for hot_caller in [false, true] {
@@ -244,7 +247,7 @@ test "Nova preserves direct calls for each caller and callee tier combination" {
 test "Nova direct calls bind final bodies and follow later promotions through slots" {
   for op in ["call", "return_call"] {
     let wat =
-      #|(module (func $inc (param i32) (result i32) local.get 0 i32.const 1 i32.add)
+      #|(module (func $inc (param i32) (result i32) block (result i32) local.get 0 i32.const 1 i32.add end)
       $|  (func (param i32) (result i32) local.get 0 \{op} $inc))
     let jm = lazy_module(wat, budget=Some(1))
     defer jm.close()
@@ -331,7 +334,7 @@ test "Nova preserves live optimized caller values across a nested multi-result c
 test "Nova handles target and budget offsets beyond the AArch64 load immediate" {
   let wat = "(module (func (result i32) call 4096)" +
     Array::make(4095, "(func)").join("") +
-    "(func (result i32) i32.const 42))"
+    "(func (result i32) block (result i32) i32.const 42 end))"
   let jm = lazy_module(wat, budget=Some(1))
   defer jm.close()
   let f = jm.get_func(0).unwrap()

@@ -48,6 +48,7 @@ test "promoted callers inline a folded limb product but not a changed carry" {
 
 ///|
 test "Nova preserves absolute function indices and stable call targets on both architectures" {
+  // Keep the second call out of the scalar leaf inliner on both tiers.
   let source =
     #|(module
     #| (import "env" "foo" (func $foo (param i32) (result i32)))
@@ -59,7 +60,7 @@ test "Nova preserves absolute function indices and stable call targets on both a
     #|     local.get 0 i32.const 1 i32.sub call $first call $second
     #|   end)
     #| (func $second (param i32) (result i32)
-    #|   local.get 0 i32.const 3 i32.div_s))
+    #|   block (result i32) local.get 0 i32.const 3 i32.div_s end))
   let validated = @validator.ValidatedModule::new(@core_wat.parse(source))
   for target in [NativeTarget::AArch64, X64] {
     let offsets = FixedArray::make(3, -1)
@@ -371,5 +372,51 @@ test "Nova OSR uses a private signature and original byte offsets on both target
     assert_true(osr.sources.any(s => s.source.byte_offset == Some(offset)))
     let ordinary = c.compile_entry(0, optimize=true).functions[0]
     assert_eq(ordinary.identity.signature.params, [I32])
+  }
+}
+
+///|
+test "promoted entries and OSR inline scalar leaves at absolute indices" {
+  let wat =
+    #|(module (import "env" "unused" (func))
+    #| (func (param i32) (result i32)
+    #|   loop local.get 0 call $dec local.tee 0 br_if 0 end local.get 0)
+    #| (func $dec (param i32) (result i32) local.get 0 i32.const 1 i32.sub))
+  let input = @validator.ValidatedModule::new(@core_wat.parse(wat))
+  for target in [NativeTarget::AArch64, X64] {
+    let c = NovaCompiler::prepare(input, target)
+    c.compile_entry(1, budget=Some(1)) |> ignore
+    for ordinal in [1, 0, 1] {
+      let image = c.compile_entry(1, optimize=true, osr_ordinal=ordinal)
+      assert_true(image.imports.is_empty())
+      assert_true(image.manifest.policy.call_binding is StableEntry)
+      c.compile_entry(2, optimize=true) |> ignore
+    }
+  }
+}
+
+///|
+test "OSR keeps allocating leaves out of private code even after promotion" {
+  let wat =
+    #|(module (type $box (struct (field i32)))
+    #| (func (param i32) (result (ref $box))
+    #|   loop local.get 0 i32.const 1 i32.sub local.tee 0 br_if 0 end
+    #|   local.get 0 call $new)
+    #| (func $new (param i32) (result (ref $box)) local.get 0 struct.new $box))
+  let input = @validator.ValidatedModule::new(@core_wat.parse(wat))
+  for target in [NativeTarget::AArch64, X64] {
+    let c = NovaCompiler::prepare(input, target)
+    c.compile_entry(0, budget=Some(1)) |> ignore
+    for ordinal in [0, 1, 0] {
+      let image = c.compile_entry(0, optimize=true, osr_ordinal=ordinal)
+      assert_eq(
+        image.imports.map(i => i.function_index),
+        if ordinal == 0 {
+          []
+        } else {
+          [1]
+        },
+      )
+    }
   }
 }

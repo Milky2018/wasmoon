@@ -13,6 +13,7 @@ import {
   "Milky2018/milkir",
   "Milky2018/milkir/optimize",
   "Milky2018/wasmoon_compiler/wasm_milkir",
+  "Milky2018/wasmoon_compiler/wasm_milkir/effects",
   "Milky2018/wasmoon_compiler/wasm_milkir/frontend" @wasm_frontend,
   "Milky2018/wasmoon_compiler/wasm_milkir/optimize" @wasm_optimize,
   "Milky2018/wasm_core/types",
