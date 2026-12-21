@@ -376,18 +376,41 @@ pub async fn run_with_options(
     None
   }
   let preload_contexts : Array[@core_jit.JITModuleContext] = []
-  let tiered_caches : Array[@wasmoon_jit.TieredCache] = []
+  let tiered_caches : Map[String, @wasmoon_jit.TieredCache] = Map([])
   defer @async.protect_from_cancel(() => {
-    for cache in tiered_caches {
+    for cache in tiered_caches.values() {
       let tick = @perf.tick_now()
       if report_cache_write(cache.flush()) is Some(true) && debug {
         @logger.debug("Tiered cache write: \{@perf.elapsed_us(tick)} us")
       }
     }
   })
-  defer (for i in 0..<preload_contexts.length() {
-    preload_contexts[preload_contexts.length() - 1 - i].close()
-  })
+  let mut baseline = 0
+  let mut optimized = 0
+  let mut experimental = 0
+  let mut osr = 0
+  let mut cached_bodies = 0
+  fn close_context(ctx : @core_jit.JITModuleContext) -> Unit {
+    if debug && nova is Some(_) {
+      let (compiled, promoted) = ctx.jit_module.nova_counts()
+      baseline += compiled
+      optimized += promoted
+      experimental += ctx.jit_module.nova_experimental_count()
+      osr += ctx.jit_module.nova_osr_count()
+      cached_bodies += ctx.jit_module.nova_cached_count()
+    }
+    ctx.close()
+  }
+  defer {
+    for i in 0..<preload_contexts.length() {
+      close_context(preload_contexts[preload_contexts.length() - 1 - i])
+    }
+    if baseline > 0 || experimental > 0 || cached_bodies > 0 {
+      @logger.debug(
+        "Nova: \{baseline} baseline, \{optimized} promoted, \{experimental} experimental, \{osr} OSR, \{cached_bodies} cached",
+      )
+    }
+  }
   let func_name = invoke.unwrap_or("_start")
   let entry = find_exported_func_idx(mod_, func_name)
   async fn instantiate(
@@ -440,14 +463,11 @@ pub async fn run_with_options(
           budget=if mode is Tiered { Some(32_000_000) } else { None },
         )
       }
-      errdefer ctx.close()
+      errdefer close_context(ctx)
       if cached is None && cache_dir is Some(directory) {
         let tick = @perf.tick_now()
-        if ctx.jit_module.open_tiered_cache(directory) is Some(cache) {
-          tiered_caches.push(cache)
-          if debug {
-            @logger.debug("Tiered cache lookup: \{@perf.elapsed_us(tick)} us")
-          }
+        if ctx.jit_module.open_tiered_cache(directory, tiered_caches) && debug {
+          @logger.debug("Tiered cache lookup: \{@perf.elapsed_us(tick)} us")
         }
       }
       if !preload && mode is Tiered {
@@ -549,15 +569,6 @@ pub async fn run_with_options(
           )
           return 1
         }
-      }
-      let (baseline, optimized) = ctx.jit_module.nova_counts()
-      let experimental = ctx.jit_module.nova_experimental_count()
-      let osr = ctx.jit_module.nova_osr_count()
-      let cached = ctx.jit_module.nova_cached_count()
-      if baseline > 0 || experimental > 0 || cached > 0 {
-        @logger.debug(
-          "Nova: \{baseline} baseline, \{optimized} promoted, \{experimental} experimental, \{osr} OSR, \{cached} cached",
-        )
       }
       if !results.is_empty() {
         println(results.map(format_value).join(" "))

@@ -164,7 +164,8 @@ async fn main {
   @fs.write_text(hot + ".wat", (
     #|(module (global $g (mut i32) (i32.const 0))
     #|  (func $inc global.get $g i32.const 1 i32.add global.set $g)
-    #|  (func $caller (export "once") (result i32) call $inc global.get $g)
+    #|  (func $caller (export "once") (param i32) (result i32)
+    #|    local.get 0 if call $inc end global.get $g)
     #|  (func (export "spin") (local $n i32)
     #|    (loop $l local.get $n i32.const 1 i32.add local.tee $n
     #|      i32.const 2000000 i32.lt_u br_if $l))
@@ -175,7 +176,7 @@ async fn main {
     #|      i32.const 100000 i32.lt_u br_if $l))
     #|  (func (export "_start") (result i32) (local $n i32)
     #|    (loop $l
-    #|      call $inc call $inc call $caller drop
+    #|      call $inc call $inc i32.const 1 call $caller drop
     #|      local.get $n i32.const 1 i32.add local.tee $n
     #|      i32.const 100000 i32.lt_u br_if $l)
     #|    global.get $g))
@@ -198,10 +199,33 @@ async fn main {
   ignore(check([..hot_args, "--invoke", "extra"], 0, stdout="7\n", env=tiered_env, err_has=[
     "0 baseline", "1 cached",
   ]))
-  let once = [..hot_args, "--invoke", "once"]
+  // The direct callee must be installed for linking even on the untaken arm.
+  let caller = [..hot_args, "--invoke", "once", "--arg"]
+  ignore(check([..caller, "0"], 0, stdout="0\n", env=tiered_env, err_has=["2 cached"]))
+  let once = [..caller, "1"]
   ignore(check(once, 0, stdout="1\n", env=tiered_env, err_has=["0 baseline", "2 cached"]))
   @fs.write_text(tiered_cache + "/" + file, "invalid")
   ignore(check(once, 0, stdout="1\n", env=tiered_env, err_has=["2 baseline"]))
+  // Two independent instances of the same binary promote different bodies.
+  // Keep both in one cache and count preload hits even on WASI exit.
+  let aliases = tmp + "/aliases.wat"
+  @fs.write_text(aliases, (
+    #|(module
+    #|  (import "first" "once" (func $a (param i32) (result i32)))
+    #|  (import "second" "extra" (func $b (result i32)))
+    #|  (import "wasi_snapshot_preview1" "proc_exit" (func $exit (param i32)))
+    #|  (func (export "_start") (local $n i32)
+    #|    (loop $l i32.const 0 call $a drop call $b drop
+    #|      local.get $n i32.const 1 i32.add local.tee $n
+    #|      i32.const 80000 i32.lt_u br_if $l)
+    #|    i32.const 0 call $exit))
+  ))
+  let alias_args = [
+    "run", "-D", "logging", "--engine", "tiered", "--preload", "first=" + hot,
+    "--preload", "second=" + hot, aliases,
+  ]
+  ignore(check(alias_args, 0, env=tiered_env, err_has=["2 promoted", "Tiered cache write"]))
+  ignore(check(alias_args, 0, env=tiered_env, err_has=["0 promoted", "2 cached"]))
   let named = [tiered, "--invoke", "run"]
   ignore(check(["run", "--engine", "jit", ..named], 0, stdout="42\n", env=tiered_env))
   ignore(check(["run", "--engine", "tiered", ..named], 0, stdout="42\n", env=tiered_env))

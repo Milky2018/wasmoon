@@ -604,9 +604,9 @@ pub fn RuntimeSymbolResolver::with_wasmoon_runtime_symbols() -> Self
 pub struct TieredCache {
   // private fields
 }
-pub fn TieredCache::contains(Self, Int32) -> Bool
 pub async fn TieredCache::flush(Self) -> Result[Unit, String]? noraise
-pub fn TieredCache::open(String, @wasmoon_compiler.NovaCompiler) -> Self?
+pub fn TieredCache::install_cached(Self, NativeEntryTable, Int32, code_quota~ : @ffi.Quota?, (Int32, @installer.InstalledCode) -> Int64 raise) -> Int64? raise
+pub fn TieredCache::open(String, @wasmoon_compiler.NovaCompiler, Map[String, Self]) -> Self?
 
 pub struct TrapDetails {
   signal : Int32

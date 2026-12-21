@@ -81,10 +81,17 @@ pub fn JITModule::load_nova(
 pub fn JITModule::open_tiered_cache(
   self : JITModule,
   directory : String,
-) -> @wasmoon_jit.TieredCache? {
-  guard self.nova is Some(state) && state.budget is Some(_) else { return None }
-  state.cache = @wasmoon_jit.TieredCache::open(directory, state.compiler)
-  state.cache
+  caches : Map[String, @wasmoon_jit.TieredCache],
+) -> Bool {
+  guard self.nova is Some(state) && state.budget is Some(_) else {
+    return false
+  }
+  state.cache = @wasmoon_jit.TieredCache::open(
+    directory,
+    state.compiler,
+    caches,
+  )
+  state.cache is Some(_)
 }
 
 ///|
@@ -158,9 +165,18 @@ fn JITModule::publish_entry(
   index : Int32,
   ordinal : Int32,
 ) -> Int64 raise Error {
-  guard self.context is Some(context) &&
-    state.entries.has_body(index) is Some(promote) else {
+  guard state.entries.has_body(index) is Some(promote) else {
     fail("invalid Nova function index")
+  }
+  let code_quota = state.resources.map(b => b.native_quota(CodeBytes))
+  if !promote &&
+    ordinal == 0 &&
+    state.cache is Some(cache) &&
+    cache.install_cached(state.entries, index, code_quota~, (i, image) => {
+      self.publish_body(state, i, image, Cached)
+    })
+    is Some(entry) {
+    return entry
   }
   fn install(optimize : Bool) -> @wasmoon_jit.InstalledCode raise Error {
     state.entries.install(
@@ -169,23 +185,52 @@ fn JITModule::publish_entry(
       budget=if optimize { None } else { state.budget },
       optimize~,
       osr_ordinal=ordinal,
-      cache=if optimize && !promote { None } else { state.cache },
-      code_quota=state.resources.map(b => b.native_quota(CodeBytes)),
+      cache=if promote { state.cache } else { None },
+      code_quota~,
     )
   }
   // Only stack switching may skip the first tier. Never retry ordinary
   // compilation, linking or quota failures with a different compiler.
-  let (image, experimental) = (install(promote), false) catch {
+  let image = install(promote) catch {
     @compiler.JITCompileError::NovaExperimental(_, _) if !promote &&
-      state.budget is Some(_) => (install(true), true)
+      state.budget is Some(_) =>
+      return self.publish_body(state, index, install(true), Experimental)
     e => raise e
   }
+  let kind : NovaBodyKind = if ordinal != 0 {
+    Osr(ordinal)
+  } else if promote {
+    Promoted
+  } else {
+    Baseline
+  }
+  self.publish_body(state, index, image, kind)
+}
+
+///|
+priv enum NovaBodyKind {
+  Baseline
+  Promoted
+  Experimental
+  Cached
+  Osr(Int32)
+}
+
+///|
+fn JITModule::publish_body(
+  self : JITModule,
+  state : NovaState,
+  index : Int32,
+  image : @wasmoon_jit.InstalledCode,
+  kind : NovaBodyKind,
+) -> Int64 raise Error {
   errdefer image.release()
+  guard self.context is Some(context) else { fail("missing Nova context") }
   let body = image.functions()[0]
   let sources = body.sources()
   // OSR continuations cannot allocate guest objects. Their private code
   // must not overwrite the ordinary entry's allocation stack maps.
-  guard ordinal != 0 ||
+  guard kind is Osr(_) ||
     context.ctx.register_safepoints(index, body.safepoints()) else {
     fail("Nova safepoint registration failed")
   }
@@ -203,7 +248,7 @@ fn JITModule::publish_entry(
     func_idx: index,
   })
   self.cached_code_ranges = None
-  if ordinal == 0 && self.func_store.get(index) is Some(current) {
+  if !(kind is Osr(_)) && self.func_store.get(index) is Some(current) {
     self.func_store.overrides[index] = {
       ..current,
       code_size: body.code_size(),
@@ -219,25 +264,23 @@ fn JITModule::publish_entry(
   if self.trap_code is Some(code) {
     code.set_ranges(ranges)
   }
-  if ordinal != 0 {
-    state.osr[(index, ordinal)] = body.entry_address()
-    return body.entry_address()
-  }
-  let cached = !promote && state.cache is Some(cache) && cache.contains(index)
-  if cached {
-    state.cached += 1
-  } else if promote {
-    state.promoted += 1
-  } else if experimental {
-    state.experimental += 1
+  match kind {
+    Osr(ordinal) => {
+      state.osr[(index, ordinal)] = body.entry_address()
+      return body.entry_address()
+    }
+    Cached => state.cached += 1
+    Promoted => state.promoted += 1
+    Experimental => state.experimental += 1
+    Baseline => ()
   }
   state.entries.publish(
     index,
     body.entry_address(),
-    if promote || experimental || cached {
-      -1L
-    } else {
+    if kind is Baseline {
       state.budget.unwrap_or(-1).to_int64()
+    } else {
+      -1L
     },
   )
   body.entry_address()

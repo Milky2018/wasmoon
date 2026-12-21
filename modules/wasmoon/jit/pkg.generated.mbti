@@ -119,7 +119,7 @@ pub fn JITModule::nova_cached_count(Self) -> Int32
 pub fn JITModule::nova_counts(Self) -> (Int32, Int32)
 pub fn JITModule::nova_experimental_count(Self) -> Int32
 pub fn JITModule::nova_osr_count(Self) -> Int32
-pub fn JITModule::open_tiered_cache(Self, String) -> @wasmoon_jit.TieredCache?
+pub fn JITModule::open_tiered_cache(Self, String, Map[String, @wasmoon_jit.TieredCache]) -> Bool
 pub fn JITModule::own_store_registration(Self, @runtime.Store, @runtime.StoreFuncrefRegistration) -> Unit
 pub fn JITModule::prepare_continuations(Self, Array[@types.SubType], @execution.NativeExecutionState) -> Unit raise JITTrap
 pub fn JITModule::prepare_gc_environment(Self, ArrayView[@types.SubType], ArrayView[Int32], ArrayView[Int32]) -> @wasmoon_jit.PreparedGCEnvironment raise @wasmoon_jit.GCSetupError

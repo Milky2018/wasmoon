@@ -18,14 +18,21 @@ Nova with an initial budget of 32,000,000 per function.
 `--engine nova` always skips the cache.
 
 After a complete image miss, Tiered checks one `.cwasm.tiered` file per
-unchanged binary module. It verifies the image before start and installs each
-cached O2 body on its first call, resolving symbols against the new instance.
-Other functions start in Nova. When the command exits, Tiered writes one
-atomic replacement per module with new ordinary promotions, retaining the
-previously cached bodies. Concurrent writers can lose another run's additions.
+unchanged binary module and verifies the image before start. On the first
+call to a cached O2 body, Tiered installs its cached direct dependencies
+before linking the caller. This can install a callee on an untaken branch.
+An edge that closes a cycle uses the instance's stable entry. Other functions
+start in Nova.
+
+Instances with the same cache path share the unlinked bodies within a command.
+Each instance resolves symbols against its own targets. When a command adds
+ordinary promotions, Tiered writes the combined set of old and new bodies
+once per affected path at exit. Each replacement is atomic, but concurrent
+processes can overwrite each other's additions.
 Baseline code, experimental bypasses and private OSR entries stay in memory.
-Use `-D logging` to see cache lookup and write times and the number of cached
-bodies installed. The JIT cache report still describes complete images only.
+Use `-D logging` to see lookup and write times. The Nova counters include
+all preloads and the main module, including runs that call WASI `proc_exit`.
+The JIT cache report still describes complete images only.
 
 The [emitter](../modules/wasmoon_compiler/nova/emit.mbt) matches every
 decoded instruction. Only experimental stack switching (`cont.new`,
@@ -49,7 +56,8 @@ resumable calls preserve compilation diagnostics and `JITResourceLimit(CodeBytes
 | When | Action |
 | --- | --- |
 | Before start | Install the entry table inside the [instantiation transaction](../modules/wasmoon/executor/instantiate.mbt). |
-| First call | Resolve the function, compile only its body with Nova, publish Tier 0 code and enter it. |
+| First call with a cached promotion | Install cached direct dependencies, publish the O2 entry and enter it. |
+| First call without a cached promotion | Compile only the requested body with Nova, publish Tier 0 code and enter it. |
 | Baseline execution | Debit the function's budget on returns, tail calls and taken loop backedges. |
 | Exhausted budget on an eligible backedge | Transfer the current invocation to a private Tier 1 loop continuation. |
 | First ordinary call after exhaustion | Compile the complete function through MilkIR and publish its Tier 1 entry. |

@@ -105,35 +105,38 @@ pub fn NativeEntryTable::install(
     self.cells[2 * index + 1] > 0L {
     self.cells[2 * index + 1] = 0L
   }
-  if cache is Some(c) && !physical_equal(c.compiler, compiler) {
-    fail("Tiered cache belongs to another compiler")
+  let artifact = compiler.compile_entry(
+    index,
+    budget~,
+    optimize~,
+    osr_ordinal~,
+    mutable_callee=Some(fn(i) {
+      i >= self.first &&
+      !(i == index && budget is None) &&
+      self.cells[2 * i + 1] >= 0L
+    }),
+  )
+  let image = self.install_image(artifact, code_quota~)
+  errdefer image.release()
+  if optimize && osr_ordinal == 0 && cache is Some(c) {
+    c.record(compiler, artifact)
   }
-  let artifact = if osr_ordinal == 0 &&
-    !optimize &&
-    cache is Some(c) &&
-    c.bodies.get(index) is Some(body) {
-    compiler.entry_from_code(c.manifest, body)
-  } else {
-    compiler.compile_entry(
-      index,
-      budget~,
-      optimize~,
-      osr_ordinal~,
-      mutable_callee=Some(fn(i) {
-        i >= self.first &&
-        !(i == index && budget is None) &&
-        self.cells[2 * i + 1] >= 0L
-      }),
-    )
-  }
+  image
+}
+
+///|
+fn NativeEntryTable::install_image(
+  self : NativeEntryTable,
+  artifact : @artifact.Artifact,
+  code_quota~ : @jit_ffi.Quota?,
+) -> InstalledCode raise Error {
   // This image is owned by the installer and never escapes to an artifact
   // client. Verify it in place. The publisher registers this body's safepoints
   // directly, so a module-sized PreparedSafepoints table would be redundant.
   let compatibility = jit_artifact_compatibility(artifact.manifest)
   compatibility.runtime_symbols.push(ExternalSymbol("nova.bridge"))
   let loaded = @artifact_loader.verify_artifact(artifact, compatibility)
-  // Only imports and final bodies have symbolic edges. Mutable callees
-  // use slots, so no cached binding can go stale after a promotion.
+  // Symbolic edges bind to this instance's current targets.
   let runtime = self.runtime
   for imp in artifact.imports {
     runtime.add_symbol(imp.symbol.name, self.targets[imp.function_index])
@@ -147,12 +150,7 @@ pub fn NativeEntryTable::install(
     },
     code_quota~,
   )
-  let image = installer.install(loaded)
-  if optimize && osr_ordinal == 0 && cache is Some(c) {
-    c.merge(artifact)
-    c.dirty = true
-  }
-  image
+  installer.install(loaded)
 }
 
 ///|
