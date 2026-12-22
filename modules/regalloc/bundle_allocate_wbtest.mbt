@@ -1518,7 +1518,8 @@ test "consecutive borrows save a live register once until its next read" {
     clobbers: [[], [], [], [], [], [], []],
     operands: [
       [Operand::def(a).with_constraint(FixedReg(reg))],
-      [def(1)],
+      // The early input and late output borrow the same live register.
+      [Operand::use_reg({ id: 3, class: Int, }), def(1)],
       [def(2)],
       [def(3)],
       [read, def(4)],
