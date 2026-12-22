@@ -251,6 +251,7 @@ fn unroll_readonly_fast_path(
     apply_full_unroll(f, {
       preheader: dispatch,
       header,
+      exit: Jump(exit, exit_args),
       latch,
       header_params: header.params.map(p => p.0),
       initial_args: initial,
@@ -259,10 +260,6 @@ fn unroll_readonly_fast_path(
       trip_count: trips,
     })
     |> ignore
-    header.set_terminator(
-      Jump(exit, exit_args),
-      metadata=header.terminator_metadata(),
-    )
     eliminate_unreachable_code(f) |> ignore
   }
 }

@@ -154,9 +154,7 @@ test "short loop hoists invariant arithmetic and keeps a potentially trapping di
   builder.switch_to_block(exit)
   builder.return_([])
   let func = builder.finalize()
-  assert_true(
-    hoist_single_block_arithmetic(func, FunctionAnalysis::build(func)),
-  )
+  assert_true(hoist_short_loop_invariants(func, FunctionAnalysis::build(func)))
   assert_true(
     entry.instruction_ids().contains(func.defining_inst(invariant).unwrap().id),
   )

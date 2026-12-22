@@ -17,6 +17,7 @@ const I32_SIGNED_MAX : Int64 = 2147483647L
 priv struct CountedLoopPlan {
   preheader : @milkir.Block
   header : @milkir.Block
+  exit : @milkir.Terminator
   latch : @milkir.Block
   header_params : Array[@milkir.Value]
   initial_args : Array[@milkir.Value]
@@ -333,7 +334,7 @@ fn checked_counted_trip_count(
 ///|
 fn analyze_counted_loop(
   func : @milkir.Function,
-  cfg : @milkir.CFG,
+  analysis : FunctionAnalysis,
   loop_ : @milkir.Loop,
   max_trip_count : Int32,
   definitions~ : Array[Int32] = loop_definition_blocks(func),
@@ -341,21 +342,16 @@ fn analyze_counted_loop(
   if loop_.back_edges.length() != 1 {
     return Skip("loop must have one back edge")
   }
-  let header = match find_unroll_block(func, loop_.header) {
-    Some(block) => block
-    None => return Skip("missing loop header")
-  }
+  let block_idx = analysis.block_idx
+  let header = func.blocks[block_idx[loop_.header]]
   if header.params.is_empty() {
     return Skip("loop header must have an induction block parameter")
   }
-  let preheader_id = match cfg.get_loop_preheader(loop_) {
+  let preheader_id = match analysis.cfg.get_loop_preheader(loop_) {
     Some(block_id) => block_id
     None => return Skip("loop must have one preheader")
   }
-  let preheader = match find_unroll_block(func, preheader_id) {
-    Some(block) => block
-    None => return Skip("missing loop preheader")
-  }
+  let preheader = func.blocks[block_idx[preheader_id]]
   let initial_args = match preheader.terminator {
     Some(Jump(target, args)) =>
       if target == header.id && args.length() == header.params.length() {
@@ -400,10 +396,7 @@ fn analyze_counted_loop(
   if !loop_.contains(body_id) || loop_.contains(exit_id) {
     return Skip("header must have one loop edge and one exit edge")
   }
-  let exit = match find_unroll_block(func, exit_id) {
-    Some(block) => block
-    None => return Skip("missing loop exit")
-  }
+  let exit = func.blocks[block_idx[exit_id]]
   if !body_args.is_empty() {
     return Skip("loop body branch arguments are unsupported")
   }
@@ -480,15 +473,9 @@ fn analyze_counted_loop(
       return Skip("preheader argument types must match the loop header")
     }
   }
-  let body = match find_unroll_block(func, body_id) {
-    Some(block) => block
-    None => return Skip("missing loop body")
-  }
+  let body = func.blocks[block_idx[body_id]]
   let (latch_id, _) = loop_.back_edges[0]
-  let latch = match find_unroll_block(func, latch_id) {
-    Some(block) => block
-    None => return Skip("missing loop latch")
-  }
+  let latch = func.blocks[block_idx[latch_id]]
   let iteration_blocks : Array[@milkir.Block] = []
   if body.id == latch.id {
     if loop_.blocks.length() != 2 {
@@ -642,6 +629,7 @@ fn analyze_counted_loop(
   Apply({
     preheader,
     header,
+    exit: Jump(exit_id, exit_args),
     latch,
     header_params,
     initial_args,
@@ -728,6 +716,11 @@ fn apply_full_unroll(func : @milkir.Function, plan : CountedLoopPlan) -> Bool {
     )
   }
   plan.preheader.set_terminator(Jump(plan.header.id, current_args))
+  // Keep the final header's SSA definitions live for direct uses at the exit.
+  plan.header.set_terminator(
+    plan.exit,
+    metadata=plan.header.terminator_metadata(),
+  )
   true
 }
 
@@ -778,26 +771,20 @@ fn factor_two_growth(plan : CountedLoopPlan, instructions : Int32) -> Int64 {
 ///|
 fn unroll_counted_loops(
   func : @milkir.Function,
-  analysis~ : (@milkir.CFG, Array[@milkir.Loop], Array[Int32])? = None,
+  analysis~ : FunctionAnalysis = FunctionAnalysis::build(func),
 ) -> OptResult {
   let result = OptResult()
-  let (cfg, loops, definitions) = match analysis {
-    Some(facts) => facts
-    None => {
-      let cfg = @milkir.CFG::build(func)
-      let loops = cfg.find_loops()
-      if loops.is_empty() {
-        return result
-      }
-      (cfg, loops, loop_definition_blocks(func))
-    }
+  let loops = analysis.natural_loops()
+  if loops.is_empty() {
+    return result
   }
+  let definitions = loop_definition_blocks(func)
   let plans : Array[CountedLoopPlan] = []
   for loop_ in loops {
     match
       analyze_counted_loop(
         func,
-        cfg,
+        analysis,
         loop_,
         MAX_FACTOR_TWO_TRIP_COUNT,
         definitions~,
@@ -808,13 +795,16 @@ fn unroll_counted_loops(
       Skip(reason) => reason |> ignore
     }
   }
+  let mut remove_unreachable = false
   for plan in plans {
     let instruction_count = unroll_transition_instructions(func, plan).length()
     let full_growth = instruction_count.to_int64() * plan.trip_count.to_int64()
     let factor_growth = factor_two_growth(plan, instruction_count)
     let changed = if plan.trip_count <= MAX_FULL_UNROLL_TRIP_COUNT &&
       full_growth <= MAX_FULL_UNROLL_CLONED_INSTRUCTIONS.to_int64() {
-      apply_full_unroll(func, plan)
+      let changed = apply_full_unroll(func, plan)
+      remove_unreachable = remove_unreachable || changed
+      changed
     } else if factor_growth <= MAX_FULL_UNROLL_CLONED_INSTRUCTIONS.to_int64() {
       apply_factor_two_unroll(func, plan)
     } else {
@@ -823,6 +813,9 @@ fn unroll_counted_loops(
     if changed {
       result.mark_changed()
     }
+  }
+  if remove_unreachable {
+    eliminate_unreachable_code(func) |> ignore
   }
   result
 }

@@ -50,7 +50,7 @@ fn short_loop_effect_flags(
 /// The default JIT visits short 1-block and 2-block natural loops once. Pure
 /// arithmetic and stable context fields can run in the unique entry predecessor
 /// without full memory analysis or a new CFG.
-fn hoist_single_block_arithmetic(
+fn hoist_short_loop_invariants(
   func : @milkir.Function,
   analysis : FunctionAnalysis,
 ) -> Bool {

@@ -100,7 +100,12 @@ bounds decoding. The [native loader](../modules/wasmoon_jit/README.mbt.md#persis
 checks compatibility and metadata. Neither authenticates the producer or
 proves that arbitrary machine instructions respect the Wasm sandbox.
 
-MilkIR may unroll only canonical constant-trip natural loops after checked signed/unsigned I32 or I64 trip analysis and complete SSA/effect remapping. Unsupported shapes, dynamic bounds, possible arithmetic wraparound, and transformations beyond the code-growth budget remain unchanged.
+The initial MilkIR pipeline unrolls canonical counted loops only when checked
+signed or unsigned I32 or I64 arithmetic proves a constant trip count without
+wraparound and the copies fit the code-growth budget. It remaps SSA values and
+preserves effect order. Later, after GC memory placement, a separate pass can
+unroll a memory loop with a dynamic bound. Each copied header keeps its own
+condition so the loop can still exit on either iteration.
 
 MilkIR uses its authoritative DFG for handwritten acyclic rewrites and GVN in
 one dominator-order walk, not a separate equality-saturation graph. See the

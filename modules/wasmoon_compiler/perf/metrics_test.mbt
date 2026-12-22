@@ -19,7 +19,7 @@ test "compile metrics preserve every production phase and allocation summary" {
     @perf.export_json(),
     content=(
       #|{
-      #|  "schema_version": 7,
+      #|  "schema_version": 8,
       #|  "expected_functions": 1,
       #|  "module_compile_us": "240",
       #|  "compile_subphases": [],

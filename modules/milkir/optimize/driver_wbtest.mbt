@@ -358,7 +358,7 @@ test "optimization metrics sink receives pass events and can be cleared" {
 }
 
 ///|
-test "only the initial optimization unrolls loops before acyclic cleanup" {
+test "only the initial optimization checks loops with induction parameters for unrolling" {
   let events : Array[OptimizationPassMetric] = []
   let mut now = 0L
   install_optimization_metrics_sink(
@@ -374,6 +374,16 @@ test "only the initial optimization unrolls loops before acyclic cleanup" {
   optimize(func) |> ignore
   optimize_acyclic(func) |> ignore
   optimize_acyclic(func, memory_expansion=true) |> ignore
+  let builder = @milkir.FunctionBuilder("no_induction")
+  let condition = builder.add_param(I32)
+  let header = builder.create_block()
+  let exit = builder.create_block()
+  builder.jump(header, [])
+  builder.switch_to_block(header)
+  builder.brnz(condition, header, exit)
+  builder.switch_to_block(exit)
+  builder.return_([])
+  optimize(builder.get_function()) |> ignore
   clear_optimization_metrics_sink()
   let passes = []
   for event in events {
@@ -382,7 +392,7 @@ test "only the initial optimization unrolls loops before acyclic cleanup" {
     }
   }
   assert_eq(passes, [
-    "loop_unroll", "acyclic_optimize", "acyclic_optimize", "acyclic_optimize",
+    "loop_unroll", "acyclic_optimize", "acyclic_optimize", "acyclic_optimize", "acyclic_optimize",
   ])
   func.verify()
 }

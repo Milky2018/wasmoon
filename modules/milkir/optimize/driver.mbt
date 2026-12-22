@@ -327,16 +327,14 @@ pub fn optimize_acyclic(
 /// Run the scalar and loop pipeline once before target lowering.
 pub fn optimize(func : @milkir.Function) -> OptResult {
   let (result, analysis) = normalize_for_optimization(func)
-  if hoist_single_block_arithmetic(func, analysis) {
+  if hoist_short_loop_invariants(func, analysis) {
     result.mark_changed()
   }
-  let loops = analysis.natural_loops()
-  let unrolled = !loops.is_empty() &&
+  // A counted loop needs a header parameter for the induction value.
+  let unrolled = func.blocks.any(block => !block.params.is_empty()) &&
+    !analysis.natural_loops().is_empty() &&
     run_opt_pass(func, "loop_unroll", fn(f) {
-      unroll_counted_loops(
-        f,
-        analysis=Some((analysis.cfg, loops, loop_definition_blocks(f))),
-      )
+      unroll_counted_loops(f, analysis~)
     }).changed
   let analysis = if unrolled {
     result.mark_changed()
