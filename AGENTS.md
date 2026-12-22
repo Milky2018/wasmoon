@@ -53,7 +53,7 @@ Keep one-off performance experiments outside the repository, including their
 scripts, inputs, profiles, logs and reports. Summarize findings in the relevant
 issue or pull request.
 
-For algorithm corpus sweeps, run each workload once per engine with a fresh,
+For the Algorithm Corpus Benchmark, run each workload once per engine with a fresh,
 isolated cache. Use `--engine tiered` for Wasmoon and disable Wasmtime parallel
 compilation with `-C parallel-compilation=n`. The benchmark runner enforces
 these settings. Do not override them when comparing workloads.

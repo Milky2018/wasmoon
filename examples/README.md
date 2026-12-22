@@ -36,7 +36,9 @@ scratch=$(mktemp -d)
 
 See the [component WAST examples](component-model/README.md).
 
-### Algorithm Benchmarks
+### Algorithm Corpus Benchmark
+
+See [how to run the benchmark](../docs/compile-metrics.md#algorithm-corpus-benchmark).
 
 `examples/algorithms/` contains benchmark workloads imported from
 https://github.com/jedisct1/webassembly-benchmarks under the ISC License. See

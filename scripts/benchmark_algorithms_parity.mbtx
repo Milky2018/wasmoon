@@ -258,7 +258,7 @@ async fn main {
   let failures = []
   let gaps = []
   let md = [
-    "# Algorithms Benchmark: Wasmoon Tiered vs Wasmtime", "", "One run per engine and workload with cold, isolated caches. Wasmtime parallel compilation is disabled.",
+    "# Algorithm Corpus Benchmark", "", "Wasmoon Tiered and Wasmtime each run every workload once with a cold, isolated cache. Wasmtime parallel compilation is disabled.",
     "", "| Workload | Status | Value ratio | Wall ratio | Wasmoon complete JIT image hit | Wasmoon cache files changed | Wasmtime cache files changed |",
     "|---|---|---:|---:|---|---|---|",
   ]
