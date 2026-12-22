@@ -332,8 +332,9 @@ pub fn predicate_counted_loop_bounds(
       }) {
       continue
     }
+    // A compact header tests the same induction condition in both memory modes.
     let (condition, body_entry, loop_exit) = match
-      conditional_edges(header, readonly_lengths) {
+      conditional_edges(header, true) {
       Some((condition, yes, _, no, _)) if loop_.contains(yes) &&
         !loop_.contains(no) => (condition, yes, no)
       _ => continue

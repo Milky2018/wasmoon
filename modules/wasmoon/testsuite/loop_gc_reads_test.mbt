@@ -162,6 +162,47 @@ test "merged loop entries preserve initial values zero trips and alias writes" {
 }
 
 ///|
+test "GC array update with a compact header checks both array lengths" {
+  let source =
+    #|(module (type $a (array (mut i32)))
+    #| (func $update (param $src (ref $a)) (param $dst (ref $a)) (param $n i32)
+    #|  (local $i i32)
+    #|  loop $next
+    #|   local.get $i local.get $n i32.lt_s if
+    #|    local.get $dst local.get $i
+    #|    local.get $src local.get $i array.get $a
+    #|    local.get $dst local.get $i array.get $a i32.add array.set $a
+    #|    local.get $i i32.const 1 i32.add local.set $i br $next
+    #|   end
+    #|  end)
+    #| (func (export "test") (param $a_len i32) (param $b_len i32) (param $n i32)
+    #|  (result i32) (local $dst (ref $a))
+    #|  i32.const 2 local.get $b_len array.new $a local.set $dst
+    #|  i32.const 7 local.get $a_len array.new $a local.get $dst local.get $n call $update
+    #|  local.get $dst local.get $b_len i32.const 1 i32.sub array.get $a))
+  for
+    (src, dst, count) in [
+      (4, 4, 4),
+      (4, 5, 4),
+      (0, 1, 0),
+      (0, 1, -1),
+      (3, 4, 4),
+      (4, 3, 4),
+    ] {
+    let result = @testsuite.compare_jit_interp(source, "test", [
+      I32(src),
+      I32(dst),
+      I32(count),
+    ])
+    if count > src || count > dst {
+      assert_true(@testsuite.compare_result_errors_contain(result, "bounds"))
+    } else {
+      assert_true(@testsuite.compare_result_is_match(result))
+    }
+  }
+}
+
+///|
 test "dynamic GC loops preserve every exit and ordered array update" {
   let source =
     #|(module (type $a (array (mut i32)))
