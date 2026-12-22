@@ -27,8 +27,6 @@ pub async fn run_component_script(String, @component.ComponentErrorFormat, use_j
 
 pub async fn run_component_script_cli(String, @component.ComponentErrorFormat, use_jit? : Bool, formbt? : Bool, component_implements? : Bool, features? : @validator.WasmFeatures) -> Int32
 
-pub fn run_config(String) -> Int32
-
 pub async fn run_disasm(String) -> Int32
 
 pub async fn run_explore(String, Int32?, Array[String], html_output~ : Bool, debug~ : Bool, formbt? : Bool, target_name? : String, invoke? : String?, func_name? : String?, output? : String?, closed_store? : Bool, enable_cancellation? : Bool, nan_canonicalization? : Bool, features? : @validator.WasmFeatures, actual_memory_max? : Int32?) -> Int32

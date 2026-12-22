@@ -154,14 +154,6 @@ fn definitions(
           "Print HTTP diagnostics. Requires --run --http",
         ),
       ]
-    ("explore", "codegen") =>
-      [
-        (
-          "enable-cancellation",
-          Some(false),
-          "Emit cancellation checks (--enable-cancellation)",
-        ),
-      ]
     _ => []
   }
 }
@@ -240,7 +232,6 @@ pub fn group_help(argv : ArrayView[String], tools~ : Bool = false) -> String? {
     "-S" | "--wasi" => "wasi"
     "-W" | "--wasm" => "wasm"
     "-D" | "--debug" => "debug"
-    "-C" | "--codegen" => "codegen"
     _ => return None
   }
   let entries = definitions(command, group)
