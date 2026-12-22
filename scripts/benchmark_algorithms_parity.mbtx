@@ -190,7 +190,15 @@ async fn measure(
 fn ratio(a : Double?, b : Double?) -> Double? {
   match (a, b) {
     (Some(0), Some(0)) => Some(1)
-    (Some(x), Some(y)) => Some(x / y)
+    (Some(_), Some(0)) => None
+    (Some(x), Some(y)) => {
+      let r = x / y
+      if r.is_nan() || r.is_inf() {
+        None
+      } else {
+        Some(r)
+      }
+    }
     _ => None
   }
 }
@@ -201,7 +209,13 @@ async fn main {
     "benchmark_algorithms_parity",
     flags=[FlagArg("strict", long="strict")],
     options=[
-      OptionArg("wasmoon", long="wasmoon", default_values=["./wasmoon"]),
+      OptionArg("wasmoon", long="wasmoon", default_values=[
+        if @async.platform is Windows {
+          "./wasmoon.exe"
+        } else {
+          "./wasmoon"
+        },
+      ]),
       OptionArg("wasmtime", long="wasmtime", default_values=["wasmtime"]),
       OptionArg("dir", long="workloads-dir", default_values=[
         "examples/algorithms",
@@ -300,6 +314,10 @@ async fn main {
     } else {
       (None, None)
     }
+    let guest_values_present = a.exit_code == 0 &&
+      b.exit_code == 0 &&
+      a.parsed_value is Some(_) &&
+      b.parsed_value is Some(_)
     let status = match (value, wall) {
       (Some(v), Some(w)) if a.cache_hit == Some(false) =>
         if v > value_limit || w > wall_limit {
@@ -309,7 +327,17 @@ async fn main {
           ok += 1
           "ok"
         }
-      (Some(_), Some(_)) => {
+      (None, Some(w)) if guest_values_present && a.cache_hit == Some(false) =>
+        if w > wall_limit {
+          gaps.push(
+            "\{path}: value ratio unavailable (reference reported 0), wall ratio \{w}",
+          )
+          "perf_gap"
+        } else {
+          ok += 1
+          "ok"
+        }
+      (_, Some(_)) if guest_values_present => {
         failures.push(
           path + ": expected a complete JIT image miss in Tiered mode",
         )

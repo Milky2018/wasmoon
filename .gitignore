@@ -2,7 +2,9 @@
 .mooncakes/
 .moonagent/
 /wasmoon
+/wasmoon.exe
 /wasmoon-tools
+/wasmoon-tools.exe
 TODO.md
 _build
 tmp/

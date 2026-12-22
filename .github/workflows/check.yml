@@ -164,6 +164,8 @@ jobs:
             --filter p1_poll_oneoff_stdio --output "$RUNNER_TEMP/wasmtime-p1-smoke"
 
       - name: run WASIp1 rights and implemented-capability regressions
+        env:
+          WASMOON_TEST_REQUIRE_SYMLINKS: "1"
         run: |
           moonx scripts/run_wasmtime_p1.mbtx \
             --profile capabilities --output "$RUNNER_TEMP/wasmtime-p1-rights"
@@ -300,6 +302,14 @@ jobs:
             }
           }
 
+      - name: run Windows tiered Core WAST tests with first-backedge OSR
+        if: ${{ !cancelled() && steps.windows_build.outcome == 'success' }}
+        timeout-minutes: 10
+        env:
+          WASMOON_WAST_TIERED: "1"
+          VCODE_REGALLOC_VALIDATION: "1"
+        run: moonx scripts/run_all_wast.mbtx --dir tests/upstream/core-spec --rec --only-jit --dump-failures
+
       - name: run Windows core suites
         if: ${{ !cancelled() && steps.windows_build.outcome == 'success' }}
         run: moonx scripts/run_all_wast.mbtx --rec --dump-failures
@@ -316,6 +326,8 @@ jobs:
           exit $LASTEXITCODE
       - name: run Windows WASIp1 suites
         if: ${{ !cancelled() && steps.windows_build.outcome == 'success' }}
+        env:
+          WASMOON_TEST_REQUIRE_SYMLINKS: "1"
         run: |
           moonx scripts/run_wasmtime_p1.mbtx --filter p1_poll_oneoff_stdio --output "$env:RUNNER_TEMP/windows-p1-smoke"
           $smoke = $LASTEXITCODE
