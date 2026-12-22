@@ -353,17 +353,13 @@ fn prepare_memory_for_lowering(
   if !verify_input && !has_access && !already_prepared {
     return features
   }
-  let old_blocks = function.blocks.copy()
   let expand = has_access &&
     !already_prepared &&
     // Bound the expansion graph, not just individual rewrite work. Large
     // generated initializers keep checked helpers; expanding thousands of
     // stores would dominate cold compilation without helping a hot loop.
-    old_blocks.fold(init=0, fn(total, block) {
-      total + block.instruction_count()
-    }) <=
-    1200 &&
-    old_blocks.length() <= 2048
+    function.blocks.length() <= 2048 &&
+    @generic.instruction_count(function) <= 1200
   if expand {
     // Logical reads use the same effect/versioned GVN before their checked
     // physical expansion.

@@ -47,9 +47,6 @@ let stage_choices : Array[String] = [
 let target_choices : Array[String] = ["host", "x64", "aarch64"]
 
 ///|
-let config_action_choices : Array[String] = ["show", "path", "init"]
-
-///|
 let error_format_choices : Array[String] = ["text", "json"]
 
 ///|
@@ -338,12 +335,6 @@ fn build_command() -> @argparse.Command {
           wasm,
           debug,
           OptionArg(
-            "codegen",
-            short='C',
-            action=Append,
-            about="Code generation options (-C help)",
-          ),
-          OptionArg(
             "entry",
             about="Compile from this export and initialization roots without running",
             conflicts_with=["invoke"],
@@ -397,11 +388,6 @@ fn build_command() -> @argparse.Command {
         ],
       ),
       Command("settings", about="Display available compiler settings"),
-      Command("config", about="Manage configuration", positionals=[
-        PositionArg("action", about="Action: show, path, init", default_values=[
-          "show",
-        ]),
-      ]),
     ],
   )
 }
@@ -423,22 +409,18 @@ async fn main {
       return
     }
   }
-  guard matches.subcommand is Some((command, args)) else { return }
-  let features = resolve_options(command, args) catch {
+  guard matches.subcommand is Some((command, sub)) else { return }
+  let features = resolve_options(command, sub) catch {
     OptionError(message) => {
       @logger.error(message)
       @env.exit(2)
     }
   }
-  let uses_http = match matches.subcommand {
-    Some(("serve", _)) => true
-    Some(("component", sub)) =>
-      sub.flags.get("run") is Some(true) && sub.flags.get("http") is Some(true)
-    _ => false
-  }
-  if uses_http {
-    if matches.subcommand is Some(("component", sub)) &&
-      sub.flags.get("logging") is Some(true) {
+  let run_component = command == "component" &&
+    sub.flags.get("run") is Some(true)
+  let http_component = run_component && sub.flags.get("http") is Some(true)
+  if command == "serve" || http_component {
+    if http_component && sub.flags.get("logging") is Some(true) {
       @logger.enable_debug()
     }
     @async_native.install_event_loop() catch {
@@ -450,13 +432,9 @@ async fn main {
   }
   // The CLI owns stdin for the duration of guest execution. Embedders retain
   // shared-input behavior unless they explicitly claim exclusive consumption.
-  let exclusive_input = match matches.subcommand {
-    Some(("component", sub)) if sub.flags.get("run") is Some(true) =>
-      @host_io.claim_exclusive_input(0) == 0
-    _ => false
-  }
-  let status = match matches.subcommand {
-    Some(("serve", sub)) => {
+  let exclusive_input = run_component && @host_io.claim_exclusive_input(0) == 0
+  let status = match command {
+    "serve" => {
       let network = sub.values["network"][0]
       require_choice("--network", network, ["deny", "loopback", "all"])
       @commands.serve_http(
@@ -478,7 +456,7 @@ async fn main {
         }
       }
     }
-    Some(("run", sub)) =>
+    "run" =>
       @commands.run_with_options(
         sub.values["file"][0],
         {
@@ -508,7 +486,7 @@ async fn main {
           _ => None
         },
       )
-    Some(("test", sub)) =>
+    "test" =>
       @commands.run_testsuite(
         sub.values["file"][0],
         use_jit=!(sub.flags.get("no-jit") is Some(true)),
@@ -518,8 +496,8 @@ async fn main {
         wasmtime_validation=sub.flags.get("wasmtime-validation") is Some(true),
         nan_canonicalization=sub.flags.get("nan-canonicalization") is Some(true),
       )
-    Some(("disasm", sub)) => @commands.run_disasm(sub.values["file"][0])
-    Some(("component", sub)) => {
+    "disasm" => @commands.run_disasm(sub.values["file"][0])
+    "component" => {
       let file_path = sub.values["file"][0]
       let error_format_name = sub.values["error-format"][0]
       require_choice("--error-format", error_format_name, error_format_choices)
@@ -545,14 +523,14 @@ async fn main {
           component_implements~,
           features~,
         )
-      } else if sub.flags.get("run") is Some(true) {
+      } else if run_component {
         let network = match sub.values.get("network") {
           Some([value]) => value
           None => "deny"
           _ => abort("argparse returned multiple values for network")
         }
         require_choice("--network", network, ["deny", "loopback", "all"])
-        if sub.flags.get("http") is Some(true) {
+        if http_component {
           @commands.run_http_component_command(
             file_path,
             component_args,
@@ -593,7 +571,7 @@ async fn main {
         )
       }
     }
-    Some(("component-test", sub)) => {
+    "component-test" => {
       let error_format_name = sub.values["error-format"][0]
       require_choice("--error-format", error_format_name, error_format_choices)
       @commands.run_component_script_cli(
@@ -611,7 +589,7 @@ async fn main {
         features~,
       )
     }
-    Some(("explore", sub)) => {
+    "explore" => {
       let selector = sub.values.get("func").map(values => values[0])
       let func_idx = selector.bind(text => {
         Some(@string.parse_int(text, radix=10)) catch {
@@ -658,14 +636,8 @@ async fn main {
         features~,
       )
     }
-    Some(("settings", _)) => @commands.run_settings()
-    Some(("config", sub)) => {
-      let action = sub.values["action"][0]
-      require_choice("action", action, config_action_choices)
-      @commands.run_config(action)
-    }
-    Some((name, _)) => abort("invalid argparse matches for \{name}")
-    None => abort("argparse omitted the required subcommand")
+    "settings" => @commands.run_settings()
+    _ => abort("invalid argparse matches for \{command}")
   }
   if exclusive_input {
     @host_io.release_exclusive_input(0)

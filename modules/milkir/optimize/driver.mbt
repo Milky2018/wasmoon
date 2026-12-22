@@ -74,104 +74,37 @@ fn run_acyclic_optimization_pass_with_analysis(
 }
 
 ///|
-fn run_backend_mandatory_cleanup(
+fn cleanup_instructions(
   func : @milkir.Function,
-  analysis~ : FunctionAnalysis? = None,
+  analysis : FunctionAnalysis?,
 ) -> OptResult {
-  let result = OptResult()
-  let dce_result = run_opt_pass(func, "dce", eliminate_dead_code)
-  if dce_result.changed {
-    result.mark_changed()
-  }
-  let cbpe_result = run_opt_pass(func, "const_block_param_elim", f => {
+  let dce = run_opt_pass(func, "dce", eliminate_dead_code)
+  let constants = run_opt_pass(func, "const_block_param_elim", f => {
     eliminate_constant_block_params_with_analysis(f, analysis)
   })
-  if cbpe_result.changed {
-    result.mark_changed()
-  }
-  let dbpe_result = run_opt_pass(func, "dead_block_param_elim", f => {
+  let unused = run_opt_pass(func, "dead_block_param_elim", f => {
     eliminate_dead_block_params(f, analysis~)
   })
-  if dbpe_result.changed {
-    result.mark_changed()
-  }
-  result
-}
-
-///|
-fn run_optimized_mandatory_pre_cleanup(
-  func : @milkir.Function,
-  analysis~ : FunctionAnalysis? = None,
-) -> OptResult {
-  let result = OptResult()
-  let backend_result = run_backend_mandatory_cleanup(func, analysis~)
-  if backend_result.changed {
-    result.mark_changed()
-  }
   let has_copy = Ref(false)
-  let cf_result = run_opt_pass(func, "const_fold", f => {
-    fold_constants(f, has_copy)
-  })
-  if cf_result.changed {
-    result.mark_changed()
-  }
-  let alias_result = run_opt_pass(func, "alias_canon", f => {
+  let folded = run_opt_pass(func, "const_fold", f => fold_constants(f, has_copy))
+  let aliases = run_opt_pass(func, "alias_canon", f => {
     canonicalize_aliases_with_analysis(f, analysis, has_copy=has_copy.val)
   })
-  if alias_result.changed {
+  if aliases.changed {
     run_opt_pass(func, "const_block_param_elim", f => {
       eliminate_constant_block_params_with_analysis(f, analysis)
     })
     |> ignore
-    result.mark_changed()
   }
-  if backend_result.changed || cf_result.changed || alias_result.changed {
-    let cleanup_result = run_opt_pass(func, "dce", eliminate_dead_code)
-    if cleanup_result.changed {
-      result.mark_changed()
-    }
+  let changed = dce.changed ||
+    constants.changed ||
+    unused.changed ||
+    folded.changed ||
+    aliases.changed
+  if changed {
+    run_opt_pass(func, "dce", eliminate_dead_code) |> ignore
   }
-  result
-}
-
-///|
-fn run_mandatory_final_cleanup_with_analysis(
-  func : @milkir.Function,
-  analysis : FunctionAnalysis,
-  needs_dce : Bool,
-) -> OptResult {
-  let result = OptResult()
-  let alias_result = run_opt_pass(func, "alias_canon", function => {
-    canonicalize_aliases_with_analysis(function, Some(analysis))
-  })
-  if alias_result.changed {
-    result.mark_changed()
-  }
-  if run_opt_pass(func, "const_block_param_elim", f => {
-      eliminate_constant_block_params_with_analysis(f, Some(analysis))
-    }).changed {
-    result.mark_changed()
-  }
-  if needs_dce || alias_result.changed {
-    let dce_result = run_opt_pass(func, "dce", eliminate_dead_code)
-    if dce_result.changed {
-      result.mark_changed()
-    }
-  }
-  // Only the CFG cleanup can invalidate the graph used by materialization sinking.
-  let cfg_changed = simplify_control_flow(func).changed
-  let sink = run_final_materialization_sink(
-    func,
-    if cfg_changed {
-      None
-    } else {
-      Some(analysis)
-    },
-  )
-  if cfg_changed || sink.changed {
-    result.mark_changed()
-  }
-  result
+  { changed, }
 }
 
 ///|
@@ -187,46 +120,52 @@ pub fn simplify_cfg(func : @milkir.Function) -> OptResult {
 
 ///|
 fn simplify_control_flow(func : @milkir.Function) -> OptResult {
-  let result = OptResult()
-  let bs_result = run_opt_pass(func, "simplify_branches", simplify_branches)
-  if bs_result.changed {
-    result.mark_changed()
-  }
-  let uce_result = run_opt_pass(
+  let branches = run_opt_pass(func, "simplify_branches", simplify_branches)
+  let removed = run_opt_pass(
     func, "eliminate_unreachable", eliminate_unreachable_code,
   )
-  if uce_result.changed {
-    result.mark_changed()
+  let merged = run_opt_pass(func, "merge_blocks", merge_blocks)
+  let jumps = run_opt_pass(func, "thread_jumps", thread_jumps)
+  {
+    changed: branches.changed ||
+    removed.changed ||
+    merged.changed ||
+    jumps.changed,
   }
-  let bm_result = run_opt_pass(func, "merge_blocks", merge_blocks)
-  if bm_result.changed {
-    result.mark_changed()
-  }
-  let jt_result = run_opt_pass(func, "thread_jumps", thread_jumps)
-  if jt_result.changed {
-    result.mark_changed()
-  }
-  result
 }
 
 ///|
-fn run_acyclic_pipeline_after_normalization(
+fn finish_optimization(
   func : @milkir.Function,
-  needs_dce : Bool,
-  limit : Int32,
   analysis : FunctionAnalysis,
-) -> OptResult {
-  let changed = run_acyclic_optimization_pass_with_analysis(
+  limit : Int32,
+  unrolled~ : Bool = false,
+) -> Bool {
+  let rewritten = run_acyclic_optimization_pass_with_analysis(
     func, analysis, limit,
   )
-  // Budgeted passes may stop after a safe partial rewrite. Re-establish the
-  // canonical IR form unconditionally afterward.
-  let final_cleanup = run_mandatory_final_cleanup_with_analysis(
+  // A budgeted rewrite can stop partway through. Always restore canonical IR.
+  let aliases = run_opt_pass(func, "alias_canon", f => {
+    canonicalize_aliases_with_analysis(f, Some(analysis))
+  })
+  let params = run_opt_pass(func, "const_block_param_elim", f => {
+    eliminate_constant_block_params_with_analysis(f, Some(analysis))
+  })
+  let needs_dce = unrolled || rewritten || aliases.changed
+  if needs_dce {
+    run_opt_pass(func, "dce", eliminate_dead_code) |> ignore
+  }
+  // Only the CFG cleanup can invalidate the graph used by materialization sinking.
+  let cfg = simplify_control_flow(func)
+  let sink = run_final_materialization_sink(
     func,
-    analysis,
-    needs_dce || changed,
+    if cfg.changed {
+      None
+    } else {
+      Some(analysis)
+    },
   )
-  { changed: changed || final_cleanup.changed, }
+  needs_dce || params.changed || cfg.changed || sink.changed
 }
 
 ///|
@@ -270,7 +209,7 @@ fn run_final_materialization_sink(
 ///|
 /// Fold constants, resolve copies and remove dead values after local rewrites.
 pub fn cleanup(func : @milkir.Function) -> OptResult {
-  run_optimized_mandatory_pre_cleanup(func)
+  cleanup_instructions(func, None)
 }
 
 ///|
@@ -279,10 +218,7 @@ fn normalize_for_optimization(
   func : @milkir.Function,
 ) -> (OptResult, FunctionAnalysis) {
   let analysis = FunctionAnalysis::build(func)
-  let result = run_optimized_mandatory_pre_cleanup(
-    func,
-    analysis=Some(analysis),
-  )
+  let result = cleanup_instructions(func, Some(analysis))
   if prepare_integer_diamonds(func).changed {
     result.mark_changed()
     return (result, FunctionAnalysis::build(func))
@@ -298,16 +234,12 @@ pub fn optimize_acyclic(
   memory_expansion~ : Bool = false,
 ) -> OptResult {
   let (result, analysis) = normalize_for_optimization(func)
-  if run_acyclic_pipeline_after_normalization(
-      func,
-      false,
-      if memory_expansion {
-        EXPANDED_MEMORY_ANALYSIS_LIMIT
-      } else {
-        MEMORY_ANALYSIS_LIMIT
-      },
-      analysis,
-    ).changed {
+  let limit = if memory_expansion {
+    EXPANDED_MEMORY_ANALYSIS_LIMIT
+  } else {
+    MEMORY_ANALYSIS_LIMIT
+  }
+  if finish_optimization(func, analysis, limit) {
     result.mark_changed()
   }
   result
@@ -326,18 +258,8 @@ pub fn optimize(func : @milkir.Function) -> OptResult {
     run_opt_pass(func, "loop_unroll", fn(f) {
       unroll_counted_loops(f, analysis~)
     }).changed
-  let analysis = if unrolled {
-    result.mark_changed()
-    FunctionAnalysis::build(func)
-  } else {
-    analysis
-  }
-  if run_acyclic_pipeline_after_normalization(
-      func,
-      unrolled,
-      MEMORY_ANALYSIS_LIMIT,
-      analysis,
-    ).changed {
+  let analysis = if unrolled { FunctionAnalysis::build(func) } else { analysis }
+  if finish_optimization(func, analysis, MEMORY_ANALYSIS_LIMIT, unrolled~) {
     result.mark_changed()
   }
   result

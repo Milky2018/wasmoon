@@ -37,6 +37,25 @@ test "grouped keys and compatibility flags share one policy" {
 }
 
 ///|
+test "explore accepts standalone cancellation and rejects retired CLI forms" {
+  let flags = switches_for(["explore", "--enable-cancellation", "m.wat"])
+  assert_eq(flags.get("enable-cancellation"), Some(true))
+  for
+    argv in [
+      ["config", "show"],
+      ["explore", "-C", "enable-cancellation", "m.wat"],
+      ["explore", "--codegen=enable-cancellation", "m.wat"],
+    ] {
+    try switches_for(argv) catch {
+      _ => ()
+    } noraise {
+      _ => fail("accepted retired command line " + argv.join(" "))
+    }
+  }
+  assert_eq(@options.group_help(["explore", "-C", "help"]), None)
+}
+
+///|
 test "run forwards guest optimization arguments unchanged" {
   let argv = ["run", "m.wat", "--", "-O", "formbt", "--formbt"]
   guard build_command().parse(argv=argv[:]).subcommand is Some((name, args)) else {

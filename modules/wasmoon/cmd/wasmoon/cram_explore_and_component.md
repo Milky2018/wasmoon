@@ -225,7 +225,6 @@ Options:
   --html                     Write an interactive report (default: <module>.html)
   -W, --wasm <wasm>          Core Wasm features (-W help)
   -D, --debug <debug>        Debug options (-D help)
-  -C, --codegen <codegen>    Code generation options (-C help)
   --entry <entry>            Compile from this export and initialization roots without running
   -o, --output <output>      Write text or HTML to this file
   --func <func>              Show one function by absolute index, debug name or export
@@ -264,7 +263,6 @@ Commands:
   component-test  Run a component WAST or JSON test script
   explore         Inspect fresh JIT compilation without executing the module
   settings        Display available compiler settings
-  config          Manage configuration
   help            Print help for the subcommand(s).
 
 Options:

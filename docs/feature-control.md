@@ -21,7 +21,7 @@ wasmoon run -S cli=n -W all-proposals=n app.wasm
 wasmoon run --formbt app.wasm
 wasmoon run -S cli=y,inherit-stdin=n --dir-ro ./data::/data app.wasm
 wasmoon test -W bulk-memory=n suite.wast
-wasmoon explore -W gc=n -C enable-cancellation --stage milkir app.wasm
+wasmoon explore -W gc=n --enable-cancellation --stage milkir app.wasm
 wasmoon-tools validate -W gc=n app.wasm
 wasmoon run -W help
 ```
@@ -31,7 +31,6 @@ wasmoon run -W help
 | `-W, --wasm` | Proposal switches below. `nan-canonicalization=n` controls floating-point behavior. `gc-support=y` permits managed Wasm heap use. | Core policy, execution semantics |
 | `-S, --wasi` | `cli=y`, `inherit-stdin=y`, `inherit-stdout=y`, `inherit-stderr=y`, `inherit-env=n` | Built-in Preview 1 host in `run` |
 | `-D, --debug` | `logging=n`, `debug-info=n`, `dump-on-trap=n` | Diagnostics and DWARF registration |
-| `-C, --codegen` | `enable-cancellation=n` | Model cancellation safepoints in `explore` only |
 
 Use `--no-jit` to select the interpreter. File names, `--invoke`, `--arg`,
 `--preload`, `--dir`, `--dir-ro`, `--env`, output formats, inspection filters,
@@ -45,7 +44,7 @@ Each execution path retains its required cancellation checks.
 | --- | --- |
 | `run` | All Core `-W` settings, all `-S` and `-D` keys, `--formbt`, `--no-jit` |
 | `test` | Core proposals, NaN canonicalization, `--formbt`, `--no-jit`. WAST host fixtures and `--wasmtime-validation` remain independent. |
-| `explore` | Core proposals, NaN canonicalization, `-D logging`, `--formbt`, `-C enable-cancellation`. Compiles without executing or reading the cache. |
+| `explore` | Core proposals, NaN canonicalization, `-D logging`, `--formbt`, `--enable-cancellation`. Compiles without executing or reading the cache. |
 | `wasmoon-tools validate`, Core `wat2wasm` | Core proposals only. Component text conversion rejects Core flags. |
 | `component --validate`, `--run`, `--invoke`, `component-test`, `serve` | Core proposals for nested modules and middleware, plus `-W component-implements`. Execution accepts `--formbt`. |
 | `component --run --http` | Also accepts `-D logging` for HTTP diagnostics. Network grants and Preview 2/3 host selection remain separate. |
@@ -91,7 +90,7 @@ remaining arguments unchanged, including `-W` and `-D`.
 | `-D debug-info`, `dump-on-trap` | n | Require JIT execution. Enabling either with `--no-jit` exits with 2. |
 | `-D logging` | n | Independent of DWARF. On `component` it requires `--run --http`. |
 | `--formbt` | off | Enables MoonBit-specific JIT optimizations (closure/adapter specialization, unused GC struct elision, balanced RC and adjacent memory folds). Has no effect in interpreter mode. |
-| `-C enable-cancellation` | n | Applies only to `explore`. Execution retains required checks. |
+| `--enable-cancellation` | off | Models cancellation safepoints in `explore`. Execution retains required checks. |
 
 ### Reading a diagnostic
 
@@ -120,7 +119,7 @@ For function bodies the location identifies the function and its enclosing
 top-level instruction. Nested component errors include the path to the Core
 module, such as `component[0] / core module[1]`. For HTTP middleware, the file
 name identifies the failing input. Component commands retain their output and
-guest status conventions. Use `settings` or `config show` to inspect the defaults.
+guest status conventions. Use `settings` to inspect the defaults.
 
 ### Migration
 
@@ -132,7 +131,6 @@ guest status conventions. Use `settings` or `config show` to inspect the default
 | `--canonicalize-nans` | `-W nan-canonicalization` | Alias in existing commands |
 | `--stack-switching`, `--no-bulk-memory` | `-W stack-switching`, `-W bulk-memory=n` | Aliases in `test` |
 | `--no-component-implements` | `-W component-implements=n` | Alias in existing component commands |
-| `--enable-cancellation` | `-C enable-cancellation` | Alias in `explore` |
 | `-S common` | `-S inherit-stdin,inherit-stdout,inherit-stderr` | Preserve Wasmoon's historical expansion. `common=false` has no effect. |
 
 The old standalone forms of `-W`, `-D` and `--debug` no longer work.

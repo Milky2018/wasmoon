@@ -10,7 +10,6 @@ fn resolve_options(
       ("canonicalize-nans", "nan-canonicalization"),
       ("dwarf", "debug-info"),
       ("dump-on-trap", "dump-on-trap"),
-      ("enable-cancellation", "enable-cancellation"),
     ] {
     if args.flags.get(name) is Some(true) {
       @options.set_switch(switches, key, true)
@@ -32,7 +31,7 @@ fn resolve_options(
   if args.flags.get("no-bulk-memory") is Some(true) {
     @options.set_switch(switches, "bulk-memory", false)
   }
-  for group in ["wasm", "debug", "codegen"] {
+  for group in ["wasm", "debug"] {
     if args.values.get(group) is Some(values) {
       @options.parse_switches(
         group,

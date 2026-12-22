@@ -1,20 +1,15 @@
 ///|
-fn print_defaults() -> Unit {
+/// Display available compiler settings
+pub fn run_settings() -> Int32 {
+  println("Wasmoon Compiler Settings")
+  println("=".repeat(60))
+  println("")
   println("  target = \"host\"")
   for flag in ["-W", "-S", "-D"] {
     if @options.group_help(["run", flag, "help"]) is Some(help) {
       println(help)
     }
   }
-}
-
-///|
-/// Display available compiler settings
-pub fn run_settings() -> Int32 {
-  println("Wasmoon Compiler Settings")
-  println("=".repeat(60))
-  println("")
-  print_defaults()
   println("")
   println("== Target Architectures ==")
   println("  host     Current machine (default)")

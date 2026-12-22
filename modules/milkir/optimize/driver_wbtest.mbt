@@ -54,14 +54,15 @@ fn duplicate_expression_function(
 ///|
 test "mandatory cleanup removes 300 dead constants" {
   let func = dead_constant_function("dead_300", 300)
-  cleanup(func) |> ignore
+  assert_true(cleanup(func).changed)
   inspect(instruction_count(func), content="0")
+  assert_false(cleanup(func).changed)
 }
 
 ///|
 test "mandatory cleanup canonicalizes a 300-copy chain" {
   let func = copy_chain_function("alias_300", 300)
-  cleanup(func) |> ignore
+  assert_true(cleanup(func).changed)
   inspect(instruction_count(func), content="0")
   inspect(func.verify(), content="()")
 }
@@ -69,7 +70,7 @@ test "mandatory cleanup canonicalizes a 300-copy chain" {
 ///|
 test "folds a 300-instruction live arithmetic chain" {
   let func = foldable_chain_function("fold_300", 300)
-  cleanup(func) |> ignore
+  assert_true(cleanup(func).changed)
   inspect(instruction_count(func), content="1")
   inspect(func.verify(), content="()")
 }
@@ -80,7 +81,8 @@ test "Mandatory cleanup crosses size boundaries" {
   let remaining : Array[Int32] = []
   for count in counts {
     let func = dead_constant_function("dead_boundary", count)
-    optimize(func) |> ignore
+    assert_true(optimize(func).changed)
+    assert_false(optimize_acyclic(func).changed)
     remaining.push(instruction_count(func))
   }
   debug_inspect(
