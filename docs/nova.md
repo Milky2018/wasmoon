@@ -219,6 +219,15 @@ first publication in baseline-only mode. Callers compiled before that
 switch load the slot inline. Later callers link directly to the body,
 as do recursive calls inside a final body. Published code stays immutable.
 
+When Nova installs a single promoted O2 function in an anonymous mapping,
+the installer spreads small helpers across page offsets. For images up to
+512 bytes it uses the function index times 256 bytes modulo the host page
+size, provided the image still fits in the same number of pages. Baseline
+bodies, OSR continuations, larger images and multi-function cache batches
+retain their original layout. Linking and PC lookup use the placed address.
+Protection and release use the original mapping base. Padding does not
+count against the code quota.
+
 1. The resolver preserves arguments, return area and VMContext. Allow one
    compilation in flight per function.
 2. Keep [FunctionCode](../modules/wasmoon_compiler/artifact/pkg.generated.mbti)

@@ -702,11 +702,24 @@ fn install_artifact_with_failure(
   let body_charge = if mapped { loaded.layout.code_bytes } else { code_bytes }
   if body_size > 0 {
     let reservation = reserve_code(installer.code_quota, body_charge)
+    // Spread small promoted helpers. Leave large bodies and private OSR
+    // continuations at the page base to preserve their loop alignment.
+    let policy = artifact.manifest.policy
+    let offset_hint = if body_size <= 512 &&
+      policy.call_binding is StableEntry &&
+      policy.optimization_level is O2 &&
+      artifact.functions.length() == 1 &&
+      artifact.functions[0].entry_offset == 0 {
+      function_index.reinterpret_as_uint() * 256U
+    } else {
+      0U
+    }
     let code = match
       ExecCode::try_stage(
         body_size,
         file=loaded.file,
         code_bytes=body_charge,
+        offset_hint~,
         reservation~,
       ) {
       Some(code) => code

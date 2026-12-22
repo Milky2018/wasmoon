@@ -416,7 +416,7 @@ pub fn set_runtime_type(GCHeapHandle, Int32, Int32) -> Unit
 
 pub fn snapshot_function_addresses(Int64, Int32) -> FixedArray[Int64]
 
-pub fn stage_exec_managed(Int32, code_bytes? : Int32) -> ExecCodeHandle
+pub fn stage_exec_managed(Int32, code_bytes? : Int32, offset_hint? : UInt32) -> ExecCodeHandle
 
 pub fn unlimited() -> Quota
 

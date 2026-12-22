@@ -279,6 +279,31 @@ test "live and decoded artifacts use the same installer transaction" {
 }
 
 ///|
+test "code placement uses only page slack and releases the original mapping" {
+  // 64 KiB ends on a page boundary on all supported hosts. Try an exact
+  // fit, one byte too many, and an image with no room for an offset.
+  let mappings = executable_mapping_count()
+  for (size, offset) in [(65536 - 256, 256L), (65536 - 255, 0L), (65536, 0L)] {
+    let quota = @jit_ffi.Quota(size.to_int64())
+    let code = ExecCode::try_stage(
+      size,
+      offset_hint=0xFFFF0100U,
+      reservation=reserve_code(Some(quota), size),
+    ).unwrap()
+    let start = code.ptr()
+    assert_eq(start % 4096L, offset)
+    assert_eq(executable_mapping_count(), mappings + 1)
+    assert_eq(quota.used(), size.to_int64())
+    assert_true(code.finalize(Some(FixedArray::make(size, b'\x00'))))
+    assert_eq(code.ptr(), start)
+    assert_true(code.release())
+    assert_eq(code.ptr(), 0L)
+    assert_eq(quota.used(), 0L)
+    assert_eq(executable_mapping_count(), mappings)
+  }
+}
+
+///|
 test "executable quota admits before staging and preserves published code on denial" {
   let artifact = loader_artifact()
   let loaded = verify_artifact(artifact, loader_compatibility(artifact))
