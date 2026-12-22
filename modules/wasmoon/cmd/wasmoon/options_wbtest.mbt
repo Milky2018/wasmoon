@@ -57,7 +57,7 @@ test "explore accepts standalone cancellation and rejects retired CLI forms" {
 
 ///|
 test "run forwards guest optimization arguments unchanged" {
-  let argv = ["run", "--no-jit", "m.wat", "--", "-O", "formbt", "--formbt"]
+  let argv = ["run", "m.wat", "--", "-O", "formbt", "--formbt"]
   guard build_command().parse(argv=argv[:]).subcommand is Some((name, args)) else {
     fail("missing command")
   }

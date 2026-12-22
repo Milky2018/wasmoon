@@ -60,7 +60,7 @@ test "binary HTML reports map native instructions to source offsets" {
 }
 
 ///|
-test "explore rejects invalid modules, functions outside the plan and unknown stages" {
+test "invalid modules and functions outside the plan are rejected" {
   let bad = Ok(@explore.explore(Wat("(module (func i32.add))"), target=X64)) catch {
     e => Err(e)
   }
@@ -76,12 +76,10 @@ test "explore rejects invalid modules, functions outside the plan and unknown st
     e => Err(e)
   }
   assert_true(outside is Err(InvalidInput(_)))
-  for stage in ["unknown", "ir", "opt-ir", "regalloc"] {
-    let invalid = Ok(
-      @explore.explore(Wat(module_text), target=X64, stages=[stage]),
-    ) catch {
-      e => Err(e)
-    }
-    assert_true(invalid is Err(InvalidSelection(_)))
+  let unknown = Ok(
+    @explore.explore(Wat(module_text), target=X64, stages=["unknown"]),
+  ) catch {
+    e => Err(e)
   }
+  assert_true(unknown is Err(InvalidSelection(_)))
 }
