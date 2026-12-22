@@ -39,8 +39,8 @@ fn require_choice(
 ///|
 /// Values accepted by `explore --stage`.
 let stage_choices : Array[String] = [
-  "asm", "all", "source", "ir", "opt-ir", "vcode", "allocated-vcode", "regalloc",
-  "code-object", "mc", "milkir", "opt-milkir",
+  "source", "milkir", "opt-milkir", "vcode", "allocated-vcode", "code-object", "asm",
+  "mc", "all",
 ]
 
 ///|

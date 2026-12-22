@@ -11,16 +11,6 @@ let pipeline : Array[(String, String)] = [
 ]
 
 ///|
-fn stage_key(name : String) -> String {
-  match name {
-    "ir" => "milkir"
-    "opt-ir" => "opt-milkir"
-    "regalloc" => "allocated-vcode"
-    _ => name
-  }
-}
-
-///|
 priv struct FunctionReport {
   index : Int32
   name : String
@@ -64,7 +54,6 @@ pub fn Report::Report(
   running~ : Bool = false,
 ) -> Report {
   let all = (html && stages.is_empty()) || stages.contains("all")
-  let requested = stages.map(stage_key)
   let options = [
     if running {
       "Run · fresh JIT"
@@ -106,7 +95,7 @@ pub fn Report::Report(
     sources,
     policy: options.join(" · "),
     imports: @types.count_func_imports(module_.imports),
-    stages: pipeline.filter(stage => all || requested.contains(stage.0)),
+    stages: pipeline.filter(stage => all || stages.contains(stage.0)),
     functions: [],
     first_error: None,
     errors: [],

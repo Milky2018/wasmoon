@@ -45,7 +45,7 @@ pub fn explore(
   on_debug? : (String) -> Unit,
 ) -> Output raise ExploreError {
   for stage in stages {
-    if stage != "all" && !pipeline.any(item => item.0 == stage_key(stage)) {
+    if stage != "all" && !pipeline.any(item => item.0 == stage) {
       raise InvalidSelection("unknown stage '\{stage}'")
     }
   }

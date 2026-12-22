@@ -4,7 +4,7 @@ End-to-end cram coverage for offline JIT inspection (`wasmoon explore`) and Comp
 
 ## Offline compilation (`wasmoon explore`)
 
-Inspect function compilation summaries, stage filtering (`ir`/`milkir`, `mc`, `asm`), `--entry` / `--invoke` reachability, and built-in cross-target x64 and AArch64 disassembly:
+Inspect function compilation summaries, stage filtering (`milkir`, `mc`, `asm`), `--entry` / `--invoke` reachability, and built-in cross-target x64 and AArch64 disassembly:
 
 ```mooncram Milky2018/wasmoon
 $ moonx Milky2018/wasmoon/cmd/wasmoon explore testdata/explorable.wat --target x64
@@ -16,7 +16,7 @@ x64 · baseline · Offline · all definitions
      1         4        11    2.75x  one
      0         4         8    2.00x  zero
 
-$ moonx Milky2018/wasmoon/cmd/wasmoon explore testdata/explorable.wat --target x64 --func one -s ir -s mc
+$ moonx Milky2018/wasmoon/cmd/wasmoon explore testdata/explorable.wat --target x64 --func one -s milkir -s mc
 Wasmoon · testdata/explorable.wat
 x64 · baseline · Offline · all definitions
 2 compiled / 2 defined · 0 imported · 19 native bytes
@@ -133,10 +133,10 @@ aarch64 · baseline · Offline · all definitions
 0010  c0 03 5f d6              ret
 ```
 
-`--memory-max` models bounded 64-bit memory growth in `opt-ir`:
+`--memory-max` models bounded 64-bit memory growth in `opt-milkir`:
 
 ```mooncram Milky2018/wasmoon
-$ moonx Milky2018/wasmoon/cmd/wasmoon explore testdata/memory64.wat --target x64 --stage opt-ir
+$ moonx Milky2018/wasmoon/cmd/wasmoon explore testdata/memory64.wat --target x64 --stage opt-milkir
 Wasmoon · testdata/memory64.wat
 x64 · baseline · Offline · all definitions
 1 compiled / 1 defined · 0 imported · 23 native bytes
@@ -152,7 +152,7 @@ block0:
     return v4
 }
 
-$ moonx Milky2018/wasmoon/cmd/wasmoon explore testdata/memory64.wat --target x64 --stage opt-ir --memory-max 2147483648
+$ moonx Milky2018/wasmoon/cmd/wasmoon explore testdata/memory64.wat --target x64 --stage opt-milkir --memory-max 2147483648
 Wasmoon · testdata/memory64.wat
 x64 · baseline · Offline · all definitions · memory 0 max 2147483648 pages
 1 compiled / 1 defined · 0 imported · 23 native bytes
@@ -168,7 +168,7 @@ block0:
     return v4
 }
 
-$ moonx Milky2018/wasmoon/cmd/wasmoon explore testdata/memory64.wat --target x64 --stage opt-ir --memory-max 4294967294
+$ moonx Milky2018/wasmoon/cmd/wasmoon explore testdata/memory64.wat --target x64 --stage opt-milkir --memory-max 4294967294
 Wasmoon · testdata/memory64.wat
 x64 · baseline · Offline · all definitions · memory 0 max 4294967294 pages
 1 compiled / 1 defined · 0 imported · 23 native bytes
@@ -184,7 +184,7 @@ block0:
     return v4
 }
 
-$ moonx Milky2018/wasmoon/cmd/wasmoon explore testdata/memory64.wat --target x64 --stage opt-ir --memory-max 4294967295
+$ moonx Milky2018/wasmoon/cmd/wasmoon explore testdata/memory64.wat --target x64 --stage opt-milkir --memory-max 4294967295
 Wasmoon · testdata/memory64.wat
 x64 · baseline · Offline · all definitions · memory 0 max 4294967295 pages
 1 compiled / 1 defined · 0 imported · 23 native bytes
@@ -246,10 +246,10 @@ $ moonx Milky2018/wasmoon/cmd/wasmoon explore testdata/explorable.wat --func -1
 Error: function index -1 out of range (0..1)
 [1]
 
-$ moonx Milky2018/wasmoon/cmd/wasmoon explore testdata/explorable.wat --stage bogus
+$ moonx Milky2018/wasmoon/cmd/wasmoon explore testdata/explorable.wat --stage ir
 @STDOUT (empty)
 @STDERR
-Error: invalid value for --stage: 'bogus' (expected one of: asm, all, source, ir, opt-ir, vcode, allocated-vcode, regalloc, code-object, mc, milkir, opt-milkir)
+Error: invalid value for --stage: 'ir' (expected one of: source, milkir, opt-milkir, vcode, allocated-vcode, code-object, asm, mc, all)
 Usage: wasmoon <command>
 
 WebAssembly Runtime in MoonBit
