@@ -60,14 +60,17 @@ async fn probe_host_symlinks() -> Bool {
     #|$err = [System.Runtime.InteropServices.Marshal]::GetLastWin32Error()
     #|if ($err -eq 1314) { exit 10 }
     #|exit 0
-  let result = @process.run(
-    "pwsh",
-    ["-NoProfile", "-Command", script],
-    extra_env={ "P1_PROBE_LINK": link },
-    stdout=Collect,
-    stderr=Collect,
-    accepted_exit_code=_ => true,
-  )
+  let run_probe = async fn(shell : String) {
+    @process.run(
+      shell,
+      ["-NoProfile", "-Command", script],
+      extra_env={ "P1_PROBE_LINK": link },
+      stdout=Collect,
+      stderr=Collect,
+      accepted_exit_code=_ => true,
+    )
+  }
+  let result = run_probe("pwsh") catch { _ => run_probe("powershell") }
   match result.exit_code {
     0 => true
     10 => false
@@ -212,7 +215,7 @@ async fn run_case(
   timeout : Int32,
   pending : Bool,
   profile : String,
-  host_symlinks : Bool,
+  host_symlinks : Bool?,
 ) -> (String, Json) {
   let id = name + (if pending { "__pending_stdin" } else { "" })
   let row : Map[String, Json] = {
@@ -258,7 +261,7 @@ async fn run_case(
       "unsupported", "The reference CLI does not expose per-preopen read-only permissions",
     )
   }
-  if !host_symlinks && symlink_guests.contains(name) {
+  if host_symlinks == Some(false) && symlink_guests.contains(name) {
     return done(
       "unsupported", "Windows denies symbolic link creation without Developer Mode or SeCreateSymbolicLinkPrivilege",
     )
@@ -437,11 +440,19 @@ async fn main {
   }
   let seconds = @string.parse_double(args.values["timeout"][0])
   guard seconds > 0 else { fail("timeout must be positive") }
-  let host_symlinks = probe_host_symlinks()
-  if !host_symlinks && host_symlinks_required() {
-    fail(
-      "host symbolic links are unavailable, but WASMOON_TEST_REQUIRE_SYMLINKS is set",
-    )
+  let symlinks_required = host_symlinks_required()
+  let needs_symlink_probe = symlinks_required ||
+    names.iter().any(n => symlink_guests.contains(n))
+  let host_symlinks : Bool? = if needs_symlink_probe {
+    let available = probe_host_symlinks()
+    if !available && symlinks_required {
+      fail(
+        "host symbolic links are unavailable, but WASMOON_TEST_REQUIRE_SYMLINKS is set",
+      )
+    }
+    Some(available)
+  } else {
+    None
   }
   let report : Map[String, Json] = {
     "profile": Json(profile),
@@ -456,7 +467,10 @@ async fn main {
       .to_owned(),
     ),
     "guest_environment": Json(guest_env()),
-    "host_symlinks_available": Json(host_symlinks),
+    "host_symlinks_available": match host_symlinks {
+      Some(available) => Json(available)
+      None => Json::null()
+    },
     "filter": Json(filter),
     "timeout": Json(seconds),
   }
@@ -468,6 +482,7 @@ async fn main {
     counts[s] = 0
   }
   let results : Array[Json] = []
+  let mut symlink_skipped = 0
   if output is Some(dir) {
     println("Results: " + dir)
   }
@@ -479,6 +494,9 @@ async fn main {
         } else {
           [false]
         }) {
+        if host_symlinks == Some(false) && symlink_guests.contains(name) {
+          symlink_skipped += 1
+        }
         let (status, result) = run_case(
           name,
           m,
@@ -504,10 +522,13 @@ async fn main {
       }
     }
   }
+  let all_skipped_for_symlinks = !results.is_empty() &&
+    symlink_skipped == results.length()
   if counts["harness_error"] > 0 {
     @env.exit(2)
   }
-  if counts["fail"] + counts["timeout"] > 0 || counts["pass"] == 0 {
+  if counts["fail"] + counts["timeout"] > 0 ||
+    (counts["pass"] == 0 && !all_skipped_for_symlinks) {
     @env.exit(1)
   }
 }

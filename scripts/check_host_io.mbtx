@@ -5,6 +5,7 @@ import {
   "moonbitlang/core/async/fs",
   "moonbitlang/core/async/process",
   "moonbitlang/core/env",
+  "moonbitlang/core/json",
   "moonbitlang/core/path",
 }
 ----
@@ -119,6 +120,7 @@ async fn main {
       })
     }
     let moon_exe = moon_home + "/bin/moon.exe"
+    let moonx_exe = moon_home + "/bin/moonx.exe"
     ignore(
       @process.run(
         moon_exe,
@@ -175,6 +177,177 @@ async fn main {
         "passed": required_passed,
         "returncode": probe_required.exit_code,
       })
+      let p1_unpriv_out = tmp + "/p1-symlink-unpriv"
+      let p1_unpriv = @async.with_timeout(120000, () => {
+        @process.run(
+          helper,
+          [
+            "p1", moonx_exe, "scripts/run_wasmtime_p1.mbtx", "--profile", "capabilities",
+            "--filter", "p1_symlink_create", "--output", p1_unpriv_out,
+          ],
+          stdout=Collect,
+          stderr=Collect,
+          extra_env={ "WASMOON_TEST_REQUIRE_SYMLINKS": "" },
+          accepted_exit_code=_ => true,
+        )
+      })
+      let p1_unpriv_passed = p1_unpriv.exit_code == 0 &&
+        @fs.exists(p1_unpriv_out + "/summary.json") &&
+        @json.parse(@fs.read_text(p1_unpriv_out + "/summary.json"))
+        is {
+          "host_symlinks_available": False,
+          "counts": {
+            "pass": 0,
+            "fail": 0,
+            "timeout": 0,
+            "unsupported": 2,
+            "harness_error": 0,
+            ..
+          },
+          ..
+        }
+      all_passed = all_passed && p1_unpriv_passed
+      rows.push({
+        "check": "p1_symlink_filter_unprivileged",
+        "developer_mode": mode,
+        "passed": p1_unpriv_passed,
+        "returncode": p1_unpriv.exit_code,
+      })
+      let p1_req = @async.with_timeout(120000, () => {
+        @process.run(
+          helper,
+          [
+            "p1", moonx_exe, "scripts/run_wasmtime_p1.mbtx", "--profile", "capabilities",
+            "--filter", "p1_symlink_create",
+          ],
+          stdout=Collect,
+          stderr=Collect,
+          extra_env={ "WASMOON_TEST_REQUIRE_SYMLINKS": "1" },
+          accepted_exit_code=_ => true,
+        )
+      })
+      let p1_req_output = p1_req.stdout_text() + "\n" + p1_req.stderr_text()
+      let p1_req_passed = p1_req.exit_code != 0 &&
+        p1_req_output.contains(
+          "host symbolic links are unavailable, but WASMOON_TEST_REQUIRE_SYMLINKS is set",
+        )
+      all_passed = all_passed && p1_req_passed
+      rows.push({
+        "check": "p1_symlink_filter_required_unprivileged",
+        "developer_mode": mode,
+        "passed": p1_req_passed,
+        "returncode": p1_req.exit_code,
+      })
+      let p1_zero = @async.with_timeout(120000, () => {
+        @process.run(
+          helper,
+          [
+            "p1", moonx_exe, "scripts/run_wasmtime_p1.mbtx", "--profile", "capabilities",
+            "--filter", "p1_cli_hostcall_fuel",
+          ],
+          stdout=Collect,
+          stderr=Collect,
+          extra_env={ "WASMOON_TEST_REQUIRE_SYMLINKS": "" },
+          accepted_exit_code=_ => true,
+        )
+      })
+      let p1_zero_passed = p1_zero.exit_code == 1
+      all_passed = all_passed && p1_zero_passed
+      rows.push({
+        "check": "p1_unrelated_zero_pass_rejected",
+        "developer_mode": mode,
+        "passed": p1_zero_passed,
+        "returncode": p1_zero.exit_code,
+      })
+      let no_pwsh_dirs : Array[String] = []
+      for entry in @env.get_env_var("PATH").unwrap_or("").split(";") {
+        let dir = entry.trim().trim(char_set="\"\\/").to_owned()
+        if !dir.is_empty() &&
+          !@fs.exists(dir + "/pwsh.exe") &&
+          !@fs.exists(dir + "/pwsh") {
+          no_pwsh_dirs.push(dir)
+        }
+      }
+      let no_pwsh_path = no_pwsh_dirs.join(";")
+      let no_pwsh_env : Map[String, String] = {
+        "PATH": no_pwsh_path,
+        "WASMOON_TEST_REQUIRE_SYMLINKS": "",
+      }
+      for key, _ in @env.get_env_vars() {
+        if key.to_lower() == "path" {
+          no_pwsh_env[key] = no_pwsh_path
+        }
+      }
+      let pwsh_lookup = @process.run(
+        "where.exe",
+        ["pwsh"],
+        stdout=Collect,
+        stderr=Collect,
+        extra_env=no_pwsh_env,
+        accepted_exit_code=_ => true,
+      )
+      let p1_stdio_out = tmp + "/p1-stdio-no-pwsh"
+      let p1_stdio = @async.with_timeout(120000, () => {
+        @process.run(
+          helper,
+          [
+            "p1", moonx_exe, "scripts/run_wasmtime_p1.mbtx", "--filter", "p1_poll_oneoff_stdio",
+            "--output", p1_stdio_out,
+          ],
+          stdout=Collect,
+          stderr=Collect,
+          extra_env=no_pwsh_env,
+          accepted_exit_code=_ => true,
+        )
+      })
+      let p1_stdio_passed = pwsh_lookup.exit_code != 0 &&
+        p1_stdio.exit_code == 0 &&
+        @fs.exists(p1_stdio_out + "/summary.json") &&
+        @json.parse(@fs.read_text(p1_stdio_out + "/summary.json"))
+        is {
+          "host_symlinks_available": Null,
+          "counts": {
+            "pass": 4,
+            "fail": 0,
+            "timeout": 0,
+            "harness_error": 0,
+            ..
+          },
+          ..
+        }
+      all_passed = all_passed && p1_stdio_passed
+      rows.push({
+        "check": "p1_stdio_without_pwsh",
+        "developer_mode": mode,
+        "passed": p1_stdio_passed,
+        "returncode": p1_stdio.exit_code,
+      })
+      let p1_stdio_req = @async.with_timeout(120000, () => {
+        @process.run(
+          helper,
+          [
+            "p1", moonx_exe, "scripts/run_wasmtime_p1.mbtx", "--filter", "p1_poll_oneoff_stdio",
+          ],
+          stdout=Collect,
+          stderr=Collect,
+          extra_env={ "WASMOON_TEST_REQUIRE_SYMLINKS": "1" },
+          accepted_exit_code=_ => true,
+        )
+      })
+      let p1_stdio_req_output = p1_stdio_req.stdout_text() +
+        "\n" +
+        p1_stdio_req.stderr_text()
+      let p1_stdio_req_passed = p1_stdio_req.exit_code != 0 &&
+        p1_stdio_req_output.contains(
+          "host symbolic links are unavailable, but WASMOON_TEST_REQUIRE_SYMLINKS is set",
+        )
+      all_passed = all_passed && p1_stdio_req_passed
+      rows.push({
+        "check": "p1_stdio_required_unprivileged",
+        "developer_mode": mode,
+        "passed": p1_stdio_req_passed,
+        "returncode": p1_stdio_req.exit_code,
+      })
     } else {
       let probe_enabled = @async.with_timeout(60000, () => {
         @process.run(
@@ -194,6 +367,42 @@ async fn main {
         "developer_mode": mode,
         "passed": enabled_passed,
         "returncode": probe_enabled.exit_code,
+      })
+      let p1_dev_out = tmp + "/p1-symlink-dev"
+      let p1_dev = @async.with_timeout(120000, () => {
+        @process.run(
+          helper,
+          [
+            "p1", moonx_exe, "scripts/run_wasmtime_p1.mbtx", "--profile", "capabilities",
+            "--filter", "p1_symlink_create", "--output", p1_dev_out,
+          ],
+          stdout=Collect,
+          stderr=Collect,
+          extra_env={ "WASMOON_TEST_REQUIRE_SYMLINKS": "1" },
+          accepted_exit_code=_ => true,
+        )
+      })
+      let p1_dev_passed = p1_dev.exit_code == 0 &&
+        @fs.exists(p1_dev_out + "/summary.json") &&
+        @json.parse(@fs.read_text(p1_dev_out + "/summary.json"))
+        is {
+          "host_symlinks_available": True,
+          "counts": {
+            "pass": 2,
+            "fail": 0,
+            "timeout": 0,
+            "unsupported": 0,
+            "harness_error": 0,
+            ..
+          },
+          ..
+        }
+      all_passed = all_passed && p1_dev_passed
+      rows.push({
+        "check": "p1_symlink_filter_developer_mode_enabled",
+        "developer_mode": mode,
+        "passed": p1_dev_passed,
+        "returncode": p1_dev.exit_code,
       })
     }
     println(Json(rows).stringify())

@@ -4,6 +4,7 @@
 #include <io.h>
 #include <process.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
 
@@ -53,6 +54,30 @@ int wmain(int argc, wchar_t **argv) {
         L"Milky2018/wasmoon/host_io/test_support/fs",
         NULL};
     return (int)_wspawnv(_P_WAIT, argv[2], args);
+  }
+  if (!wcscmp(argv[1], L"p1")) {
+    assert(argc >= 4);
+    remove_process_privilege();
+    int count = argc - 2;
+    wchar_t **quoted = (wchar_t **)calloc((size_t)count + 1, sizeof(wchar_t *));
+    assert(quoted);
+    for (int i = 0; i < count; ++i) {
+      const wchar_t *arg = argv[i + 2];
+      size_t len = wcslen(arg);
+      quoted[i] = (wchar_t *)malloc((len + 3) * sizeof(wchar_t));
+      assert(quoted[i]);
+      quoted[i][0] = L'"';
+      memcpy(quoted[i] + 1, arg, len * sizeof(wchar_t));
+      quoted[i][len + 1] = L'"';
+      quoted[i][len + 2] = L'\0';
+    }
+    quoted[count] = NULL;
+    int rc = (int)_wspawnv(_P_WAIT, argv[2], (const wchar_t *const *)quoted);
+    for (int i = 0; i < count; ++i) {
+      free(quoted[i]);
+    }
+    free(quoted);
+    return rc;
   }
   assert(argc == 2);
   int enabled = !wcscmp(argv[1], L"1");
