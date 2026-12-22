@@ -22,10 +22,10 @@ fn require_jit_match(
 }
 
 ///|
-fn translated_milkir(
+fn optimized_milkir(
   source : String,
   function_name : String,
-) -> @wasm_milkir.Function raise {
+) -> (String, String) raise {
   let mod_ = @wat.parse(source)
   @validator.validate_module(mod_)
   let func_idx = for exp in mod_.exports {
@@ -36,22 +36,17 @@ fn translated_milkir(
     fail("function not found: \{function_name}")
   }
   let local_idx = func_idx - @wast.count_func_imports(mod_.imports)
-  @wasm_frontend.translate_function(
-    @wasmoon.wasm_frontend_embedding_environment(),
+  let env = @wasmoon.wasm_frontend_embedding_environment()
+  let ctx = @wasm_frontend.translation_context_from_module(mod_, env)
+  let milk = @wasm_frontend.translate_function(
+    env,
     mod_,
     local_idx,
     name=function_name,
   )
-}
-
-///|
-fn optimized_milkir(
-  source : String,
-  function_name : String,
-) -> (String, String) raise {
-  let milk = translated_milkir(source, function_name)
   let before = milk.print()
-  @wasm_optimize.optimize_core(milk) |> ignore
+  @wasm_optimize.optimize(milk, @wasm_frontend.wasm_validation_context(ctx))
+  |> ignore
   (before, milk.print())
 }
 

@@ -77,7 +77,7 @@ does not enumerate every equivalent expression or guarantee a global optimum.
   signed zero. Nearest uses ties-to-even, and min/max distinguish positive and
   negative zero. No fast-math identities are assumed.
 - Calls, loads, stores, traps and dialect operations retain their semantic
-  effect contracts by default (target-language opt-ins such as `-O formbt` relax
+  effect contracts by default (target-language opt-ins such as `--formbt` relax
   only explicitly scoped dialect contracts, e.g. unused non-escaping GC struct
   allocations). No algebraic cancellation deletes a possibly trapping
   division or remainder. Constant division retains definedness checks.

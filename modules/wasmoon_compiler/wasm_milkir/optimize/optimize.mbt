@@ -1,10 +1,4 @@
 ///|
-/// Run the generic MilkIR optimization pipeline on a function.
-pub fn optimize_core(function : @milkir.Function) -> Bool {
-  @generic.optimize(function).changed
-}
-
-///|
 const SMALL_INLINE_LOOP_BLOCK_LIMIT : Int32 = 8
 
 ///|
@@ -12,28 +6,17 @@ const SMALL_INLINE_LOOP_BLOCK_LIMIT : Int32 = 8
 /// checked memory lowering and its general GVN/LICM run at the native seam;
 /// there are no independent GC read/loop caches here. Immutable table targets
 /// must be proven for the lifetime of every instance using the resulting code.
-/// The table-zero argument is shorthand for a single entry in `immutable_tables`.
 pub fn optimize(
   function : @milkir.Function,
   context : @wasm_milkir.WasmValidationContext,
   expand_checked_leaves~ : Bool = false,
   specialize_bulk_memory? : (@milkir.Function) -> Bool,
-  immutable_table_zero_targets? : Map[Int32, Int32],
   immutable_tables~ : Map[Int32, Map[Int32, Int32]] = Map([]),
   scalar_callees~ : Map[Int32, @milkir.Function] = Map([]),
   verify_ir~ : Bool = true,
 ) -> Bool raise @milkir.VerifyError {
   if verify_ir {
     @wasm_milkir.verify_function_with_context(function, context)
-  }
-  let immutable_tables = if immutable_table_zero_targets is Some(slots) &&
-    !slots.is_empty() &&
-    !immutable_tables.contains(0) {
-    let tables = immutable_tables.copy()
-    tables[0] = slots
-    tables
-  } else {
-    immutable_tables
   }
   let scalar_budget = Ref(256)
   let calls_changed = !scalar_callees.is_empty() &&
@@ -307,7 +290,7 @@ fn inline_calls(
   let cfg_changed = (guarded || !seen.is_empty()) &&
     function.blocks.length() > SMALL_INLINE_LOOP_BLOCK_LIMIT &&
     @generic.simplify_cfg(function).changed
-  let mut scalar = !scalar_templates.is_empty() &&
+  let scalar = !scalar_templates.is_empty() &&
     inline_leaf_calls(
       function,
       scalar_templates,
@@ -325,7 +308,6 @@ fn inline_calls(
         function, scalar_templates, context, expand_checked_leaves, scalar_budget,
       ) {
       fold_immutable_constructor_reads(function, context) |> ignore
-      scalar = true
     }
   }
   let checked = !checked_templates.is_empty() &&

@@ -223,7 +223,6 @@ Options:
   --enable-cancellation      Advanced: compile with cancellation safepoints
   --canonicalize-nans        Advanced: canonicalize arithmetic NaNs
   --html                     Write an interactive report (default: <module>.html)
-  -O, --optimize <optimize>  Optimization options (-O help)
   -W, --wasm <wasm>          Core Wasm features (-W help)
   -D, --debug <debug>        Debug options (-D help)
   -C, --codegen <codegen>    Code generation options (-C help)

@@ -65,12 +65,6 @@ fn build_command() -> @argparse.Command {
     action=Append,
     about="Core Wasm features (-W help)",
   )
-  let optimize : @argparse.OptionArg = OptionArg(
-    "optimize",
-    short='O',
-    action=Append,
-    about="Optimization options (-O help)",
-  )
   let debug : @argparse.OptionArg = OptionArg(
     "debug",
     short='D',
@@ -94,7 +88,6 @@ fn build_command() -> @argparse.Command {
           PositionArg("file", about="HTTP service component", num_args=required),
         ],
         options=[
-          optimize,
           wasm,
           OptionArg(
             "middleware",
@@ -134,7 +127,6 @@ fn build_command() -> @argparse.Command {
           ),
         ],
         options=[
-          optimize,
           wasm,
           debug,
           OptionArg(
@@ -197,7 +189,7 @@ fn build_command() -> @argparse.Command {
       Command(
         "test",
         about="Run WebAssembly test script (.wast format)",
-        options=[optimize, wasm],
+        options=[wasm],
         positionals=[
           PositionArg("file", about="Path to WAST file", num_args=required),
         ],
@@ -230,7 +222,6 @@ fn build_command() -> @argparse.Command {
           PositionArg("file", about="Path to component file", num_args=required),
         ],
         options=[
-          optimize,
           wasm,
           OptionArg(
             "debug",
@@ -298,9 +289,6 @@ fn build_command() -> @argparse.Command {
           ),
         ],
         groups=[
-          ArgGroup("jit-profile", multiple=true, args=["formbt", "optimize"], requires=[
-            "execution",
-          ]),
           ArgGroup("execution", multiple=false, args=["run", "invoke"], conflicts_with=[
             "dump", "validate",
           ]),
@@ -317,7 +305,6 @@ fn build_command() -> @argparse.Command {
           ),
         ],
         options=[
-          optimize,
           wasm,
           OptionArg(
             "error-format",
@@ -348,7 +335,6 @@ fn build_command() -> @argparse.Command {
           ),
         ],
         options=[
-          optimize,
           wasm,
           debug,
           OptionArg(

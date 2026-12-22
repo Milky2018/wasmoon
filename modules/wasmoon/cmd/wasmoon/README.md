@@ -40,7 +40,6 @@ Options:
   --dump-on-trap                     On JIT trap, dump MilkIR/VCode/MC for the failing function
   --dwarf                            Generate DWARF debug info for JIT code (enables LLDB stack traces)
   --no-jit                           Disable JIT compilation (use interpreter)
-  -O, --optimize <optimize>          Optimization options (-O help)
   -W, --wasm <wasm>                  Core Wasm features (-W help)
   -D, --debug <debug>                Debug options (-D help)
   --engine <engine>                  Core execution engine: jit (default), interp, nova or tiered
@@ -133,7 +132,6 @@ Options:
   --dump-on-trap                     On JIT trap, dump MilkIR/VCode/MC for the failing function
   --dwarf                            Generate DWARF debug info for JIT code (enables LLDB stack traces)
   --no-jit                           Disable JIT compilation (use interpreter)
-  -O, --optimize <optimize>          Optimization options (-O help)
   -W, --wasm <wasm>                  Core Wasm features (-W help)
   -D, --debug <debug>                Debug options (-D help)
   --engine <engine>                  Core execution engine: jit (default), interp, nova or tiered
@@ -161,16 +159,15 @@ Arguments:
   file  Path to WAST file
 
 Options:
-  -h, --help                 Show help information.
-  --formbt                   Tune JIT code generation for MoonBit Wasm
-  --no-jit                   Disable JIT compilation (use interpreter)
-  --canonicalize-nans        Canonicalize arithmetic NaNs
-  --stack-switching          Enable typed continuations
-  --wasmtime-validation      Include Wasmtime engine build restrictions in assert_invalid
-  --no-bulk-memory           Disable bulk-memory instructions and passive segments
-  --show-success             Print successful assertions (default: only print failures)
-  -O, --optimize <optimize>  Optimization options (-O help)
-  -W, --wasm <wasm>          Core Wasm features (-W help)
+  -h, --help             Show help information.
+  --formbt               Tune JIT code generation for MoonBit Wasm
+  --no-jit               Disable JIT compilation (use interpreter)
+  --canonicalize-nans    Canonicalize arithmetic NaNs
+  --stack-switching      Enable typed continuations
+  --wasmtime-validation  Include Wasmtime engine build restrictions in assert_invalid
+  --no-bulk-memory       Disable bulk-memory instructions and passive segments
+  --show-success         Print successful assertions (default: only print failures)
+  -W, --wasm <wasm>      Core Wasm features (-W help)
 "" (escaped)
 [2]
 
@@ -213,7 +210,6 @@ Options:
   --run                          Run a pinned WASI Preview 2 or Preview 3 command component
   --no-jit                       Disable JIT compilation for synchronous component core functions
   --no-wit-names                 Disable WIT name validation (kebab-case/package-name checks)
-  -O, --optimize <optimize>      Optimization options (-O help)
   -W, --wasm <wasm>              Core Wasm features (-W help)
   -D, --debug <debug>            HTTP diagnostics (-D logging)
   --invoke <invoke>              Invoke export or interface#function with typed JSON arguments
@@ -224,7 +220,6 @@ Options:
   --error-format <error-format>  Component command output format: text (default) or json [default: text]
 
 Groups:
-  jit-profile            --formbt, -O, --optimize <optimize>
   execution [exclusive]  --run, --invoke <invoke>
 "" (escaped)
 [2]
@@ -246,7 +241,6 @@ Options:
   --formbt                       Tune JIT code generation for MoonBit Wasm
   --no-jit                       Use the core interpreter for all component test calls
   --no-component-implements      Disable the component implements proposal
-  -O, --optimize <optimize>      Optimization options (-O help)
   -W, --wasm <wasm>              Core Wasm features (-W help)
   --error-format <error-format>  component-test output format: text (default) or json [default: text]
 "" (escaped)
@@ -271,7 +265,6 @@ Options:
   --enable-cancellation      Advanced: compile with cancellation safepoints
   --canonicalize-nans        Advanced: canonicalize arithmetic NaNs
   --html                     Write an interactive report (default: <module>.html)
-  -O, --optimize <optimize>  Optimization options (-O help)
   -W, --wasm <wasm>          Core Wasm features (-W help)
   -D, --debug <debug>        Debug options (-D help)
   -C, --codegen <codegen>    Code generation options (-C help)
@@ -312,7 +305,6 @@ Options:
   --run                          Run a pinned WASI Preview 2 or Preview 3 command component
   --no-jit                       Disable JIT compilation for synchronous component core functions
   --no-wit-names                 Disable WIT name validation (kebab-case/package-name checks)
-  -O, --optimize <optimize>      Optimization options (-O help)
   -W, --wasm <wasm>              Core Wasm features (-W help)
   -D, --debug <debug>            HTTP diagnostics (-D logging)
   --invoke <invoke>              Invoke export or interface#function with typed JSON arguments
@@ -323,7 +315,6 @@ Options:
   --error-format <error-format>  Component command output format: text (default) or json [default: text]
 
 Groups:
-  jit-profile            --formbt, -O, --optimize <optimize>
   execution [exclusive]  --run, --invoke <invoke>
 "" (escaped)
 [2]
@@ -350,7 +341,6 @@ Options:
   --run                          Run a pinned WASI Preview 2 or Preview 3 command component
   --no-jit                       Disable JIT compilation for synchronous component core functions
   --no-wit-names                 Disable WIT name validation (kebab-case/package-name checks)
-  -O, --optimize <optimize>      Optimization options (-O help)
   -W, --wasm <wasm>              Core Wasm features (-W help)
   -D, --debug <debug>            HTTP diagnostics (-D logging)
   --invoke <invoke>              Invoke export or interface#function with typed JSON arguments
@@ -361,7 +351,6 @@ Options:
   --error-format <error-format>  Component command output format: text (default) or json [default: text]
 
 Groups:
-  jit-profile            --formbt, -O, --optimize <optimize>
   execution [exclusive]  --run, --invoke <invoke>
 "" (escaped)
 [2]
@@ -388,7 +377,6 @@ Options:
   --run                          Run a pinned WASI Preview 2 or Preview 3 command component
   --no-jit                       Disable JIT compilation for synchronous component core functions
   --no-wit-names                 Disable WIT name validation (kebab-case/package-name checks)
-  -O, --optimize <optimize>      Optimization options (-O help)
   -W, --wasm <wasm>              Core Wasm features (-W help)
   -D, --debug <debug>            HTTP diagnostics (-D logging)
   --invoke <invoke>              Invoke export or interface#function with typed JSON arguments
@@ -399,7 +387,6 @@ Options:
   --error-format <error-format>  Component command output format: text (default) or json [default: text]
 
 Groups:
-  jit-profile            --formbt, -O, --optimize <optimize>
   execution [exclusive]  --run, --invoke <invoke>
 "" (escaped)
 [2]
@@ -500,9 +487,6 @@ Repeat -D or use commas. A bare key means y. Values: y, n, true, false.
   logging=n                    Print runtime diagnostics
   debug-info=n                 Register DWARF information (--dwarf). Requires JIT
   dump-on-trap=n               Dump IR and machine code on traps. Requires JIT
-run --optimize options (defaults shown)
-Repeat -O or use commas. A bare key means y. Values: y, n, true, false.
-  formbt=n                     Tune JIT code for MoonBit Wasm (--formbt)
 
 == Target Architectures ==
   host     Current machine (default)
@@ -623,7 +607,6 @@ Options:
   --dump-on-trap                     On JIT trap, dump MilkIR/VCode/MC for the failing function
   --dwarf                            Generate DWARF debug info for JIT code (enables LLDB stack traces)
   --no-jit                           Disable JIT compilation (use interpreter)
-  -O, --optimize <optimize>          Optimization options (-O help)
   -W, --wasm <wasm>                  Core Wasm features (-W help)
   -D, --debug <debug>                Debug options (-D help)
   --engine <engine>                  Core execution engine: jit (default), interp, nova or tiered
@@ -658,7 +641,6 @@ Options:
   --dump-on-trap                     On JIT trap, dump MilkIR/VCode/MC for the failing function
   --dwarf                            Generate DWARF debug info for JIT code (enables LLDB stack traces)
   --no-jit                           Disable JIT compilation (use interpreter)
-  -O, --optimize <optimize>          Optimization options (-O help)
   -W, --wasm <wasm>                  Core Wasm features (-W help)
   -D, --debug <debug>                Debug options (-D help)
   --engine <engine>                  Core execution engine: jit (default), interp, nova or tiered

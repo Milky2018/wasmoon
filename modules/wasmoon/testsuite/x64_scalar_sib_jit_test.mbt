@@ -146,7 +146,7 @@ fn x64_selection(
     local_idx,
     name=export_name,
   )
-  @wasm_optimize.optimize_core(milk) |> ignore
+  @wasm_optimize.optimize(milk, vctx) |> ignore
   let diagnostics = @wasmoon_jit.compile_wasm_body_diagnostics_for_target(
     milk,
     vctx,

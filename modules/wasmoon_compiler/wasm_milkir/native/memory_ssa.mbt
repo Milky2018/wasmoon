@@ -458,7 +458,7 @@ fn prepare_memory_for_lowering(
     @generic.optimize_acyclic(function, memory_expansion=true) |> ignore
     if has_cycle {
       on_event(PreparationStarted(name="gc_memory_placement"))
-      if @generic.hoist_loop_invariants(function, guard_entries=true).changed {
+      if @generic.hoist_loop_invariants(function).changed {
         on_event(PreparationStarted(name="gc_memory_cleanup"))
         @generic.optimize_acyclic(function) |> ignore
       }

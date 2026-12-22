@@ -14,7 +14,7 @@ import {
 }
 
 // Values
-pub fn compile_core_function(@milkir.Function, @disasm.Architecture, @vcode.InternalAbi, protocol? : @native_types.CallProtocol, optimize? : Bool) -> (@code_object.UnlinkedCodeObject, Int32) raise BackendCompileError
+pub fn compile_core_function(@milkir.Function, @disasm.Architecture, @vcode.InternalAbi, protocol? : @native_types.CallProtocol) -> (@code_object.UnlinkedCodeObject, Int32) raise BackendCompileError
 
 // Errors
 #derive(@debug.Debug)

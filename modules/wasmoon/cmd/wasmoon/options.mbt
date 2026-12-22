@@ -10,7 +10,6 @@ fn resolve_options(
       ("canonicalize-nans", "nan-canonicalization"),
       ("dwarf", "debug-info"),
       ("dump-on-trap", "dump-on-trap"),
-      ("formbt", "formbt"),
       ("enable-cancellation", "enable-cancellation"),
     ] {
     if args.flags.get(name) is Some(true) {
@@ -21,16 +20,19 @@ fn resolve_options(
     @options.set_switch(switches, "component-implements", false)
   }
   if command == "component" &&
-    args.values.contains("wasm") &&
-    !(args.flags.get("run") is Some(true) ||
-    args.flags.get("validate") is Some(true) ||
-    args.values.contains("invoke")) {
-    raise OptionError("component -W requires --validate, --run or --invoke")
+    !(args.flags.get("run") is Some(true) || args.values.contains("invoke")) {
+    if args.flags.get("formbt") is Some(true) {
+      raise OptionError("component --formbt requires --run or --invoke")
+    }
+    if args.values.contains("wasm") &&
+      !(args.flags.get("validate") is Some(true)) {
+      raise OptionError("component -W requires --validate, --run or --invoke")
+    }
   }
   if args.flags.get("no-bulk-memory") is Some(true) {
     @options.set_switch(switches, "bulk-memory", false)
   }
-  for group in ["wasm", "debug", "optimize", "codegen"] {
+  for group in ["wasm", "debug", "codegen"] {
     if args.values.get(group) is Some(values) {
       @options.parse_switches(
         group,
@@ -48,7 +50,7 @@ fn resolve_options(
         if args.values.contains("explore-output") ||
           switches.get("debug-info") is Some(true) ||
           switches.get("dump-on-trap") is Some(true) ||
-          switches.get("formbt") is Some(true) {
+          args.flags.get("formbt") is Some(true) {
           raise OptionError("JIT diagnostics and formbt require --engine jit")
         }
       _ => raise OptionError("expected --engine jit, interp, nova or tiered")

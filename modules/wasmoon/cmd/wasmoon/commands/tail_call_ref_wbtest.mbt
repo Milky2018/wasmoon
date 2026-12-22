@@ -43,7 +43,7 @@ test "mixed stack reference tail calls cross compile on both native targets" {
           code.locals,
           code.body,
         )
-        @wasm_optimize.optimize_core(function) |> ignore
+        @wasm_optimize.optimize(function, validation) |> ignore
         let compiled = compiler.compile_wasm_body_artifact_function(
           function,
           validation,

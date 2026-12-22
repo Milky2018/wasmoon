@@ -1,7 +1,7 @@
 ///|
 fn print_defaults() -> Unit {
   println("  target = \"host\"")
-  for flag in ["-W", "-S", "-D", "-O"] {
+  for flag in ["-W", "-S", "-D"] {
     if @options.group_help(["run", flag, "help"]) is Some(help) {
       println(help)
     }

@@ -592,7 +592,6 @@ pub struct AcyclicOptimizeStats {
   work_done : Int32
   budget_exhausted : Bool
   value_lookup_probes : Int32
-  rewrite_changed : Bool
   rewrite_attempts : Int32
   rewrite_applied : Int32
   rewrite_created_instructions : Int32
@@ -1019,7 +1018,6 @@ fn AcyclicOptimizer::finish(self : AcyclicOptimizer) -> AcyclicOptimizeStats {
     work_done: self.work_done,
     budget_exhausted: self.budget_exhausted,
     value_lookup_probes: self.value_lookup_probes,
-    rewrite_changed: self.session.stats.changed,
     rewrite_attempts: self.session.stats.attempts,
     rewrite_applied: self.session.stats.applied,
     rewrite_created_instructions: self.session.stats.created_instructions,

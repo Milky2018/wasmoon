@@ -164,11 +164,12 @@ test "memory versions distinguish loop entry from a conditional repeated call" {
 }
 
 ///|
-test "LICM moves only admitted in-range loads across disjoint effects" {
+test "LICM speculates only admitted in-range loads across disjoint effects" {
   for mode in ["admitted", "unchecked", "outside", "alias", "disjoint", "call"] {
     let b = @milkir.FunctionBuilder("bounded_load_\{mode}")
     let object = b.add_param(Ref)
     let condition = b.add_param(I32)
+    let take_load = b.add_param(I32)
     let pointer = b.emit_ext_inst(
       Ptr,
       ExtOp(
@@ -192,12 +193,16 @@ test "LICM moves only admitted in-range loads across disjoint effects" {
       [object],
     )
     let header = b.create_block()
+    let gate = b.create_block()
     let body = b.create_block()
     let exit = b.create_block()
     let offset = b.iconst_i64(if mode == "outside" { 4L } else { 0L })
     b.jump(header, [])
     b.switch_to_block(header)
-    b.branch(condition, body, [], exit, [])
+    b.branch(condition, gate, [], exit, [])
+    // Entering the loop alone must not prove that the load executes.
+    b.switch_to_block(gate)
+    b.branch(take_load, body, [], exit, [])
     b.switch_to_block(body)
     b.load_ptr(I32, pointer, offset) |> ignore
     if mode == "call" {
@@ -298,7 +303,7 @@ test "guarded LICM preserves zero-trip entry tests and stops at earlier effects"
     b.switch_to_block(exit)
     b.return_([])
     let function = b.finalize()
-    hoist_loop_invariants(function, guard_entries=true) |> ignore
+    hoist_loop_invariants(function) |> ignore
     function.verify()
     let cfg = @milkir.CFG::build(function)
     let mut checked_in_loop = 0
@@ -358,7 +363,7 @@ test "guarded LICM preserves header definitions used after a zero-trip loop" {
     b.return_([if escaping_phi { index } else { one }])
     let function = b.finalize()
     function.verify()
-    hoist_loop_invariants(function, guard_entries=true) |> ignore
+    hoist_loop_invariants(function) |> ignore
     function.verify()
     assert_eq(function.blocks.length(), if escaping_phi { 4 } else { 6 })
   }
@@ -504,7 +509,7 @@ test "guarded LICM moves mandatory checked header reads only across stable itera
     builder.switch_to_block(exit)
     builder.return_([result])
     let function = builder.finalize()
-    hoist_loop_invariants(function, guard_entries=true) |> ignore
+    hoist_loop_invariants(function) |> ignore
     function.verify()
     let checked = function.blocks.filter(block => {
       function
@@ -573,7 +578,7 @@ test "mandatory header placement retains reads after earlier traps and writes" {
     builder.switch_to_block(exit)
     builder.return_([result])
     let function = builder.finalize()
-    hoist_loop_invariants(function, guard_entries=true) |> ignore
+    hoist_loop_invariants(function) |> ignore
     function.verify()
     let block = function.blocks.filter(block => {
         function

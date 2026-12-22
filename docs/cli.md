@@ -15,8 +15,9 @@ For [registry installation](../modules/wasmoon/README.mbt.md#installation) check
 ## Feature controls
 
 Use `-W` for WebAssembly proposals, `-S` for Preview 1 host settings,
-`-D` for diagnostics, `-O` for optimization profiles and `-C` for code
-generation in `explore`. Ask the subcommand for its supported keys.
+`-D` for diagnostics and `-C` for code generation in `explore`. Ask the
+subcommand for its supported keys. Use `--formbt` to tune the JIT for
+MoonBit-generated Wasm.
 
 ```sh
 ./wasmoon run -W help

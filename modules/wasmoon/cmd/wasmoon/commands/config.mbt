@@ -23,15 +23,7 @@ pub fn run_config(action : String) -> Int32 {
     }
     "path" => println(get_config_path())
     "init" => {
-      println("Config file would be created at: \{get_config_path()}")
-      println("")
-      println("Example config file format:")
-      println("")
-      println("# Wasmoon configuration file")
-      println("[optimization]")
-      println("formbt = false")
-      println("")
-      println("Example only. Configuration files are not loaded or written.")
+      println("Configuration files are not loaded or written.")
       println("Use command-line flags for full control.")
     }
     _ => {

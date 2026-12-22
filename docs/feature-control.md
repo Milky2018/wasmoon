@@ -18,7 +18,7 @@ additional Wasmoon-specific keys.
 wasmoon run -D debug-info,logging --invoke add --arg 5 --arg 3 examples/add.wat
 wasmoon run -S cli=n -W gc=n,simd=n app.wasm
 wasmoon run -S cli=n -W all-proposals=n app.wasm
-wasmoon run -W gc-support=n -O formbt app.wasm
+wasmoon run --formbt app.wasm
 wasmoon run -S cli=y,inherit-stdin=n --dir-ro ./data::/data app.wasm
 wasmoon test -W bulk-memory=n suite.wast
 wasmoon explore -W gc=n -C enable-cancellation --stage milkir app.wasm
@@ -31,7 +31,6 @@ wasmoon run -W help
 | `-W, --wasm` | Proposal switches below. `nan-canonicalization=n` controls floating-point behavior. `gc-support=y` permits managed Wasm heap use. | Core policy, execution semantics |
 | `-S, --wasi` | `cli=y`, `inherit-stdin=y`, `inherit-stdout=y`, `inherit-stderr=y`, `inherit-env=n` | Built-in Preview 1 host in `run` |
 | `-D, --debug` | `logging=n`, `debug-info=n`, `dump-on-trap=n` | Diagnostics and DWARF registration |
-| `-O, --optimize` | `formbt=n` | MoonBit JIT profile |
 | `-C, --codegen` | `enable-cancellation=n` | Model cancellation safepoints in `explore` only |
 
 Use `--no-jit` to select the interpreter. File names, `--invoke`, `--arg`,
@@ -44,11 +43,11 @@ Each execution path retains its required cancellation checks.
 
 | Command | Accepted settings |
 | --- | --- |
-| `run` | All Core `-W` settings, all `-S` and `-D` keys, `-O formbt`, `--no-jit` |
-| `test` | Core proposals, NaN canonicalization, `-O formbt`, `--no-jit`. WAST host fixtures and `--wasmtime-validation` remain independent. |
-| `explore` | Core proposals, NaN canonicalization, `-D logging`, `-O formbt`, `-C enable-cancellation`. Compiles without executing or reading the cache. |
+| `run` | All Core `-W` settings, all `-S` and `-D` keys, `--formbt`, `--no-jit` |
+| `test` | Core proposals, NaN canonicalization, `--formbt`, `--no-jit`. WAST host fixtures and `--wasmtime-validation` remain independent. |
+| `explore` | Core proposals, NaN canonicalization, `-D logging`, `--formbt`, `-C enable-cancellation`. Compiles without executing or reading the cache. |
 | `wasmoon-tools validate`, Core `wat2wasm` | Core proposals only. Component text conversion rejects Core flags. |
-| `component --validate`, `--run`, `--invoke`, `component-test`, `serve` | Core proposals for nested modules and middleware, plus `-W component-implements`. Execution accepts `-O formbt`. |
+| `component --validate`, `--run`, `--invoke`, `component-test`, `serve` | Core proposals for nested modules and middleware, plus `-W component-implements`. Execution accepts `--formbt`. |
 | `component --run --http` | Also accepts `-D logging` for HTTP diagnostics. Network grants and Preview 2/3 host selection remain separate. |
 | Parse-only commands, `disasm`, `wasm2wat`, WIT and JSON conversion | No execution or validation switches. Unsupported input can still be inspected. |
 
@@ -91,7 +90,7 @@ remaining arguments unchanged, including `-W` and `-D`.
 | `--dir`, `--dir-ro`, `--env` in Core `run` | none | Require `cli=y`. |
 | `-D debug-info`, `dump-on-trap` | n | Require JIT execution. Enabling either with `--no-jit` exits with 2. |
 | `-D logging` | n | Independent of DWARF. On `component` it requires `--run --http`. |
-| `-O formbt` | n | Enables MoonBit-specific JIT optimizations (closure/adapter specialization, unused GC struct elision, balanced RC and adjacent memory folds). Has no effect in interpreter mode. |
+| `--formbt` | off | Enables MoonBit-specific JIT optimizations (closure/adapter specialization, unused GC struct elision, balanced RC and adjacent memory folds). Has no effect in interpreter mode. |
 | `-C enable-cancellation` | n | Applies only to `explore`. Execution retains required checks. |
 
 ### Reading a diagnostic
@@ -130,7 +129,6 @@ guest status conventions. Use `settings` or `config show` to inspect the default
 | `-W`, `--dwarf` | `-D debug-info` | Reserve `-W` for Wasm. Keep `--dwarf` as an alias. |
 | `-D`, `--debug` | `-D logging` | Both now require a value. Migrate HTTP diagnostics too. |
 | `--dump-on-trap` | `-D dump-on-trap` | Alias |
-| `--formbt` | `-O formbt` | Keep as a documented shortcut |
 | `--canonicalize-nans` | `-W nan-canonicalization` | Alias in existing commands |
 | `--stack-switching`, `--no-bulk-memory` | `-W stack-switching`, `-W bulk-memory=n` | Aliases in `test` |
 | `--no-component-implements` | `-W component-implements=n` | Alias in existing component commands |

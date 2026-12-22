@@ -1,2 +1,2 @@
 ///|
-pub using @compiler {optimize_core, optimize}
+pub using @compiler {optimize}
