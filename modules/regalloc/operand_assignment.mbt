@@ -168,6 +168,14 @@ fn[F : FunctionView, S : AllocationSink] borrow_allocatable_register(
   }
   guard occupied_candidate is Some((reg, index, occupant)) else { return None }
   let occupant_location = reg_location({ ..reg, class: occupant.class, })
+  // Early and late operands can borrow the same register. The first borrow
+  // already scheduled its restore and may have kept the occupant spilled
+  // across the previous instruction. Saving it again would copy a temporary.
+  if borrow_restores[occupant.id] is Some(i) &&
+    plan.edits[i].position == After(instruction) &&
+    plan.edits[i].to == occupant_location {
+    return Some(reg)
+  }
   restored_residents.push(
     (
       index,

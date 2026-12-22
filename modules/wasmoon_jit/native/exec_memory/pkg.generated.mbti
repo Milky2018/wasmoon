@@ -14,7 +14,7 @@ pub fn finalize_exec_managed(@ffi.ExecCodeHandle, FixedArray[Byte], Int32) -> In
 
 pub fn release_exec_managed(@ffi.ExecCodeHandle) -> Int32
 
-pub fn stage_exec_managed(Int32, code_bytes? : Int32) -> @ffi.ExecCodeHandle
+pub fn stage_exec_managed(Int32, code_bytes? : Int32, offset_hint? : UInt32) -> @ffi.ExecCodeHandle
 
 // Errors
 
