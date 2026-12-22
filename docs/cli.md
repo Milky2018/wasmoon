@@ -163,8 +163,7 @@ locals and the final `end`, excluding the size prefix. The ratio divides
 native bytes by Wasm bytes. Use `-o FILE` to save text instead of printing it.
 
 - `--entry EXPORT` compiles functions reachable from this export and
-  initialization roots. Omit it to compile all definitions. The old
-  `--invoke` spelling remains an alias.
+  initialization roots. Omit it to compile all definitions.
 - `--func INDEX|NAME` filters the report only. Absolute decimal indices count
   imported functions, which have no body to display. A name can be a debug
   name, export alias or generated function label. Use the index to resolve

@@ -44,20 +44,11 @@ async test "CLI JIT uses shared imported globals, tables, and memory" {
   defer (@fs.remove(consumer) catch { _ => () })
   for function in ["run", "run-direct"] {
     inspect(
-      run_wasm(
-        consumer,
-        Some(function),
-        [],
-        [],
-        ["dep=" + provider],
-        [],
-        [],
-        [],
-        debug=false,
-        dump_on_trap=false,
-        use_jit=true,
-        false,
-      ),
+      run_with_options(consumer, {
+        ..test_run_options,
+        invoke: Some(function),
+        preloads: ["dep=" + provider],
+      }),
       content="0",
     )
   }

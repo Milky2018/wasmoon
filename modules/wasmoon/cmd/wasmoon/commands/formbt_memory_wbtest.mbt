@@ -242,11 +242,7 @@ test "inline VMContext global cells reuse values across linear memory stores" {
     @core_jit.build_func_signatures(m),
   )
   let (ctx, _) = @core_jit.bind_owned_jit_module_context(
-    m,
-    jit,
-    instance,
-    store,
-    classify_suspension=_ => false,
+    m, jit, instance, store,
   )
   defer ctx.close()
   assert_eq(ctx.call_core_func(store, instance, 0, [I32(0)]), [I32(64)])

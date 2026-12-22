@@ -1,4 +1,7 @@
 ///|
+using @wasmoon_jit {verify_compiled_jit_artifact}
+
+///|
 priv struct PreparedNativeModule {
   lowered : @types.Module
   validated : @validator.ValidatedModule
@@ -104,7 +107,6 @@ async fn bind_cached_jit(
       instance,
       store,
       loaded,
-      _ => false,
       use_subtype_indirect_check=preload ||
         module_indirect_subtype_check_reason(input.lowered) is Some(_),
     ) {
@@ -156,9 +158,7 @@ async fn compile_preload(
     err => return Err("JIT strict mode: compilation failed: \{err}")
   }
   report_cache_write(result.write_result) |> ignore
-  bind_native_module_context(input.lowered, instance, store, result.loaded, _ => {
-    false
-  })
+  bind_native_module_context(input.lowered, instance, store, result.loaded)
 }
 
 ///|
@@ -172,7 +172,6 @@ fn compile_native_module_context(
   source_module~ : Bytes? = None,
   instruction_sources~ : Array[Array[@types.InstructionSource]] = [],
   features~ : @validator.WasmFeatures = WasmFeatures(),
-  classify_suspension : (@runtime.RuntimeError) -> Bool,
 ) -> Result[@core_jit.JITModuleContext, String] {
   let input = match
     prepare_native_module(mod_, instance, store, None, features, source_module) {
@@ -199,14 +198,7 @@ fn compile_native_module_context(
     err =>
       return Err("JIT strict mode: artifact verification failed: \{Repr(err)}")
   }
-  bind_native_module_context(
-    input.lowered,
-    instance,
-    store,
-    loaded,
-    on_loaded~,
-    classify_suspension,
-  )
+  bind_native_module_context(input.lowered, instance, store, loaded, on_loaded~)
 }
 
 ///|
@@ -216,7 +208,6 @@ fn bind_native_module_context(
   store : @runtime.Store,
   loaded : @wasmoon_jit.LoadedArtifact,
   on_loaded? : (Int32) -> Unit,
-  classify_suspension : (@runtime.RuntimeError) -> Bool,
   use_subtype_indirect_check~ : Bool = true,
 ) -> Result[@core_jit.JITModuleContext, String] {
   let readonly_signatures = @core_jit.build_readonly_func_signatures(
@@ -245,7 +236,6 @@ fn bind_native_module_context(
     jm,
     instance,
     store,
-    classify_suspension~,
     require_fiber_stack=true,
     use_subtype_indirect_check~,
   ) catch {

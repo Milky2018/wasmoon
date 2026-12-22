@@ -1,5 +1,13 @@
 ///|
-using @wasmoon_jit {jit_artifact_compatibility, compile_validated_module_to_jit}
+using @compiler {
+  type CompileProgress,
+  compile_module,
+  compile_module_to_jit,
+  compile_validated_module_to_jit,
+}
+
+///|
+using @wasmoon_jit {type ValidatedJITInput, jit_artifact_compatibility}
 
 ///|
 fn minimal_i32_const_module_bytes() -> Bytes {

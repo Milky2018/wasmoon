@@ -4,7 +4,7 @@ End-to-end cram coverage for offline JIT inspection (`wasmoon explore`) and Comp
 
 ## Offline compilation (`wasmoon explore`)
 
-Inspect function compilation summaries, stage filtering (`milkir`, `mc`, `asm`), `--entry` / `--invoke` reachability, and built-in cross-target x64 and AArch64 disassembly:
+Inspect function compilation summaries, stage filtering (`milkir`, `mc`, `asm`), `--entry` reachability, and built-in cross-target x64 and AArch64 disassembly:
 
 ```mooncram Milky2018/wasmoon
 $ moonx Milky2018/wasmoon/cmd/wasmoon explore testdata/explorable.wat --target x64
@@ -63,18 +63,7 @@ x64 · baseline · Offline · entry one
 one () -> (I32)
 0 relocations · 0 traps · 0 safepoints
 
-$ moonx Milky2018/wasmoon/cmd/wasmoon explore testdata/explorable.wat --target x64 --invoke one
-Wasmoon · testdata/explorable.wat
-x64 · baseline · Offline · entry one
-1 compiled / 2 defined · 0 imported · 11 native bytes
-
- Index      Wasm    Native    Ratio  Function
-     1         4        11    2.75x  one
-
-one () -> (I32)
-0 relocations · 0 traps · 0 safepoints
-
-$ moonx Milky2018/wasmoon/cmd/wasmoon explore testdata/explorable.wat --target x64 --invoke one --stage mc
+$ moonx Milky2018/wasmoon/cmd/wasmoon explore testdata/explorable.wat --target x64 --entry one --stage mc
 Wasmoon · testdata/explorable.wat
 x64 · baseline · Offline · entry one
 1 compiled / 2 defined · 0 imported · 11 native bytes
@@ -201,39 +190,9 @@ block0:
 }
 ```
 
-`explore` option conflicts, out-of-range selectors, and invalid modules fail with clean diagnostics:
+`explore` out-of-range selectors and invalid modules fail with clean diagnostics:
 
 ```mooncram Milky2018/wasmoon
-$ moonx Milky2018/wasmoon/cmd/wasmoon explore testdata/explorable.wat --entry one --invoke zero
-@STDOUT (empty)
-@STDERR
-error: conflicting arguments: entry and invoke
-
-Usage: wasmoon explore [options] <file>
-
-Inspect fresh JIT compilation without executing the module
-
-Arguments:
-  file  Path to WASM or WAT file
-
-Options:
-  -h, --help                 Show help information.
-  --formbt                   Tune JIT code generation for MoonBit Wasm
-  --open-store               Advanced: disable private table specialization as with run --preload
-  --enable-cancellation      Advanced: compile with cancellation safepoints
-  --canonicalize-nans        Advanced: canonicalize arithmetic NaNs
-  --html                     Write an interactive report (default: <module>.html)
-  -W, --wasm <wasm>          Core Wasm features (-W help)
-  -D, --debug <debug>        Debug options (-D help)
-  --entry <entry>            Compile from this export and initialization roots without running
-  -o, --output <output>      Write text or HTML to this file
-  --func <func>              Show one function by absolute index, debug name or export
-  --memory-max <memory-max>  Advanced: maximum pages of memory 0 (0 to 4294967295)
-  -s, --stage <stage>        Repeat for source, milkir, opt-milkir, vcode, allocated-vcode, code-object, asm, mc or all (default summary in text, all in HTML)
-  --target <target>          Native target to inspect: host, x64, aarch64 [default: host]
-"" (escaped)
-[2]
-
 $ moonx Milky2018/wasmoon/cmd/wasmoon explore testdata/explorable.wat --func nope
 @STDOUT (empty)
 @STDERR
@@ -283,7 +242,7 @@ $ moonx Milky2018/wasmoon/cmd/wasmoon explore testdata/explorable.wat --memory-m
 Error: invalid value for --memory-max: '4294967296' (expected 0 to 4294967295)
 [2]
 
-$ moonx Milky2018/wasmoon/cmd/wasmoon explore testdata/explorable.wat --invoke zero --func 1
+$ moonx Milky2018/wasmoon/cmd/wasmoon explore testdata/explorable.wat --entry zero --func 1
 @STDOUT (empty)
 @STDERR
 Error: function 1 is outside the selected compilation

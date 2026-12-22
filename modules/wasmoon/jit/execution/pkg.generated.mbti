@@ -17,7 +17,7 @@ pub fn bind_instance_tables(@runtime.ModuleInstance, @runtime.Store, @jit.JITMod
 
 pub fn bind_nova(@runtime.Store, @validator.ValidatedModule, @runtime.ModuleInstance, budget~ : Int32?, enable_cancellation? : Bool, source_module~ : Bytes?, instruction_sources~ : Array[Array[@types.InstructionSource]]) -> JITModuleContext raise @runtime.RuntimeError
 
-pub fn bind_owned_jit_module_context(@types.Module, @jit.JITModule, @runtime.ModuleInstance, @runtime.Store, classify_suspension~ : (@runtime.RuntimeError) -> Bool, require_fiber_stack? : Bool, use_subtype_indirect_check? : Bool) -> (JITModuleContext, FuncrefRegistration) raise JITInstanceBindError
+pub fn bind_owned_jit_module_context(@types.Module, @jit.JITModule, @runtime.ModuleInstance, @runtime.Store, classify_suspension? : (@runtime.RuntimeError) -> Bool, require_fiber_stack? : Bool, use_subtype_indirect_check? : Bool) -> (JITModuleContext, FuncrefRegistration) raise JITInstanceBindError
 
 pub fn build_func_signatures(@types.Module) -> Array[(Array[@types.ValueType], Array[@types.ValueType])]
 

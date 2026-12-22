@@ -217,7 +217,7 @@ pub fn bind_owned_jit_module_context(
   jit_module : @compiled_jit.JITModule,
   instance : @runtime.ModuleInstance,
   store : @runtime.Store,
-  classify_suspension~ : (@runtime.RuntimeError) -> Bool,
+  classify_suspension~ : (@runtime.RuntimeError) -> Bool = _ => false,
   require_fiber_stack~ : Bool = false,
   use_subtype_indirect_check~ : Bool = true,
 ) -> (JITModuleContext, FuncrefRegistration) raise JITInstanceBindError {

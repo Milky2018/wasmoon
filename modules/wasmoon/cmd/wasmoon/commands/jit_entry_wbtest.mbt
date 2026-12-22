@@ -1,4 +1,24 @@
 ///|
+let test_run_options : RunOptions = {
+  invoke: None,
+  func_args: [],
+  wasm_args: [],
+  preloads: [],
+  dirs: [],
+  readonly_dirs: [],
+  envs: [],
+  wasi_options: [],
+  debug: false,
+  dump_on_trap: false,
+  use_jit: true,
+  enable_dwarf: false,
+  explore_output: None,
+  features: WasmFeatures(),
+  nan_canonicalization: false,
+  formbt: false,
+}
+
+///|
 async test "CLI entry preserves Store function identities and abstract array results" {
   let code = @core_wat.parse(
     (
@@ -58,23 +78,7 @@ async test "CLI JIT invokes the default entry and aliases by export name" {
   )
   defer (@fs.remove(path) catch { _ => () })
   for invoke in [None, Some("run")] {
-    assert_eq(
-      run_wasm(
-        path,
-        invoke,
-        [],
-        [],
-        [],
-        [],
-        [],
-        [],
-        debug=false,
-        dump_on_trap=false,
-        use_jit=true,
-        false,
-      ),
-      23,
-    )
+    assert_eq(run_with_options(path, { ..test_run_options, invoke, }), 23)
   }
 }
 
@@ -101,20 +105,7 @@ async test "CLI main module uses aliases of the same preloaded global" {
     ),
   )
   assert_eq(
-    run_wasm(
-      main,
-      None,
-      [],
-      [],
-      ["p=\{provider}"],
-      [],
-      [],
-      [],
-      debug=false,
-      dump_on_trap=false,
-      use_jit=true,
-      false,
-    ),
+    run_with_options(main, { ..test_run_options, preloads: ["p=\{provider}"], }),
     23,
   )
 }
@@ -143,20 +134,11 @@ async test "CLI preserves distinct import types for aliases of an immutable glob
   )
   for jit in [false, true] {
     assert_eq(
-      run_wasm(
-        main,
-        None,
-        [],
-        [],
-        ["p=\{provider}"],
-        [],
-        [],
-        [],
-        debug=false,
-        dump_on_trap=false,
-        use_jit=jit,
-        false,
-      ),
+      run_with_options(main, {
+        ..test_run_options,
+        preloads: ["p=\{provider}"],
+        use_jit: jit,
+      }),
       7,
     )
   }

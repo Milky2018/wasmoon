@@ -185,7 +185,6 @@ test "a known reference getter attributes division by zero to the inlined instru
     instance,
     store,
     fn(_) { () },
-    fn(_) { false },
     source_module=Some(bytes),
     instruction_sources=sources,
   ).unwrap()

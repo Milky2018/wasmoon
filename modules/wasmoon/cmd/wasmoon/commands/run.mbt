@@ -56,22 +56,13 @@ fn format_value(v : @types.Value) -> String {
 }
 
 ///|
-pub using @wasmoon_jit {
-  type CompileStage,
-  type CompileProgress,
-  type JITCompileError,
-  type ValidatedJITInput,
-  compile_module,
-  compile_module_to_jit,
-  verify_compiled_jit_artifact,
+using @compiler {
+  build_compile_mask,
   build_jit_function_names,
+  find_exported_func_idx,
+  module_indirect_subtype_check_reason,
+  use_closed_table,
 }
-
-///|
-using @wasmoon_jit {module_indirect_subtype_check_reason}
-
-///|
-using @compiler {build_compile_mask, use_closed_table, find_exported_func_idx}
 
 ///|
 priv struct PreloadInput {
@@ -113,45 +104,6 @@ pub(all) struct RunOptions {
   features : @validator.WasmFeatures
   nan_canonicalization : Bool
   formbt : Bool
-}
-
-///|
-/// Compatibility entry point for callers using the original command arguments.
-pub async fn run_wasm(
-  wasm_path : String,
-  invoke : String?,
-  func_args : Array[String],
-  wasm_args : Array[String],
-  preloads : Array[String],
-  dirs : Array[String],
-  envs : Array[String],
-  wasi_options : Array[String],
-  debug~ : Bool,
-  dump_on_trap~ : Bool,
-  use_jit~ : Bool,
-  enable_dwarf : Bool,
-  readonly_dirs~ : Array[String] = [],
-  explore_output~ : String? = None,
-  formbt~ : Bool = false,
-) -> Int32 {
-  run_with_options(wasm_path, {
-    invoke,
-    func_args,
-    wasm_args,
-    preloads,
-    dirs,
-    readonly_dirs,
-    envs,
-    wasi_options,
-    debug,
-    dump_on_trap,
-    use_jit,
-    enable_dwarf,
-    explore_output,
-    features: WasmFeatures(),
-    nan_canonicalization: false,
-    formbt,
-  })
 }
 
 ///|
@@ -956,7 +908,6 @@ async fn run_with_jit(
         jm,
         instance,
         store,
-        classify_suspension=fn(_) { false },
         require_fiber_stack=true,
         use_subtype_indirect_check=module_indirect_subtype_check_reason(mod_)
           is Some(_),

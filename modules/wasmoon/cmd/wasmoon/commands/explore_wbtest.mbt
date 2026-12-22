@@ -299,7 +299,7 @@ async test "explore matches standalone and open-store table specialization" {
         debug=false,
         formbt~,
         closed_store=closed,
-        invoke=Some("hit"),
+        entry=Some("hit"),
       ),
       content="0",
     )

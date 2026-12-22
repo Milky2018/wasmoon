@@ -138,7 +138,7 @@ pub struct CompilationPlan {
   manifest : @artifact.CompatibilityManifest
   // private fields
 }
-pub fn CompilationPlan::compile(Self, preparation_us~ : Int64, progress_start~ : @perf.Instant, scalar_cache? : ScalarCache?, debug~ : Bool, dump_on_trap~ : Bool, instruction_sources~ : Array[Array[@types.InstructionSource]], on_progress~ : (CompileProgress) -> Unit?, check_cancel? : () -> Bool, on_debug~ : ((String) -> Unit)?, diagnostics? : JitDiagnosticsObserver?) -> (@artifact.Artifact, JITDebugDB?) raise JITCompileError
+pub fn CompilationPlan::compile(Self, preparation_us~ : Int64, progress_start? : @perf.Instant, scalar_cache? : ScalarCache?, debug~ : Bool, dump_on_trap~ : Bool, instruction_sources~ : Array[Array[@types.InstructionSource]], on_progress? : (CompileProgress) -> Unit?, check_cancel? : () -> Bool, on_debug~ : ((String) -> Unit)?, diagnostics? : JitDiagnosticsObserver?) -> (@artifact.Artifact, JITDebugDB?) raise JITCompileError
 pub fn CompilationPlan::prepare(@validator.ValidatedModule, source_module? : Bytes?, instance_rewritten? : Bool, rewritten_binary? : Bytes?, actual_memory_max? : Int32?, local_compile_mask? : Array[Bool]?, force_subtype_indirect_check? : Bool?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool, closed_table? : Bool, target? : NativeTarget?, identity_namespace? : String) -> Self raise JitPipelineError
 pub fn CompilationPlan::scalar_cache_keys(Self, Array[Array[@types.InstructionSource]]) -> Array[(Int32, Int64, @artifact.ModuleIdentity)]
 

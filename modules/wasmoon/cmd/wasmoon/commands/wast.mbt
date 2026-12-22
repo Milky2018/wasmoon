@@ -5,14 +5,14 @@ fn is_truthy_env(v : String) -> Bool {
 
 ///|
 /// Run a WAST test script
-async fn run_wast(
+pub async fn run_testsuite(
   wast_path : String,
   use_jit~ : Bool,
   show_success~ : Bool,
-  features~ : @validator.WasmFeatures,
-  nan_canonicalization~ : Bool,
-  wasmtime_validation~ : Bool,
-  formbt~ : Bool,
+  features~ : @validator.WasmFeatures = WasmFeatures(),
+  nan_canonicalization~ : Bool = false,
+  wasmtime_validation~ : Bool = false,
+  formbt~ : Bool = false,
 ) -> Int32 {
   // Read WAST file
   let content = @utf8.decode_lossy(@fs.read_binary(wast_path)) catch {
@@ -89,7 +89,6 @@ async fn run_wast(
               last_compile_metrics = Some(@perf.export_json())
             }
           },
-          fn(_error) { false },
           formbt~,
           features~,
         ).map_err(message => "WAST " + message)
@@ -164,31 +163,4 @@ fn build_export_compile_mask(mod_ : @types.Module) -> Array[Bool]? {
     }
   }
   build_compile_mask(mod_, roots)
-}
-
-///|
-/// Run testsuite with a WAST file
-pub async fn run_testsuite(
-  wast_path : String,
-  use_jit~ : Bool,
-  show_success~ : Bool,
-  bulk_memory~ : Bool = true,
-  stack_switching~ : Bool = false,
-  features~ : @validator.WasmFeatures = WasmFeatures(
-    bulk_memory~,
-    stack_switching~,
-  ),
-  nan_canonicalization~ : Bool = false,
-  wasmtime_validation~ : Bool = false,
-  formbt~ : Bool = false,
-) -> Int32 {
-  run_wast(
-    wast_path,
-    use_jit~,
-    show_success~,
-    features~,
-    nan_canonicalization~,
-    wasmtime_validation~,
-    formbt~,
-  )
 }
