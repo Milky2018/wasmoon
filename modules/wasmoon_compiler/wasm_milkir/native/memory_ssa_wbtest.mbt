@@ -141,6 +141,45 @@ test "checked physical projections retain the original trap source location" {
 }
 
 ///|
+test "GC array updates predicate bounds with compact loop headers" {
+  for branch_on_zero in [false, true] {
+    let b = @milkir.FunctionBuilder("update")
+    b.add_param(I64) |> ignore
+    let src = b.add_param(Ref)
+    let dst = b.add_param(Ref)
+    let count = b.add_param(I32)
+    let header = b.create_block()
+    let i = b.add_block_param(header, I32)
+    let body = b.create_block()
+    let exit = b.create_block()
+    b.jump(header, [b.iconst_i32(0)])
+    b.switch_to_block(header)
+    let more = b.icmp_slt(i, count)
+    if branch_on_zero {
+      b.brz(more, exit, body)
+    } else {
+      b.brnz(more, body, exit)
+    }
+    b.switch_to_block(body)
+    let x = @wasm_milkir.array_get(b, 1, src, i, I32)
+    let y = @wasm_milkir.array_get(b, 1, dst, i, I32)
+    @wasm_milkir.array_set(b, 1, dst, i, b.iadd(x, y))
+    b.jump(header, [b.iadd(i, b.iconst_i32(1))])
+    b.switch_to_block(exit)
+    b.return_([])
+    let function = b.finalize()
+    let predicated = Ref(false)
+    prepare_gc_memory(function, test_context(), on_event=event => {
+      if event is PreparationStarted(name="gc_memory_predication_cleanup") {
+        predicated.val = true
+      }
+    })
+    assert_true(predicated.val)
+    assert_true(verify_gc_borrows(function))
+  }
+}
+
+///|
 test "GC loop placement does not oscillate with single-use rematerialization" {
   let builder = @milkir.FunctionBuilder("bounded_loop_placement")
   builder.add_param(I64) |> ignore
