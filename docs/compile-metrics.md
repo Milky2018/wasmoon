@@ -38,8 +38,7 @@ the JSON with `@perf.export_json()` from `Milky2018/wasmoon_jit/perf`.
 
 ### Module-level fields
 
-- `schema_version` (`8` removes `functions[].opt_level` because MilkIR now uses
-  one optimization pipeline)
+- `schema_version` (version 8 omits per-function optimization levels)
 - `expected_functions`
 - `module_compile_us`
 - `compile_subphases[]` for module preparation when detailed metrics are

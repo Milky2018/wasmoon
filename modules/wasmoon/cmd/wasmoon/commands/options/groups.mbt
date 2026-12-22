@@ -162,15 +162,6 @@ fn definitions(
           "Emit cancellation checks (--enable-cancellation)",
         ),
       ]
-    (
-      "run"
-      | "test"
-      | "explore"
-      | "serve"
-      | "component"
-      | "component-test",
-      "optimize",
-    ) => [("formbt", Some(false), "Tune JIT code for MoonBit Wasm (--formbt)")]
     _ => []
   }
 }
@@ -248,7 +239,6 @@ pub fn group_help(argv : ArrayView[String], tools~ : Bool = false) -> String? {
   let group = match flag {
     "-S" | "--wasi" => "wasi"
     "-W" | "--wasm" => "wasm"
-    "-O" | "--optimize" => "optimize"
     "-D" | "--debug" => "debug"
     "-C" | "--codegen" => "codegen"
     _ => return None

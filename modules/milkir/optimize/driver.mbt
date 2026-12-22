@@ -46,7 +46,7 @@ fn run_acyclic_optimization_pass_with_analysis(
   func : @milkir.Function,
   analysis : FunctionAnalysis,
   limit : Int32,
-) -> (Bool, OptResult) {
+) -> Bool {
   let before = instruction_count(func)
   let perf_on = perf_enabled()
   let tick = if perf_on { perf_tick_now() } else { 0L }
@@ -70,7 +70,7 @@ fn run_acyclic_optimization_pass_with_analysis(
       value_lookup_probes=Some(optimize_stats.value_lookup_probes),
     )
   }
-  (optimize_stats.rewrite_changed, { changed: optimize_stats.changed, })
+  optimize_stats.changed
 }
 
 ///|
@@ -216,27 +216,17 @@ fn run_acyclic_pipeline_after_normalization(
   limit : Int32,
   analysis : FunctionAnalysis,
 ) -> OptResult {
-  let result = OptResult()
-  let (rewrite_changed, gvn_result) = run_acyclic_optimization_pass_with_analysis(
+  let changed = run_acyclic_optimization_pass_with_analysis(
     func, analysis, limit,
   )
-  if rewrite_changed {
-    result.mark_changed()
-  }
-  if gvn_result.changed {
-    result.mark_changed()
-  }
   // Budgeted passes may stop after a safe partial rewrite. Re-establish the
   // canonical IR form unconditionally afterward.
   let final_cleanup = run_mandatory_final_cleanup_with_analysis(
     func,
     analysis,
-    needs_dce || rewrite_changed || gvn_result.changed,
+    needs_dce || changed,
   )
-  if final_cleanup.changed {
-    result.mark_changed()
-  }
-  result
+  { changed: changed || final_cleanup.changed, }
 }
 
 ///|

@@ -5,7 +5,6 @@
 
 ///|
 priv struct AcyclicRewriteStats {
-  mut changed : Bool
   mut attempts : Int32
   mut applied : Int32
   mut created_instructions : Int32
@@ -13,7 +12,7 @@ priv struct AcyclicRewriteStats {
 
 ///|
 fn AcyclicRewriteStats::AcyclicRewriteStats() -> AcyclicRewriteStats {
-  { changed: false, attempts: 0, applied: 0, created_instructions: 0, }
+  { attempts: 0, applied: 0, created_instructions: 0, }
 }
 
 ///|

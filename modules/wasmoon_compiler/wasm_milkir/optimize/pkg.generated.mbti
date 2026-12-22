@@ -7,9 +7,7 @@ import {
 }
 
 // Values
-pub fn optimize(@milkir.Function, @wasm_milkir.WasmValidationContext, expand_checked_leaves? : Bool, specialize_bulk_memory? : (@milkir.Function) -> Bool, immutable_table_zero_targets? : Map[Int32, Int32], immutable_tables? : Map[Int32, Map[Int32, Int32]], scalar_callees? : Map[Int32, @milkir.Function], verify_ir? : Bool) -> Bool raise @milkir.VerifyError
-
-pub fn optimize_core(@milkir.Function) -> Bool
+pub fn optimize(@milkir.Function, @wasm_milkir.WasmValidationContext, expand_checked_leaves? : Bool, specialize_bulk_memory? : (@milkir.Function) -> Bool, immutable_tables? : Map[Int32, Map[Int32, Int32]], scalar_callees? : Map[Int32, @milkir.Function], verify_ir? : Bool) -> Bool raise @milkir.VerifyError
 
 // Errors
 

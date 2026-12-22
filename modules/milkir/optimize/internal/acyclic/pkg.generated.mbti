@@ -17,7 +17,6 @@ pub struct AcyclicOptimizeStats {
   work_done : Int32
   budget_exhausted : Bool
   value_lookup_probes : Int32
-  rewrite_changed : Bool
   rewrite_attempts : Int32
   rewrite_applied : Int32
   rewrite_created_instructions : Int32

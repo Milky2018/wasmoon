@@ -18,7 +18,7 @@ pub fn clone_region(@milkir.Function, Array[@milkir.Block], replace_instruction?
 
 pub fn compute_use_counts(@milkir.Function) -> Array[Int32]
 
-pub fn hoist_loop_invariants(@milkir.Function, guard_entries? : Bool) -> OptResult
+pub fn hoist_loop_invariants(@milkir.Function) -> OptResult
 
 pub fn install_optimization_metrics_sink(OptimizationMetricsSink) -> Unit
 

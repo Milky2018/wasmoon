@@ -1,6 +1,5 @@
 ///|
 test "formbt is available on each native compilation command" {
-  let cli = build_command()
   let cases : Array[Array[String]] = [
     ["run", "--formbt", "core.wasm"],
     ["explore", "--formbt", "core.wasm"],
@@ -11,17 +10,19 @@ test "formbt is available on each native compilation command" {
     ["serve", "--formbt", "service.wasm"],
   ]
   for argv in cases {
-    guard cli.parse(argv=argv[:]).subcommand is Some((command, options)) else {
-      fail("missing subcommand")
-    }
-    assert_eq(command, argv[0])
-    assert_eq(options.flags.get("formbt"), Some(true))
+    assert_eq(switches_for(argv).get("formbt"), Some(true))
   }
-  try
-    cli.parse(argv=["component", "--validate", "--formbt", "component.wasm"])
-  catch {
-    _ => ()
-  } noraise {
-    _ => fail("validation accepted a JIT profile")
+  for
+    argv in [
+      ["component", "--validate", "--formbt", "component.wasm"],
+      ["component", "--formbt", "component.wasm"],
+      ["run", "--engine", "tiered", "--formbt", "core.wasm"],
+      ["run", "--engine", "nova", "--formbt", "core.wasm"],
+    ] {
+    try switches_for(argv) catch {
+      _ => ()
+    } noraise {
+      _ => fail("accepted invalid options " + argv.join(" "))
+    }
   }
 }

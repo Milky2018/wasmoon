@@ -149,15 +149,12 @@ fn hoist_short_loop_invariants(
 ///|
 /// Loop Invariant Code Motion
 /// Moves loop-invariant computations out of loops to the preheader
-pub fn hoist_loop_invariants(
-  func : @milkir.Function,
-  guard_entries~ : Bool = false,
-) -> OptResult {
+pub fn hoist_loop_invariants(func : @milkir.Function) -> OptResult {
   let result = OptResult()
   // Rebuild only when an entry guard changes the CFG. Re-running a complete
   // scalar pipeline between placements can sink the same cheap constants
   // back into the loop and make instruction motion oscillate indefinitely.
-  for _ in 0..<(if guard_entries { 16 } else { 1 }) {
+  for _ in 0..<16 {
     let cfg = @milkir.CFG::build(func)
     let loops = cfg.find_loops()
     if loops.is_empty() {
@@ -168,7 +165,6 @@ pub fn hoist_loop_invariants(
       cfg,
       loops,
       loop_definition_blocks(func),
-      guard_entries~,
     )
     if placement.changed {
       result.mark_changed()
@@ -186,18 +182,18 @@ fn hoist_loop_invariants_once(
   cfg : @milkir.CFG,
   loops : Array[@milkir.Loop],
   value_to_block : Array[Int32],
-  guard_entries~ : Bool,
 ) -> (OptResult, Bool) {
   let result = OptResult()
 
   // Process each loop
   for loop_ in loops {
-    let header_reads = if guard_entries {
-      first_iteration_invariants(func, loop_, value_to_block, header_only=true)
-    } else {
-      Map([])
-    }
-    let body_reads = if guard_entries && header_reads.is_empty() {
+    let header_reads = first_iteration_invariants(
+      func,
+      loop_,
+      value_to_block,
+      header_only=true,
+    )
+    let body_reads = if header_reads.is_empty() {
       first_iteration_invariants(func, loop_, value_to_block)
     } else {
       Map([])

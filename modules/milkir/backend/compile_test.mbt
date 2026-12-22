@@ -62,22 +62,6 @@ test "compile_core_function rejects malformed dead IR before optimization" {
     [0, 2],
     [0, 1],
   )
-  for optimize in [false, true] {
-    let rejected = try {
-      let _ = @backend.compile_core_function(
-        make_invalid(),
-        X64,
-        x64_abi,
-        optimize~,
-      )
-      false
-    } catch {
-      NativeLoweringFailed(cause=InvalidMilkIR(_)) => true
-      _ => false
-    }
-    inspect(rejected, content="true")
-  }
-
   let make_dead_dialect = fn() {
     let function = @milkir.Function::with_signature(
       "dead_dialect_ext",
@@ -100,14 +84,9 @@ test "compile_core_function rejects malformed dead IR before optimization" {
     }
     function
   }
-  for optimize in [false, true] {
+  for function in [make_invalid(), make_dead_dialect()] {
     let rejected = try {
-      let _ = @backend.compile_core_function(
-        make_dead_dialect(),
-        X64,
-        x64_abi,
-        optimize~,
-      )
+      let _ = @backend.compile_core_function(function, X64, x64_abi)
       false
     } catch {
       NativeLoweringFailed(cause=InvalidMilkIR(_)) => true

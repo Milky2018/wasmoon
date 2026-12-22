@@ -39,7 +39,6 @@ pub fn compile_core_function(
   architecture : @code_object.Architecture,
   internal_abi : @vcode.InternalAbi,
   protocol~ : @native.CallProtocol = Platform,
-  optimize~ : Bool = true,
 ) -> (@code_object.UnlinkedCodeObject, Int32) raise BackendCompileError {
   function.verify_core() catch {
     error =>
@@ -47,9 +46,7 @@ pub fn compile_core_function(
         cause=@milkir_native.NativeLowerError::invalid_milkir(error.to_string()),
       )
   }
-  if optimize {
-    @optimize.optimize(function) |> ignore
-  }
+  @optimize.optimize(function) |> ignore
   let params = function.params.map(param => lower_ir_type(param.1))
   let results = function.results.map(lower_ir_type)
   let context = @vcode.LoweringContext(internal_abi)

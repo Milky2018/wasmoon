@@ -20,7 +20,7 @@ too. Missing extension contracts retain unknown memory effects; unknown writes
 invalidate all logical regions and the address epoch.
 
 Wasm allocation retains its allocation, trap and collection effects in default
-compilation, while `-O formbt` (`expand_checked_leaves`) allows eliminating
+compilation, while `--formbt` (`expand_checked_leaves`) allows eliminating
 zero-use non-escaping `StructNew`/`StructNewDefault` allocations in
 MoonBit-generated code; in both modes allocation does
 not claim to write existing logical fields. Bulk array updates retain element

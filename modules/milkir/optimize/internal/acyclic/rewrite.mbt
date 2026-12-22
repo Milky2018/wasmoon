@@ -539,9 +539,6 @@ fn OptimizerSession::rewrite_inst(
     self.stats.applied = self.stats.applied + 1
     changed = true
   }
-  if changed {
-    self.stats.changed = true
-  }
   self.record_definition(inst)
   changed
 }
