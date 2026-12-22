@@ -119,7 +119,13 @@ stack-to-stack is `spill_to_spill`.
 
 ## Capturing compile metrics
 
-Set `WASMOON_PERF_METRICS=1` and `WASMOON_PERF_METRICS_FILE=<path>` on the Wasmoon invocation to capture a workload. For a cold comparison across the algorithm corpus, run `moonx scripts/benchmark_algorithms_parity.mbtx`.
+Set `WASMOON_PERF_METRICS=1` and `WASMOON_PERF_METRICS_FILE=<path>` on the Wasmoon invocation to capture a workload.
+
+Run `moonx scripts/benchmark_algorithms_parity.mbtx` to compare Wasmoon
+(`--engine tiered`) with Wasmtime (serial compilation). Each engine runs
+each workload once with its own empty cache. The JIT report covers complete
+images only, so a cold Tiered run reports both `freshly_compiled` and
+`cache_hit` as false even when it promotes hot functions.
 
 ## Notes
 
