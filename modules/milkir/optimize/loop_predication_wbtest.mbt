@@ -126,6 +126,21 @@ test "counted loop predication removes only proven fast-loop checks" {
 }
 
 ///|
+test "increasing loops guard a shared length with one signed comparison" {
+  let function = counted_bounds_fixture()
+  let limit = function.params[2].0
+  let length = function.params[3].0
+  assert_true(predicate_counted_loop_bounds(function).changed)
+  function.verify()
+  let checks = test_block_instructions(function, function.blocks[0]).filter(inst => {
+    inst.args.contains(limit) || inst.args.contains(length)
+  })
+  guard checks is [check] else { fail("expected a single limit guard") }
+  assert_true(check.opcode is Scalar(IntCompare(Sle)))
+  assert_eq(check.args, [limit, length])
+}
+
+///|
 test "counted loop predication rejects unproved steps and collecting fast paths" {
   for
     function in [

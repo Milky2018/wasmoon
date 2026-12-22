@@ -182,10 +182,13 @@ test "GC array update with a compact header checks both array lengths" {
     #|  local.get $dst local.get $b_len i32.const 1 i32.sub array.get $a))
   for
     (src, dst, count) in [
+      (2, 2, 2),
       (4, 4, 4),
       (4, 5, 4),
       (0, 1, 0),
       (0, 1, -1),
+      (0, 1, -2147483648),
+      (1, 1, 2147483647),
       (3, 4, 4),
       (4, 3, 4),
     ] {

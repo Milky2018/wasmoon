@@ -614,18 +614,10 @@ pub fn predicate_counted_loop_bounds(
         checks.push(condition)
       }
     }
-    // Signed guards can share the same proof only in the nonnegative domain.
-    // Every rejected domain retains the complete original loop.
-    if !readonly_lengths {
-      for _, length in lengths {
-        checks.push(
-          predication_value(function, preheader, IntCompare(Sge), [length, zero]),
-        )
-      }
-    }
-    if readonly_lengths {
-      // On entry to any iteration 0 <= i < limit, so length >= limit
-      // implies length - 1 cannot wrap. A negative limit runs zero iterations.
+    if increasing {
+      // Every iteration has 0 <= index <= primary < limit. Signed
+      // limit <= length therefore proves both signed and unsigned bounds
+      // and keeps length - 1 from wrapping. Nonpositive limits skip the body.
       let entry_limit = match sunk_limit {
         Some(bits) => predication_value(function, preheader, IntConst(bits), [])
         None => limit
@@ -634,17 +626,6 @@ pub fn predicate_counted_loop_bounds(
         checks.push(
           predication_value(function, preheader, IntCompare(Sle), [
             entry_limit, length,
-          ]),
-        )
-      }
-    } else if increasing {
-      checks.push(
-        predication_value(function, preheader, IntCompare(Sge), [limit, zero]),
-      )
-      for _, length in lengths {
-        checks.push(
-          predication_value(function, preheader, IntCompare(Ule), [
-            limit, length,
           ]),
         )
       }
@@ -661,6 +642,11 @@ pub fn predicate_counted_loop_bounds(
         )
       }
     } else {
+      for _, length in lengths {
+        checks.push(
+          predication_value(function, preheader, IntCompare(Sge), [length, zero]),
+        )
+      }
       for (initial_index, offset, length) in decreasing_bounds {
         checks.push(
           predication_value(
