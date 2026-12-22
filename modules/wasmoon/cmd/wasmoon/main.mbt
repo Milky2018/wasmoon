@@ -337,9 +337,7 @@ fn build_command() -> @argparse.Command {
           OptionArg(
             "entry",
             about="Compile from this export and initialization roots without running",
-            conflicts_with=["invoke"],
           ),
-          OptionArg("invoke", hidden=true),
           OptionArg(
             "output",
             short='o',
@@ -623,10 +621,7 @@ async fn main {
         debug=sub.flags.get("logging") is Some(true),
         formbt=sub.flags.get("formbt") is Some(true),
         target_name~,
-        invoke=match sub.values.get("entry") {
-          Some([name]) => Some(name)
-          _ => sub.values.get("invoke").map(values => values[0])
-        },
+        entry=sub.values.get("entry").map(values => values[0]),
         func_name=if func_idx is None { selector } else { None },
         output=sub.values.get("output").map(values => values[0]),
         closed_store=!(sub.flags.get("open-store") is Some(true)),

@@ -32,7 +32,7 @@ pub fn ValidatedJITInput::validated_module(
 /// cannot mutate non-exported local tables in any instance using this code.
 pub fn ValidatedJITInput::compile(
   self : ValidatedJITInput,
-  on_progress~ : (CompileProgress) -> Unit? = fn(_event) { None },
+  on_progress? : (CompileProgress) -> Unit?,
   enable_cancellation~ : Bool = false,
   nan_canonicalization~ : Bool = false,
   formbt~ : Bool = false,
@@ -40,7 +40,12 @@ pub fn ValidatedJITInput::compile(
 ) -> @artifact.Artifact raise JITCompileError {
   // An embedding can guarantee closed tables even when the standalone
   // CLI cannot prove that property for a module with imports.
-  let progress_start = @perf.tick_now()
+  let perf_on = @perf.enabled()
+  let progress_start = if perf_on || on_progress is Some(_) {
+    Some(@perf.tick_now())
+  } else {
+    None
+  }
   let plan = @compiler.CompilationPlan::prepare(
     self.validated,
     source_module=Some(self.bytes),
@@ -55,13 +60,13 @@ pub fn ValidatedJITInput::compile(
     debug=false,
     dump_on_trap=false,
     instruction_sources=self.instruction_sources,
-    progress_start~,
-    preparation_us=if @perf.enabled() {
-      @perf.elapsed_us(progress_start)
+    progress_start?,
+    preparation_us=if perf_on && progress_start is Some(start) {
+      @perf.elapsed_us(start)
     } else {
       0L
     },
-    on_progress~,
+    on_progress?,
     on_debug=None,
   ).0
 }
@@ -109,7 +114,7 @@ pub fn ValidatedJITInput::cache_file(
 pub async fn ValidatedJITInput::load_or_compile(
   self : ValidatedJITInput,
   cache_dir~ : String,
-  on_progress~ : (CompileProgress) -> Unit? = fn(_event) { None },
+  on_progress? : (CompileProgress) -> Unit?,
   enable_cancellation~ : Bool = false,
   nan_canonicalization~ : Bool = false,
   formbt~ : Bool = false,
@@ -123,7 +128,7 @@ pub async fn ValidatedJITInput::load_or_compile(
     } else {
       None
     },
-    on_progress~,
+    on_progress?,
     enable_cancellation~,
     nan_canonicalization~,
     formbt~,
@@ -148,7 +153,7 @@ pub async fn ValidatedJITInput::load_or_compile_bytes(
   features~ : @validator.WasmFeatures = WasmFeatures(),
   parse_limits? : @parser.ParseLimits,
   admit_parse_work~ : ((Int64) -> Bool)? = None,
-  on_progress~ : (CompileProgress) -> Unit? = fn(_event) { None },
+  on_progress? : (CompileProgress) -> Unit?,
   enable_cancellation~ : Bool = false,
   nan_canonicalization~ : Bool = false,
   formbt~ : Bool = false,
@@ -159,7 +164,7 @@ pub async fn ValidatedJITInput::load_or_compile_bytes(
     features~,
     parse_limits?,
     admit_parse_work~,
-    on_progress~,
+    on_progress?,
     enable_cancellation~,
     nan_canonicalization~,
     formbt~,

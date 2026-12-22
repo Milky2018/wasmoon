@@ -274,7 +274,7 @@ pub async fn load_or_compile_skeleton_jit(
   nan_canonicalization~ : Bool = false,
   formbt~ : Bool = false,
   closed_table~ : Bool = false,
-  on_progress~ : (CompileProgress) -> Unit? = fn(_) { None },
+  on_progress? : (CompileProgress) -> Unit?,
   on_stage~ : (JITCacheStage) -> Unit = fn(_) { () },
   on_debug~ : ((String) -> Unit)? = None,
 ) -> CachedValidatedJIT {
@@ -349,7 +349,7 @@ pub async fn load_or_compile_skeleton_jit(
     formbt~,
     closed_table~,
     skip_lookup=true,
-    on_progress~,
+    on_progress?,
     on_stage~,
     on_debug~,
   )
@@ -379,7 +379,7 @@ pub async fn load_or_compile_binary_jit(
   nan_canonicalization~ : Bool = false,
   formbt~ : Bool = false,
   closed_table~ : Bool = false,
-  on_progress~ : (CompileProgress) -> Unit? = fn(_) { None },
+  on_progress? : (CompileProgress) -> Unit?,
   on_stage~ : (JITCacheStage) -> Unit = fn(_) { () },
   on_debug~ : ((String) -> Unit)? = None,
 ) -> CachedValidatedJIT {
@@ -399,7 +399,7 @@ pub async fn load_or_compile_binary_jit(
     nan_canonicalization~,
     formbt~,
     closed_table~,
-    on_progress~,
+    on_progress?,
     on_stage~,
     on_debug~,
   )
@@ -428,7 +428,7 @@ pub async fn load_or_compile_validated_jit(
   dump_on_trap~ : Bool = false,
   skip_lookup~ : Bool = false,
   diagnostics~ : JitDiagnosticsObserver? = None,
-  on_progress~ : (CompileProgress) -> Unit? = fn(_) { None },
+  on_progress? : (CompileProgress) -> Unit?,
   on_stage~ : (JITCacheStage) -> Unit = fn(_) { () },
   on_debug~ : ((String) -> Unit)? = None,
 ) -> JITCacheResult {
@@ -494,7 +494,6 @@ pub async fn load_or_compile_validated_jit(
   }
   on_stage(Lookup)
   let (artifact, debug_db) = plan.compile(
-    progress_start=@perf.tick_now(),
     preparation_us~,
     scalar_cache=scalar_cache.map(cache => {
       lookup: index => cache.lookup(index),
@@ -504,7 +503,7 @@ pub async fn load_or_compile_validated_jit(
     debug=on_debug is Some(_),
     dump_on_trap~,
     diagnostics~,
-    on_progress~,
+    on_progress?,
     on_debug~,
   )
   on_stage(Compile)

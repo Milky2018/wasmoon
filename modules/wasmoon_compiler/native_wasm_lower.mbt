@@ -312,10 +312,22 @@ fn NativeCompiler::compile_wasm_body(
     (0, Ptr64),
   ])
   let target_lower_tick : Ref[@perf.PerfTick?] = { val: None, }
-  let observer = if record_metrics {
+  let metrics = if record_metrics {
     target_compile_metrics_observer(target_lower_tick)
   } else {
     fn(_) { () }
+  }
+  let observer = if self.on_stage is Some(report) {
+    fn(event : @vcode.TargetCompileEvent) {
+      match event {
+        RegallocStarted => report(function_index, Regalloc)
+        EmissionStarted => report(function_index, Codegen)
+        _ => ()
+      }
+      metrics(event)
+    }
+  } else {
+    metrics
   }
   let detail = match diagnostics {
     Some(d) => d.detail

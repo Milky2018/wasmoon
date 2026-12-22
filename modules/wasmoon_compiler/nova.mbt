@@ -185,11 +185,9 @@ pub fn NovaCompiler::compile_entry(
     }
     let (image, _) = plan.compile(
       preparation_us=0L,
-      progress_start=@perf.tick_now(),
       debug=false,
       dump_on_trap=false,
       instruction_sources=self.sources,
-      on_progress=_ => None,
       on_debug=None,
     )
     guard image.functions.length() == 1 &&

@@ -1462,6 +1462,7 @@ pub fn artifact_function_from_code_object(
 /// artifact representation. Symbolic relocations are retained unchanged.
 struct NativeCompiler {
   mutable_callee : ((Int32) -> Bool)?
+  on_stage : ((Int32, CompileStage) -> Unit)?
   countdown_leaves : Set[Int32]
   countdown_callers : Set[Int32]
   countdown_entries : Set[@native.CodeSymbol]
@@ -1547,6 +1548,7 @@ fn native_compiler(
 ) -> NativeCompiler {
   {
     mutable_callee: None,
+    on_stage: None,
     countdown_leaves: Set([]),
     countdown_callers: Set([]),
     countdown_entries: Set([]),

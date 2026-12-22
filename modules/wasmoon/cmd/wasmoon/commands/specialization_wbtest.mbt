@@ -122,9 +122,7 @@ test "GC closure calls retain poll, executable check, mutable slot and null trap
     m,
     Imports(store),
   )
-  let ctx = compile_native_module_context(m, instance, store, _ => (), _ => {
-    false
-  }).unwrap()
+  let ctx = compile_native_module_context(m, instance, store, _ => ()).unwrap()
   defer ctx.close()
   assert_eq(ctx.call_core_func(store, instance, 3, [I32(10)]), [I32(24)])
   assert_eq(ctx.call_core_func(store, instance, 4, [I32(10)]), [I32(16)])
@@ -170,11 +168,7 @@ test "nested closure traps retain the wrapper and its call site" {
     @core_jit.build_func_signatures(m),
   )
   let (ctx, _) = @core_jit.bind_owned_jit_module_context(
-    m,
-    jit,
-    instance,
-    store,
-    classify_suspension=_ => false,
+    m, jit, instance, store,
   )
   defer ctx.close()
   try ctx.call_core_func(store, instance, 2, [I32(0)]) catch {
@@ -262,11 +256,7 @@ test "formbt devirtualizes polled Wasm-GC closures with non-null checks and trai
     @core_jit.build_func_signatures(m),
   )
   let (ctx, _) = @core_jit.bind_owned_jit_module_context(
-    m,
-    jit,
-    instance,
-    store,
-    classify_suspension=_ => false,
+    m, jit, instance, store,
   )
   defer ctx.close()
   assert_eq(ctx.call_core_func(store, instance, 5, [I32(5)]), [I32(25)])
@@ -377,11 +367,7 @@ test "formbt eliminates dead Wasm-GC allocations in specialized closure and box 
     @core_jit.build_func_signatures(m),
   )
   let (ctx, _) = @core_jit.bind_owned_jit_module_context(
-    m,
-    jit,
-    instance,
-    store,
-    classify_suspension=_ => false,
+    m, jit, instance, store,
   )
   defer ctx.close()
   assert_eq(ctx.call_core_func(store, instance, 4, [I32(4)]), [I32(18)])
@@ -504,11 +490,7 @@ test "closure specialization guards multi-use mutable captures, aliased slot reb
     @core_jit.build_func_signatures(m),
   )
   let (ctx, _) = @core_jit.bind_owned_jit_module_context(
-    m,
-    jit,
-    instance,
-    store,
-    classify_suspension=_ => false,
+    m, jit, instance, store,
   )
   defer ctx.close()
   debug_inspect(ctx.call_core_func(store, instance, 8, []), content="[I32(7)]")

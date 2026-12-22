@@ -3,14 +3,19 @@
 Use [`Milky2018/wasmoon_compiler.compile_module`](../modules/wasmoon_compiler/pkg.generated.mbti)
 for binary compilation on main. The [native facade](../modules/wasmoon_jit/pkg.generated.mbti)
 reexports it. Pass `on_progress` alongside optional features, target,
-diagnostics, optimization, cancellation, NaN and MoonBit profile settings.
+diagnostics, cancellation, NaN and MoonBit profile settings.
 The caller can catch parse, validation, target, manifest, optimization and lowering errors directly.
 Optimization and lowering errors include the function index. A failed compilation emits one
 `Failed` event with the diagnostic before raising the error.
 
 ## Progress callback
 
-`on_progress` receives `CompileProgress` events with:
+Omitting `on_progress` skips progress timing and event construction.
+With a listener, `Regalloc` and `Codegen` mark the start of register allocation
+and machine code emission. An allocation retry for the same function does
+not repeat the `Regalloc` notification.
+
+Each `CompileProgress` event includes the following fields.
 
 - `stage`: `Parse`, `Verify`, `Translate`, `Optimize`, `Lower`, `Regalloc`, `Codegen`, `Link`, `Done`, `Failed`
 - `func_idx`, `func_name` (for per-function stages)

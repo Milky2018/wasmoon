@@ -8,7 +8,7 @@ pub async fn run_explore(
   debug~ : Bool,
   formbt~ : Bool = false,
   target_name~ : String = "host",
-  invoke~ : String? = None,
+  entry~ : String? = None,
   func_name~ : String? = None,
   output~ : String? = None,
   closed_store~ : Bool = true,
@@ -35,7 +35,6 @@ pub async fn run_explore(
     Some(name) => Some(Name(name))
     None => func_index.map(index => Index(index))
   }
-  let entry = invoke
   let on_debug = if debug { Some(@logger.debug) } else { None }
   let report = @explorer.explore(
     input,

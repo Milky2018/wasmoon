@@ -83,7 +83,6 @@ pub fn bind_nova(
       jm,
       instance,
       store,
-      classify_suspension=_ => false,
       require_fiber_stack=true,
     ).0
   } catch {

@@ -94,21 +94,24 @@ pub fn CompileProgress::CompileProgress(
 
 ///|
 fn emit_compile_progress(
-  on_progress : (CompileProgress) -> Unit?,
+  on_progress : ((CompileProgress) -> Unit?)?,
   stage : CompileStage,
-  compile_start : @perf.PerfTick,
+  compile_start : @perf.PerfTick?,
   total_funcs : Int32,
   compiled_funcs : Int32,
   func_idx~ : Int32? = None,
   func_name~ : String? = None,
   message~ : String? = None,
 ) -> Unit {
-  on_progress(
+  guard on_progress is Some(notify) && compile_start is Some(start) else {
+    return
+  }
+  notify(
     CompileProgress(
       stage,
       total_funcs,
       compiled_funcs,
-      @perf.elapsed_us(compile_start),
+      @perf.elapsed_us(start),
       func_idx~,
       func_name~,
       message~,
@@ -568,12 +571,12 @@ pub fn compile_module(
   features~ : @validator.WasmFeatures = WasmFeatures(),
   target? : NativeTarget,
   diagnostics~ : JitDiagnosticsObserver? = None,
-  on_progress~ : (CompileProgress) -> Unit? = fn(_event) { None },
+  on_progress? : (CompileProgress) -> Unit?,
   enable_cancellation~ : Bool = false,
   nan_canonicalization~ : Bool = false,
   formbt~ : Bool = false,
 ) -> @artifact.Artifact raise JITCompileError {
-  let compile_start = @perf.tick_now()
+  let compile_start = on_progress.map(_ => @perf.tick_now())
   emit_compile_progress(on_progress, Parse, compile_start, 0, 0)
   let (wasm_module, instruction_sources) = @parser.parse_module_with_sources(
     module_bytes,
@@ -615,34 +618,6 @@ pub fn compile_module(
       raise ValidationFailed(message)
     }
   }
-  compile_validated_binary_to_jit(
-    wasm_module,
-    module_bytes,
-    instruction_sources,
-    compile_start,
-    target~,
-    diagnostics~,
-    on_progress~,
-    enable_cancellation~,
-    nan_canonicalization~,
-    formbt~,
-  )
-}
-
-///|
-fn compile_validated_binary_to_jit(
-  wasm_module : @types.Module,
-  module_bytes : Bytes,
-  instruction_sources : Array[Array[@types.InstructionSource]],
-  compile_start : @perf.PerfTick,
-  target~ : NativeTarget?,
-  diagnostics~ : JitDiagnosticsObserver? = None,
-  on_progress~ : (CompileProgress) -> Unit?,
-  enable_cancellation~ : Bool,
-  nan_canonicalization~ : Bool,
-  formbt~ : Bool = false,
-  closed_table~ : Bool = false,
-) -> @artifact.Artifact raise JITCompileError {
   let (artifact, _) = compile_trusted_module_to_jit(
     wasm_module,
     debug=false,
@@ -651,13 +626,12 @@ fn compile_validated_binary_to_jit(
     source_module=Some(module_bytes),
     target~,
     instruction_sources~,
-    on_progress~,
-    compile_start=Some(compile_start),
+    on_progress?,
+    compile_start~,
     diagnostics~,
     enable_cancellation~,
     nan_canonicalization~,
     formbt~,
-    closed_table~,
   )
   artifact
 }
@@ -673,7 +647,7 @@ pub fn compile_module_to_jit(
   debug~ : Bool,
   dump_on_trap~ : Bool,
   actual_memory_max~ : Int32? = None,
-  on_progress~ : (CompileProgress) -> Unit? = fn(_event) { None },
+  on_progress? : (CompileProgress) -> Unit?,
   compile_start~ : @perf.PerfTick? = None,
   local_compile_mask~ : Array[Bool]? = None,
   force_subtype_indirect_check~ : Bool? = None,
@@ -699,7 +673,9 @@ pub fn compile_module_to_jit(
   // Progress callbacks may mutate caller-owned section arrays. Validate and
   // compile one privately owned snapshot.
   let mod_ = mod_.snapshot()
-  let progress_start = compile_start.unwrap_or(@perf.tick_now())
+  let progress_start = on_progress.map(_ => {
+    compile_start.unwrap_or_else(@perf.tick_now)
+  })
   @validator.validate_module(mod_, features~) catch {
     error => {
       let message = match error {
@@ -722,8 +698,8 @@ pub fn compile_module_to_jit(
     debug~,
     dump_on_trap~,
     actual_memory_max~,
-    on_progress~,
-    compile_start=Some(progress_start),
+    on_progress?,
+    compile_start=progress_start,
     local_compile_mask~,
     force_subtype_indirect_check~,
     enable_cancellation~,
@@ -750,7 +726,7 @@ pub fn compile_validated_module_to_jit(
   debug~ : Bool,
   dump_on_trap~ : Bool,
   actual_memory_max~ : Int32? = None,
-  on_progress~ : (CompileProgress) -> Unit? = fn(_event) { None },
+  on_progress? : (CompileProgress) -> Unit?,
   compile_start~ : @perf.PerfTick? = None,
   local_compile_mask~ : Array[Bool]? = None,
   force_subtype_indirect_check~ : Bool? = None,
@@ -777,7 +753,7 @@ pub fn compile_validated_module_to_jit(
     debug~,
     dump_on_trap~,
     actual_memory_max~,
-    on_progress~,
+    on_progress?,
     compile_start~,
     local_compile_mask~,
     force_subtype_indirect_check~,
@@ -842,7 +818,7 @@ fn compile_trusted_module_to_jit(
   debug~ : Bool,
   dump_on_trap~ : Bool,
   actual_memory_max~ : Int32? = None,
-  on_progress~ : (CompileProgress) -> Unit? = fn(_event) { None },
+  on_progress? : (CompileProgress) -> Unit?,
   compile_start~ : @perf.PerfTick? = None,
   local_compile_mask~ : Array[Bool]? = None,
   force_subtype_indirect_check~ : Bool? = None,
@@ -860,7 +836,9 @@ fn compile_trusted_module_to_jit(
   on_debug~ : ((String) -> Unit)? = None,
   diagnostics~ : JitDiagnosticsObserver? = None,
 ) -> (@artifact.Artifact, JITDebugDB?) raise JITCompileError {
-  let progress_start = compile_start.unwrap_or(@perf.tick_now())
+  let progress_start = on_progress.map(_ => {
+    compile_start.unwrap_or_else(@perf.tick_now)
+  })
   let plan_tick = if @perf.enabled() { Some(@perf.tick_now()) } else { None }
   if target is None {
     let _ = host_native_target() catch {
@@ -912,11 +890,11 @@ fn compile_trusted_module_to_jit(
   }
   plan.compile(
     preparation_us=plan_tick.map(@perf.elapsed_us).unwrap_or(0L),
-    progress_start~,
+    progress_start?,
     debug~,
     dump_on_trap~,
     instruction_sources~,
-    on_progress~,
+    on_progress?,
     check_cancel~,
     on_debug~,
     diagnostics~,
@@ -974,16 +952,19 @@ fn InlineLeaves::collect(
 pub fn CompilationPlan::compile(
   self : CompilationPlan,
   preparation_us~ : Int64,
-  progress_start~ : @perf.PerfTick,
+  progress_start? : @perf.PerfTick,
   scalar_cache~ : ScalarCache? = None,
   debug~ : Bool,
   dump_on_trap~ : Bool,
   instruction_sources~ : Array[Array[@types.InstructionSource]],
-  on_progress~ : (CompileProgress) -> Unit?,
+  on_progress? : (CompileProgress) -> Unit?,
   check_cancel~ : () -> Bool = fn() { false },
   on_debug~ : ((String) -> Unit)?,
   diagnostics~ : JitDiagnosticsObserver? = None,
 ) -> (@artifact.Artifact, JITDebugDB?) raise JITCompileError {
+  let progress_start = on_progress.map(_ => {
+    progress_start.unwrap_or_else(@perf.tick_now)
+  })
   let perf_on = @perf.enabled()
   let module_tick = if perf_on { Some(@perf.tick_now()) } else { None }
   let module_preparation_tick = if perf_on && @perf.detail_enabled() {
@@ -1131,10 +1112,6 @@ pub fn CompilationPlan::compile(
   let mut compiled_count = 0
   let imports : Array[@artifact.ImportIdentity] = []
   let functions : Array[@artifact.FunctionCode] = []
-  let native_compiler = {
-    ..NativeCompiler::for_manifest(manifest),
-    mutable_callee,
-  }
   // Nova collects only the imports referenced by the promoted body.
   if promotion is None {
     for imp in mod_.imports {
@@ -1155,6 +1132,44 @@ pub fn CompilationPlan::compile(
     fn(i) { jit_function_name(mod_, i) }
   } else {
     indexed_function_names(mod_)
+  }
+  fn report_function(
+    index : Int32,
+    stage : CompileStage,
+    message : String?,
+  ) -> Unit {
+    guard on_progress is Some(_) else { return }
+    emit_compile_progress(
+      on_progress,
+      stage,
+      progress_start,
+      total_compile_funcs,
+      if stage is Link {
+        compiled_count + 1
+      } else {
+        compiled_count
+      },
+      func_idx=Some(index),
+      func_name=Some(function_name(index)),
+      message~,
+    )
+  }
+  let native_compiler = {
+    ..NativeCompiler::for_manifest(manifest),
+    mutable_callee,
+    on_stage: on_progress.map(_ => {
+      // A declined AArch64 countdown convention retries allocation on the same body.
+      let mut last_regalloc = -1
+      fn(index, stage) {
+        if stage is Regalloc {
+          if last_regalloc == index {
+            return
+          }
+          last_regalloc = index
+        }
+        report_function(index, stage, None)
+      }
+    }),
   }
   if module_preparation_tick is Some(tick) {
     @perf.record_module_subphase_us(
@@ -1188,15 +1203,7 @@ pub fn CompilationPlan::compile(
     let type_idx = mod_.funcs[i]
     let func_type = mod_.validated_func_type_at(type_idx)
     let func_name = function_name(func_idx)
-    emit_compile_progress(
-      on_progress,
-      Translate,
-      progress_start,
-      total_compile_funcs,
-      compiled_count,
-      func_idx=Some(func_idx),
-      func_name=Some(func_name),
-    )
+    report_function(func_idx, Translate, None)
     let code = mod_.codes[i]
     let sources = instruction_sources.get(i).unwrap_or([])
     let (func_type, locals, osr_ordinal) = if promotion
@@ -1242,15 +1249,7 @@ pub fn CompilationPlan::compile(
       None
     }
     let translation_us = translation_tick.map(@perf.elapsed_us)
-    emit_compile_progress(
-      on_progress,
-      Optimize,
-      progress_start,
-      total_compile_funcs,
-      compiled_count,
-      func_idx=Some(func_idx),
-      func_name=Some(func_name),
-    )
+    report_function(func_idx, Optimize, None)
     let optimize_tick = if perf_on { Some(@perf.tick_now()) } else { None }
     if perf_on {
       @perf.begin_function(
@@ -1287,16 +1286,7 @@ pub fn CompilationPlan::compile(
           @perf.clear_milkir_metrics_sink()
         }
         let message = err.to_string()
-        emit_compile_progress(
-          on_progress,
-          Failed,
-          progress_start,
-          total_compile_funcs,
-          compiled_count,
-          func_idx=Some(func_idx),
-          func_name=Some(func_name),
-          message=Some(message),
-        )
+        report_function(func_idx, Failed, Some(message))
         raise OptimizationFailed(func_idx, message)
       }
     }
@@ -1311,15 +1301,7 @@ pub fn CompilationPlan::compile(
     } else {
       None
     }
-    emit_compile_progress(
-      on_progress,
-      Lower,
-      progress_start,
-      total_compile_funcs,
-      compiled_count,
-      func_idx=Some(func_idx),
-      func_name=Some(func_name),
-    )
+    report_function(func_idx, Lower, None)
     let debug_vcode : Ref[(String, String)?]? = debug_db.map(_ => Ref(None))
     let native_observer : NativeObserver? = if observer is Some(_) ||
       debug_vcode is Some(_) {
@@ -1374,16 +1356,7 @@ pub fn CompilationPlan::compile(
     ) catch {
       err => {
         let message = err.to_string()
-        emit_compile_progress(
-          on_progress,
-          Failed,
-          progress_start,
-          total_compile_funcs,
-          compiled_count,
-          func_idx=Some(func_idx),
-          func_name=Some(func_name),
-          message=Some(message),
-        )
+        report_function(func_idx, Failed, Some(message))
         if observer is Some(d) {
           (d.on_function)({
             index: func_idx,
@@ -1405,24 +1378,6 @@ pub fn CompilationPlan::compile(
     } else {
       None
     }
-    emit_compile_progress(
-      on_progress,
-      Regalloc,
-      progress_start,
-      total_compile_funcs,
-      compiled_count,
-      func_idx=Some(func_idx),
-      func_name=Some(func_name),
-    )
-    emit_compile_progress(
-      on_progress,
-      Codegen,
-      progress_start,
-      total_compile_funcs,
-      compiled_count,
-      func_idx=Some(func_idx),
-      func_name=Some(func_name),
-    )
     if scalar_cache is Some(cache) {
       (cache.record)(entry)
     }
@@ -1430,15 +1385,7 @@ pub fn CompilationPlan::compile(
     if check_cancel() {
       raise Cancelled
     }
-    emit_compile_progress(
-      on_progress,
-      Link,
-      progress_start,
-      total_compile_funcs,
-      compiled_count + 1,
-      func_idx=Some(func_idx),
-      func_name=Some(func_name),
-    )
+    report_function(func_idx, Link, None)
     if perf_on {
       if function_finalization_tick is Some(tick) {
         @perf.record_compile_subphase_us(
