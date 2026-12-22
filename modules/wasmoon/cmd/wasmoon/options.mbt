@@ -59,6 +59,9 @@ fn resolve_options(
     }
   }
   if args.flags.get("no-jit") is Some(true) {
+    if args.flags.get("formbt") is Some(true) {
+      raise OptionError("--formbt requires JIT execution")
+    }
     for key in ["debug-info", "dump-on-trap"] {
       if switches.get(key) is Some(true) {
         raise OptionError(

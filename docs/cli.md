@@ -16,7 +16,8 @@ For [registry installation](../modules/wasmoon/README.mbt.md#installation) check
 
 Use `-W` for WebAssembly proposals, `-S` for Preview 1 host settings and
 `-D` for diagnostics. Ask the subcommand for its supported keys.
-Use `--formbt` to tune the JIT for MoonBit-generated Wasm.
+Use `--formbt` to tune the JIT for MoonBit-generated Wasm. Combining it
+with `--no-jit` or `--engine interp` is a usage error (exit code 2).
 
 ```sh
 ./wasmoon run -W help
@@ -190,8 +191,8 @@ require the full set explicitly. Large reports can be narrowed with `--func`.
 | Stage | Contents |
 | --- | --- |
 | `source` | WAT reconstructed from the module |
-| `milkir`, `opt-milkir` | SSA before and after optimization (aliases `ir`, `opt-ir`) |
-| `vcode`, `allocated-vcode` | Selected target instructions and register allocation (`regalloc` aliases the latter) |
+| `milkir`, `opt-milkir` | SSA before and after optimization |
+| `vcode`, `allocated-vcode` | Selected target instructions before and after register allocation |
 | `code-object` | Verified unlinked object, relocations, source sites, traps, safepoints and unwind information |
 | `asm` | Native instructions with function-relative addresses and bytes |
 | `mc` | Unlinked machine code in hexadecimal |

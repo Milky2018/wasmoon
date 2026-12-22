@@ -577,6 +577,12 @@ Error: inherit-stdin=y requires -S cli=y
 help: remove cli=n or disable inherit-stdin
 [2]
 
+$ moonx Milky2018/wasmoon/cmd/wasmoon run --engine interp --formbt missing.wasm
+@STDOUT (empty)
+@STDERR
+Error: --formbt requires JIT execution
+[2]
+
 $ moonx Milky2018/wasmoon/cmd/wasmoon run --no-jit -D debug-info missing.wasm
 @STDOUT (empty)
 @STDERR
