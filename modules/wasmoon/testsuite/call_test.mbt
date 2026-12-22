@@ -309,13 +309,9 @@ test "call: repeated mixed ABI transfers after a control-flow join" {
   arguments.push(V128(@types.int64_pair_to_v128_le(2L, 3L)))
   for first in [17L, 0L] {
     arguments[0] = I64(first)
-    for level in [0, 2] {
-      inspect(
-        @testsuite.compare_jit_interp_with_opt_level(
-          source, "run", arguments, level,
-        ),
-        content="matched",
-      )
-    }
+    inspect(
+      @testsuite.compare_jit_interp(source, "run", arguments),
+      content="matched",
+    )
   }
 }

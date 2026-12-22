@@ -80,14 +80,8 @@ pub fn build_compile_mask(
 }
 
 ///|
-pub fn use_closed_table(
-  mod_ : @types.Module,
-  closed_store~ : Bool,
-  opt_level~ : Int32,
-) -> Bool {
-  closed_store &&
-  normalize_opt_level(opt_level) >= 2 &&
-  standalone_table_candidate(mod_)
+pub fn use_closed_table(mod_ : @types.Module, closed_store~ : Bool) -> Bool {
+  closed_store && standalone_table_candidate(mod_)
 }
 
 ///|

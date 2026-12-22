@@ -38,7 +38,8 @@ the JSON with `@perf.export_json()` from `Milky2018/wasmoon_jit/perf`.
 
 ### Module-level fields
 
-- `schema_version` (`7` for direct acyclic rewrite attribution)
+- `schema_version` (`8` removes `functions[].opt_level` because MilkIR now uses
+  one optimization pipeline)
 - `expected_functions`
 - `module_compile_us`
 - `compile_subphases[]` for module preparation when detailed metrics are
@@ -50,7 +51,7 @@ the JSON with `@perf.export_json()` from `Milky2018/wasmoon_jit/perf`.
 ### Per-function fields
 
 - Identity:
-  - `func_idx`, `func_name`, `opt_level`
+  - `func_idx`, `func_name`
 - IR size:
   - `ir_insts_before`, `ir_insts_after`
 - Detailed aggregate:

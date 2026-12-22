@@ -18,26 +18,21 @@ test "low-bit shift selection preserves boundary values and shared intermediate 
       $|   local.get $x i\{width}.const 1 i\{width}.shl i\{width}.const -1 i\{width}.and)
       $| (func (export "zero") (param $x i\{width}) (result i\{width})
       $|   local.get $x i\{width}.const 1 i\{width}.shl i\{width}.const 0 i\{width}.and))
-    for opt_level in [0, 2] {
-      for
-        value in [
-          0L, 1L, -1L, -2147483648L, 2147483647L, -9223372036854775808L, 9223372036854775807L,
-          1311768467750121217L,
-        ] {
-        let args : Array[@types.Value] = if width == 32 {
-          [I32(value.to_int())]
-        } else {
-          [I64(value)]
-        }
-        for
-          export_name in ["single", "commuted", "shared", "top", "full", "zero"] {
-          inspect(
-            @testsuite.compare_jit_interp_with_opt_level(
-              source, export_name, args, opt_level,
-            ),
-            content="matched",
-          )
-        }
+    for
+      value in [
+        0L, 1L, -1L, -2147483648L, 2147483647L, -9223372036854775808L, 9223372036854775807L,
+        1311768467750121217L,
+      ] {
+      let args : Array[@types.Value] = if width == 32 {
+        [I32(value.to_int())]
+      } else {
+        [I64(value)]
+      }
+      for export_name in ["single", "commuted", "shared", "top", "full", "zero"] {
+        inspect(
+          @testsuite.compare_jit_interp(source, export_name, args),
+          content="matched",
+        )
       }
     }
   }

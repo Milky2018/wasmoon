@@ -1219,7 +1219,7 @@ test "component runtime: interpreter rolls back core registration on start trap"
 ///|
 test "component runtime: native JIT rolls back core registration on start trap" {
   assert_failed_core_registration_returns_to_baseline(
-    @component_native.open_native_component_session(opt_level=0),
+    @component_native.open_native_component_session(),
   )
 }
 
@@ -1355,7 +1355,7 @@ test "Core engine entry rejects foreign Store instances and native session reuse
   for
     engine in [
       @runtime_impl.interpreter_core_execution_engine(),
-      @component_native.open_native_component_session(opt_level=0),
+      @component_native.open_native_component_session(),
     ] {
     defer engine.close()
     let foreign = try {
@@ -1368,7 +1368,7 @@ test "Core engine entry rejects foreign Store instances and native session reuse
     }
     assert_true(foreign)
   }
-  let native = @component_native.open_native_component_session(opt_level=0)
+  let native = @component_native.open_native_component_session()
   defer native.close()
   native.register_instance(a, module_, ai)
   native.register_instance(a, module_, ai)
@@ -1584,7 +1584,7 @@ test "component runtime: interpreter executes GC canonical ABI lifts and lowers 
 ///|
 test "component runtime: native JIT executes GC canonical ABI lifts and lowers without linear memory" {
   assert_gc_canon_17_params_and_heap_values(() => {
-    @component_native.open_native_component_session(opt_level=0)
+    @component_native.open_native_component_session()
   })
 }
 
@@ -2355,6 +2355,6 @@ test "component runtime: interpreter passes GC adversarial regressions" {
 ///|
 test "component runtime: native JIT passes GC adversarial regressions" {
   assert_gc_adversarial_regressions(() => {
-    @component_native.open_native_component_session(opt_level=0)
+    @component_native.open_native_component_session()
   })
 }

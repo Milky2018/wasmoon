@@ -89,7 +89,7 @@ test "decoder returns structured format errors" {
   let bad_magic = encoded.to_array()
   bad_magic[0] = b'x'
   let old_version = encoded.to_array()
-  old_version[4] = b'\x08'
+  old_version[4] = b'\x0f'
   let unknown_architecture = encoded.to_array()
   unknown_architecture[12] = b'\xFF'
   let excessive_feature_count = encoded.to_array()
@@ -119,7 +119,7 @@ test "decoder returns structured format errors" {
     content=(
       #|[
       #|  BadMagic,
-      #|  UnsupportedVersion(version=8),
+      #|  UnsupportedVersion(version=15),
       #|  InvalidTag(field="manifest.target.architecture", tag=255),
       #|  InvalidValue(
       #|    field="manifest.required_cpu_features.length",

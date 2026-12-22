@@ -52,7 +52,7 @@ test "removed instructions do not disable checked memory lowering" {
   b.return_([@wasm_milkir.array_get(b, 0, array, index, I64)])
   let function = b.get_function()
   let context = array_access_context()
-  @wasm_opt.optimize_with_level(function, context, O2) |> ignore
+  @wasm_opt.optimize(function, context) |> ignore
   assert_true(function.next_inst_id > 1200)
   assert_true(
     function.blocks.fold(init=0, fn(total, block) {

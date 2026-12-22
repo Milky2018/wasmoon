@@ -78,7 +78,7 @@ pub fn NovaCompiler::prepare(
     os,
     module_identity=artifact_module_identity("nova", source, b""),
     context_shape=shape,
-    policy=jit_artifact_policy(0, enable_cancellation, nan_canonicalization~),
+    policy=jit_artifact_policy(enable_cancellation, nan_canonicalization~),
   )
   {
     context,
@@ -129,28 +129,19 @@ pub fn NovaCompiler::entry_image(self : NovaCompiler) -> @artifact.Artifact {
 }
 
 ///|
-/// Only an unchanged binary identifies reusable, ordinary O2 entries.
+/// Only an unchanged binary identifies reusable, ordinary MilkIR entries.
 pub fn NovaCompiler::promotion_manifest(
   self : NovaCompiler,
 ) -> @artifact.CompatibilityManifest? {
   guard self.has_source else { return None }
-  Some(self.entry_manifest(true))
+  Some(self.entry_manifest())
 }
 
 ///|
 fn NovaCompiler::entry_manifest(
   self : NovaCompiler,
-  optimize : Bool,
 ) -> @artifact.CompatibilityManifest {
-  let policy = {
-    ..self.manifest.policy,
-    call_binding: StableEntry,
-    optimization_level: if optimize {
-      O2
-    } else {
-      O0
-    },
-  }
+  let policy = { ..self.manifest.policy, call_binding: StableEntry, }
   { ..self.manifest, policy, required_cpu_features: [], }
 }
 
@@ -169,7 +160,7 @@ pub fn NovaCompiler::compile_entry(
   guard body_index >= 0 && body_index < self.context.module_.codes.length() else {
     raise LoweringFailed(index, "expected a defined Nova function")
   }
-  let manifest = self.entry_manifest(optimize)
+  let manifest = self.entry_manifest()
   if osr_ordinal != 0 && (!optimize || !self.osr.contains((index, osr_ordinal))) {
     raise LoweringFailed(index, "invalid Nova OSR entry")
   }
@@ -177,7 +168,6 @@ pub fn NovaCompiler::compile_entry(
     let plan : CompilationPlan = {
       code: self.context.module_,
       manifest,
-      opt_level: 2,
       actual_memory_max: None,
       subtype_reason: Some("tiered"),
       formbt: false,

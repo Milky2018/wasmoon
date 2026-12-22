@@ -9,11 +9,7 @@ fn component_execution_engine(
   }
   match on_execution {
     Some(record) =>
-      @component_runtime.native_component_engine(
-        opt_level=0,
-        formbt~,
-        on_execution=record,
-      )
-    None => @component_runtime.native_component_engine(opt_level=0, formbt~)
+      @component_runtime.native_component_engine(formbt~, on_execution=record)
+    None => @component_runtime.native_component_engine(formbt~)
   }
 }

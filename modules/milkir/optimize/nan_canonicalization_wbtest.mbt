@@ -18,6 +18,6 @@ test "NaN canonicalization preserves SSA results and excludes sign operations" {
     func.defining_inst(result).unwrap().opcode == Scalar(Select),
     content="true",
   )
-  optimize_with_level(func, O2) |> ignore
+  optimize(func) |> ignore
   func.verify()
 }

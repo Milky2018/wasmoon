@@ -282,12 +282,7 @@ test "folded lengths split a fill and a copy in the same block" {
     #|    i32.const 3 i32.const 1 i32.add memory.copy
     #|    local.get $base i32.load8_u offset=7))
   inspect(
-    @testsuite.compare_jit_interp_with_opt_level(
-      source,
-      "run",
-      [I32(11), I32(42)],
-      2,
-    ).to_string(),
+    @testsuite.compare_jit_interp(source, "run", [I32(11), I32(42)]).to_string(),
     content=(
       #|JIT: I32(42)
       #|Interpreter: I32(42)

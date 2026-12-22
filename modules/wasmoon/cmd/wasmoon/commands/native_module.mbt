@@ -80,18 +80,13 @@ async fn bind_cached_jit(
     source_module=source,
     instance_rewritten=input.instance_rewritten,
     actual_memory_max=input.actual_memory_max,
-    options.opt_level,
     local_compile_mask=input.local_compile_mask,
     force_subtype_indirect_check=if preload { Some(true) } else { None },
     enable_cancellation=preload,
     nan_canonicalization=options.nan_canonicalization,
     formbt=options.formbt,
     closed_table=!preload &&
-      use_closed_table(
-        input.lowered,
-        closed_store=options.preloads.is_empty(),
-        opt_level=options.opt_level,
-      ),
+      use_closed_table(input.lowered, closed_store=options.preloads.is_empty()),
   ) catch {
     _ => return None
   }
@@ -127,7 +122,6 @@ async fn compile_preload(
   prevalidated : @validator.ValidatedModule,
   instance : @runtime.ModuleInstance,
   store : @runtime.Store,
-  opt_level : Int32,
   source_module : Bytes?,
   instruction_sources : Array[Array[@types.InstructionSource]],
   formbt : Bool,
@@ -149,7 +143,6 @@ async fn compile_preload(
     input.validated,
     source_module~,
     instruction_sources~,
-    opt_level~,
     formbt~,
     cache_dir=run_cache_directory(source_module is Some(_), dump_on_trap),
     actual_memory_max=input.actual_memory_max,
@@ -174,7 +167,6 @@ fn compile_native_module_context(
   mod_ : @types.Module,
   instance : @runtime.ModuleInstance,
   store : @runtime.Store,
-  opt_level : Int32,
   on_loaded : (Int32) -> Unit,
   formbt~ : Bool = false,
   source_module~ : Bytes? = None,
@@ -192,7 +184,6 @@ fn compile_native_module_context(
     debug=false,
     dump_on_trap=false,
     actual_memory_max=input.actual_memory_max,
-    opt_level~,
     local_compile_mask=input.local_compile_mask,
     force_subtype_indirect_check=Some(true),
     formbt~,

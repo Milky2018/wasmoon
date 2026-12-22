@@ -108,7 +108,7 @@ fn migration_equivalence(
         before.push(migration_eval(func, [a, b]))
       }
     }
-    optimize_with_level(func, O2) |> ignore
+    optimize(func) |> ignore
     func.verify()
     let after : Array[Int64] = []
     for a in edges {
@@ -323,7 +323,7 @@ test "migration select and min bound eliminate operations exactly" {
   f.add_result(I32)
   f.return_([result])
   let func = f.get_function()
-  optimize_with_level(func, O2) |> ignore
+  optimize(func) |> ignore
   inspect(
     func.print(),
     content=(
@@ -378,7 +378,7 @@ test "migration vector constant splats retain all six lane widths" {
     f.add_result(V128)
     f.return_([result])
     let func = f.get_function()
-    optimize_with_level(func, O2) |> ignore
+    optimize(func) |> ignore
     func.verify()
     assert_eq(migration_return_opcode(func), Vector(Const(expected[i])))
   }
@@ -406,7 +406,7 @@ test "migration splat lifting respects lane agreement and sharing" {
         f.return_([result])
       }
       let func = f.get_function()
-      optimize_with_level(func, O2) |> ignore
+      optimize(func) |> ignore
       func.verify()
       let ops = func.blocks[0]
         .instruction_ids()
@@ -433,7 +433,7 @@ test "migration float folds preserve NaN payloads signed zero and ties to even" 
     f.add_result(F64)
     f.return_([result])
     let func = f.get_function()
-    optimize_with_level(func, O2) |> ignore
+    optimize(func) |> ignore
     assert_eq(migration_return_opcode(func), Scalar(FloatConst64(expected)))
   }
   for op in ([Min, Max] : Array[@milkir.FloatBinaryOp]) {
@@ -444,7 +444,7 @@ test "migration float folds preserve NaN payloads signed zero and ties to even" 
     f.add_result(F32)
     f.return_([result])
     let func = f.get_function()
-    optimize_with_level(func, O2) |> ignore
+    optimize(func) |> ignore
     assert_eq(
       migration_return_opcode(func),
       Scalar(FloatConst32(if op == Min { 0x80000000U } else { 0U })),

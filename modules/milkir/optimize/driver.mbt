@@ -1,29 +1,3 @@
-// ============ Run All Optimizations ============
-
-///|
-/// Optimization level
-/// - 0: No optimization
-/// - 1: Inexpensive optimizations (constant folding, alias cleanup, DCE)
-/// - 2: Default optimizations (adds acyclic rewrites, GVN, CFG transforms and short-loop arithmetic hoisting)
-/// - 3: Aggressive optimizations (includes loop optimizations)
-pub(all) enum OptLevel {
-  O0 // No optimization
-  O1 // Basic optimizations
-  O2 // Default optimizations
-  O3 // Aggressive optimizations
-}
-
-///|
-/// Parse optimization level from integer
-pub fn OptLevel::from_int(n : Int32) -> OptLevel {
-  match n {
-    0 => O0
-    1 => O1
-    3 => O3
-    _ => O2 // Default
-  }
-}
-
 ///|
 /// Count IR instructions in a function.
 pub fn instruction_count(func : @milkir.Function) -> Int32 {
@@ -53,18 +27,13 @@ fn run_opt_pass(
 }
 
 ///|
-const O2_MEMORY_ANALYSIS_LIMIT : Int32 = 300
+const MEMORY_ANALYSIS_LIMIT : Int32 = 300
 
 ///|
-const O3_MEMORY_ANALYSIS_LIMIT : Int32 = 1200
+const EXPANDED_MEMORY_ANALYSIS_LIMIT : Int32 = 1200
 
 ///|
-fn acyclic_memory_work_budget(insts : Int32, level : OptLevel) -> Int32 {
-  let limit = if level is O3 {
-    O3_MEMORY_ANALYSIS_LIMIT
-  } else {
-    O2_MEMORY_ANALYSIS_LIMIT
-  }
+fn acyclic_memory_work_budget(insts : Int32, limit : Int32) -> Int32 {
   if insts > limit {
     limit
   } else {
@@ -73,17 +42,17 @@ fn acyclic_memory_work_budget(insts : Int32, level : OptLevel) -> Int32 {
 }
 
 ///|
-fn run_acyclic_optimization_pass_with_analysis_at_level(
+fn run_acyclic_optimization_pass_with_analysis(
   func : @milkir.Function,
   analysis : FunctionAnalysis,
-  level : OptLevel,
+  limit : Int32,
 ) -> (Bool, OptResult) {
   let before = instruction_count(func)
   let perf_on = perf_enabled()
   let tick = if perf_on { perf_tick_now() } else { 0L }
   let optimize_stats = run_acyclic_optimization_with_budget_and_analysis(
     func,
-    acyclic_memory_work_budget(before, level),
+    acyclic_memory_work_budget(before, limit),
     analysis,
   )
   if perf_on {
@@ -244,12 +213,12 @@ fn simplify_control_flow(func : @milkir.Function) -> OptResult {
 fn run_acyclic_pipeline_after_normalization(
   func : @milkir.Function,
   needs_dce : Bool,
-  level : OptLevel,
+  limit : Int32,
   analysis : FunctionAnalysis,
 ) -> OptResult {
   let result = OptResult()
-  let (rewrite_changed, gvn_result) = run_acyclic_optimization_pass_with_analysis_at_level(
-    func, analysis, level,
+  let (rewrite_changed, gvn_result) = run_acyclic_optimization_pass_with_analysis(
+    func, analysis, limit,
   )
   if rewrite_changed {
     result.mark_changed()
@@ -309,30 +278,8 @@ fn run_final_materialization_sink(
 }
 
 ///|
-/// Run optimizations based on level
-pub fn optimize_with_level(
-  func : @milkir.Function,
-  level : OptLevel,
-) -> OptResult {
-  // NOTE: Even at O0 we still need a small set of IR cleanups to keep the
-  // backend (lowering/regalloc) robust. These are semantics-preserving and
-  // align with Cranelift's "mandatory" pre-optimization / canonicalization
-  // philosophy.
-  if level is O0 {
-    return run_backend_mandatory_cleanup(func)
-  }
-  let result = match level {
-    O1 => optimize_o1(func)
-    O2 => optimize(func)
-    O3 => optimize_o3(func)
-    O0 => OptResult()
-  }
-  result
-}
-
-///|
-/// O1: Mandatory cleanup and inexpensive simplification only.
-fn optimize_o1(func : @milkir.Function) -> OptResult {
+/// Fold constants, resolve copies and remove dead values after local rewrites.
+pub fn cleanup(func : @milkir.Function) -> OptResult {
   run_optimized_mandatory_pre_cleanup(func)
 }
 
@@ -354,61 +301,53 @@ fn normalize_for_optimization(
 }
 
 ///|
-/// Run default optimizations (Cranelift-aligned O2 path).
-pub fn optimize(func : @milkir.Function) -> OptResult {
+/// Clean up after lowering or inlining without expanding loops again.
+/// GC access expansion can expose longer memory forwarding chains.
+pub fn optimize_acyclic(
+  func : @milkir.Function,
+  memory_expansion~ : Bool = false,
+) -> OptResult {
   let (result, analysis) = normalize_for_optimization(func)
-  if hoist_single_block_arithmetic(func, analysis) {
-    result.mark_changed()
-  }
-  if run_acyclic_pipeline_after_normalization(func, false, O2, analysis).changed {
+  if run_acyclic_pipeline_after_normalization(
+      func,
+      false,
+      if memory_expansion {
+        EXPANDED_MEMORY_ANALYSIS_LIMIT
+      } else {
+        MEMORY_ANALYSIS_LIMIT
+      },
+      analysis,
+    ).changed {
     result.mark_changed()
   }
   result
 }
 
 ///|
-/// O3: Aggressive optimizations including loop optimizations
-fn optimize_o3(func : @milkir.Function) -> OptResult {
+/// Run the scalar and loop pipeline once before target lowering.
+pub fn optimize(func : @milkir.Function) -> OptResult {
   let (result, analysis) = normalize_for_optimization(func)
-  let cfg = analysis.cfg
-  let loops = analysis.natural_loops()
-  let definitions = if loops.is_empty() {
-    []
-  } else {
-    loop_definition_blocks(func)
-  }
-  let licm_result = run_opt_pass(func, "loop_licm", fn(function) {
-    // Unguarded LICM only moves instructions. Unrolling can change the CFG.
-    hoist_loop_invariants_once(
-      function,
-      cfg,
-      loops,
-      definitions,
-      guard_entries=false,
-    ).0
-  })
-  if licm_result.changed {
+  if hoist_short_loop_invariants(func, analysis) {
     result.mark_changed()
   }
-  let unroll_result = run_opt_pass(func, "loop_unroll", fn(function) {
-    unroll_counted_loops(function, analysis=Some((cfg, loops, definitions)))
-  })
-  if unroll_result.changed {
+  // A counted loop needs a header parameter for the induction value.
+  let unrolled = func.blocks.any(block => !block.params.is_empty()) &&
+    !analysis.natural_loops().is_empty() &&
+    run_opt_pass(func, "loop_unroll", fn(f) {
+      unroll_counted_loops(f, analysis~)
+    }).changed
+  let analysis = if unrolled {
     result.mark_changed()
-  }
-  let sr_result = run_opt_pass(func, "loop_strength_reduce", reduce_strength)
-  if sr_result.changed {
-    result.mark_changed()
-  }
-  let loop_changed = licm_result.changed ||
-    unroll_result.changed ||
-    sr_result.changed
-  let analysis = if unroll_result.changed {
     FunctionAnalysis::build(func)
   } else {
     analysis
   }
-  if run_acyclic_pipeline_after_normalization(func, loop_changed, O3, analysis).changed {
+  if run_acyclic_pipeline_after_normalization(
+      func,
+      unrolled,
+      MEMORY_ANALYSIS_LIMIT,
+      analysis,
+    ).changed {
     result.mark_changed()
   }
   result

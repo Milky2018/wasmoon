@@ -117,7 +117,6 @@ test "selective diagnostics and trap dumps preserve the production artifact" {
         m,
         debug=false,
         dump_on_trap=false,
-        opt_level=2,
         target~,
       ).0
     for detail in [@wasmoon_jit.VCodeDetail::NoVCode, Selected, Allocated] {
@@ -127,7 +126,6 @@ test "selective diagnostics and trap dumps preserve the production artifact" {
           m,
           debug=false,
           dump_on_trap=dump,
-          opt_level=2,
           target~,
           diagnostics=Some({
             function_index: None,

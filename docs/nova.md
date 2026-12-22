@@ -19,10 +19,10 @@ Nova with an initial budget of 32,000,000 per function.
 
 After a complete image miss, Tiered checks one `.cwasm.tiered` file per
 unchanged binary module and verifies the image before start. On the first
-call to a cached O2 body, Tiered collects the cached bodies reachable through
+call to a cached MilkIR body, Tiered collects the cached bodies reachable through
 direct call relocations, stopping at targets that already have final code
 in this instance. If another instance promoted a callee while this one was
-running its baseline, the batch includes the cached O2 callee. This keeps
+running its baseline, the batch includes the cached MilkIR callee. This keeps
 the direct call from binding permanently to the baseline entry stub.
 The installer assigns addresses to the whole batch in one code image before
 linking calls. Direct calls within the image use those addresses, including
@@ -61,7 +61,7 @@ resumable calls preserve compilation diagnostics and `JITResourceLimit(CodeBytes
 | When | Action |
 | --- | --- |
 | Before start | Install the entry table inside the [instantiation transaction](../modules/wasmoon/executor/instantiate.mbt). |
-| First call with a cached promotion | Link and publish the batch, then enter the requested O2 body. |
+| First call with a cached promotion | Link and publish the batch, then enter the requested MilkIR body. |
 | First call without a cached promotion | Compile only the requested body with Nova, publish Tier 0 code and enter it. |
 | Baseline execution | Debit the function's budget on returns, tail calls and taken loop backedges. |
 | Exhausted budget on an eligible backedge | Transfer the current invocation to a private Tier 1 loop continuation. |
@@ -79,7 +79,7 @@ Only the selected function gets a new native entry.
 
 ### On-stack replacement
 
-Tiered can switch a running loop to O2 without repeating earlier instructions.
+Tiered can switch a running loop to MilkIR code without repeating earlier instructions.
 Nova records the loop's preorder instruction ordinal and shares entry
 signatures across loops with the same operand layout. Taken backedges move
 operands and merge cached locals into the header's expected locations.
@@ -107,7 +107,7 @@ does not run again. Recursive calls use the ordinary function entry.
 Each instance caches continuations by function index and loop ordinal.
 They share the installation, code quota and lifetime of ordinary bodies.
 They never enter the function table or the persistent cache. An invocation
-that later calls the same function can pay for a second O2 compilation.
+that later calls the same function can pay for a second MilkIR compilation.
 `nova_osr_count()` counts installed continuations separately from
 `nova_counts()`.
 

@@ -3,7 +3,6 @@
 pub async fn run_explore(
   wasm_path : String,
   func_index : Int32?,
-  opt_level : Int32,
   stages : Array[String],
   html_output~ : Bool,
   debug~ : Bool,
@@ -47,7 +46,6 @@ pub async fn run_explore(
     stages~,
     features~,
     entry?,
-    opt_level~,
     formbt~,
     closed_store~,
     enable_cancellation~,

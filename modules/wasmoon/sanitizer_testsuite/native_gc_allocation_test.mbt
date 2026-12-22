@@ -462,38 +462,31 @@ test "warm read views preserve allocation fault controls" {
     ),
   )
   @validator.validate_module(module_)
-  for level in [0, 2, 3] {
-    let store = @runtime.Store::with_c_heap()
-    defer store.close()
-    let instance = @executor.instantiate_module_with_imports(
-      store,
-      module_,
-      Imports(store),
-    )
-    let context = build_gc_root_context(
-      module_,
-      instance,
-      store,
-      opt_level=level,
-    )
-    defer context.close()
-    let s = store.alloc_struct(0, [I32(19)], instance~)
-    let a = store.alloc_array(1, [I32(23)], instance~)
-    let inputs : Array[@types.Value] = [StructRef(s), ArrayRef(a)]
-    let roots = store.pin_gc_roots(inputs)
-    defer roots.release()
-    defer @wasmoon_jit.gc_debug_set_fail_alloc(0)
-    assert_eq(context.call_core_func(store, instance, 0, inputs), [I32(252)])
-    @wasmoon_jit.gc_debug_set_fail_alloc(0, fail_every=1)
-    assert_eq(context.call_core_func(store, instance, 0, inputs), [I32(252)])
-    try context.call_core_func(store, instance, 1, []) catch {
-      Trap(_, message) => assert_eq(message, "out of memory")
-      error => fail(error.to_string())
-    } noraise {
-      _ => fail("warm read views disabled allocation fault injection")
-    }
-    assert_eq(context.call_core_func(store, instance, 0, inputs), [I32(252)])
-    @wasmoon_jit.gc_debug_set_fail_alloc(0)
-    assert_eq(context.call_core_func(store, instance, 1, []), [I32(99)])
+  let store = @runtime.Store::with_c_heap()
+  defer store.close()
+  let instance = @executor.instantiate_module_with_imports(
+    store,
+    module_,
+    Imports(store),
+  )
+  let context = build_gc_root_context(module_, instance, store)
+  defer context.close()
+  let s = store.alloc_struct(0, [I32(19)], instance~)
+  let a = store.alloc_array(1, [I32(23)], instance~)
+  let inputs : Array[@types.Value] = [StructRef(s), ArrayRef(a)]
+  let roots = store.pin_gc_roots(inputs)
+  defer roots.release()
+  defer @wasmoon_jit.gc_debug_set_fail_alloc(0)
+  assert_eq(context.call_core_func(store, instance, 0, inputs), [I32(252)])
+  @wasmoon_jit.gc_debug_set_fail_alloc(0, fail_every=1)
+  assert_eq(context.call_core_func(store, instance, 0, inputs), [I32(252)])
+  try context.call_core_func(store, instance, 1, []) catch {
+    Trap(_, message) => assert_eq(message, "out of memory")
+    error => fail(error.to_string())
+  } noraise {
+    _ => fail("warm read views disabled allocation fault injection")
   }
+  assert_eq(context.call_core_func(store, instance, 0, inputs), [I32(252)])
+  @wasmoon_jit.gc_debug_set_fail_alloc(0)
+  assert_eq(context.call_core_func(store, instance, 1, []), [I32(99)])
 }

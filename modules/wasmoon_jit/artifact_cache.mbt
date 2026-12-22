@@ -35,12 +35,6 @@ fn jit_cache_filename(manifest : @artifact.CompatibilityManifest) -> String {
     LinuxMusl => "linux-musl"
     WindowsMsvc => "windows-msvc"
   }
-  let opt_tag = match manifest.policy.optimization_level {
-    O0 => "o0"
-    O1 => "o1"
-    O2 => "o2"
-    O3 => "o3"
-  }
   let code_model_tag = match manifest.policy.code_model {
     Small => "small"
     Large => "large"
@@ -64,7 +58,7 @@ fn jit_cache_filename(manifest : @artifact.CompatibilityManifest) -> String {
   let feature_tag = manifest.required_cpu_features
     .map(feature => cache_revision_file_tag(feature.name))
     .join(".")
-  let identity = "\{jit_cache_version_str}-\{target_tag}-\{os_tag}-\{opt_tag}-\{code_model_tag}-\{call_binding_tag}-\{cancellation_tag}-\{nan_tag}-\{debug_tag}-r\{revision_tag}-f\{feature_tag}-s\{@hex.encode(source_digest)}-x\{@hex.encode(semantic_digest)}.cwasm"
+  let identity = "\{jit_cache_version_str}-\{target_tag}-\{os_tag}-\{code_model_tag}-\{call_binding_tag}-\{cancellation_tag}-\{nan_tag}-\{debug_tag}-r\{revision_tag}-f\{feature_tag}-s\{@hex.encode(source_digest)}-x\{@hex.encode(semantic_digest)}.cwasm"
   // Hash the complete existing identity, rather than truncating any digest or
   // revision. Filenames stay bounded even as codegen revision strings grow.
   let key = @hex.encode(@sha256.sha256(@utf8.encode(identity)))
@@ -273,7 +267,6 @@ pub async fn load_or_compile_skeleton_jit(
   skeleton : @parser.ModuleSkeleton,
   cache_dir~ : String?,
   features~ : @validator.WasmFeatures = WasmFeatures(),
-  opt_level~ : Int32 = 2,
   actual_memory_max~ : Int32? = None,
   local_compile_mask~ : Array[Bool]? = None,
   force_subtype_indirect_check~ : Bool? = None,
@@ -292,7 +285,6 @@ pub async fn load_or_compile_skeleton_jit(
     let manifest = build_jit_lookup_manifest_from_declarations(
       decl_mod,
       bytes,
-      opt_level,
       actual_memory_max~,
       local_compile_mask~,
       force_subtype_indirect_check~,
@@ -349,7 +341,6 @@ pub async fn load_or_compile_skeleton_jit(
     source_module=Some(bytes),
     instruction_sources~,
     cache_dir=ensured_cache_dir,
-    opt_level~,
     actual_memory_max~,
     local_compile_mask~,
     force_subtype_indirect_check~,
@@ -381,7 +372,6 @@ pub async fn load_or_compile_binary_jit(
   features~ : @validator.WasmFeatures = WasmFeatures(),
   parse_limits? : @parser.ParseLimits,
   admit_parse_work~ : ((Int64) -> Bool)? = None,
-  opt_level~ : Int32 = 2,
   actual_memory_max~ : Int32? = None,
   local_compile_mask~ : Array[Bool]? = None,
   force_subtype_indirect_check~ : Bool? = None,
@@ -402,7 +392,6 @@ pub async fn load_or_compile_binary_jit(
     skeleton,
     cache_dir~,
     features~,
-    opt_level~,
     actual_memory_max~,
     local_compile_mask~,
     force_subtype_indirect_check~,
@@ -428,7 +417,6 @@ pub async fn load_or_compile_validated_jit(
   source_module~ : Bytes?,
   instruction_sources~ : Array[Array[@types.InstructionSource]],
   cache_dir~ : String?,
-  opt_level~ : Int32,
   actual_memory_max~ : Int32? = None,
   local_compile_mask~ : Array[Bool]? = None,
   force_subtype_indirect_check~ : Bool? = None,
@@ -458,7 +446,6 @@ pub async fn load_or_compile_validated_jit(
     source_module~,
     instance_rewritten~,
     actual_memory_max~,
-    opt_level,
     local_compile_mask~,
     force_subtype_indirect_check~,
     enable_cancellation~,

@@ -7,7 +7,7 @@ test "public Component facade preserves allocation denial and can reuse released
   for
     engine in [
       @component.interpreter_component_engine(),
-      @component.native_component_engine(opt_level=0),
+      @component.native_component_engine(),
     ] {
     let budget = @runtime.ResourceBudget::new(memory_bytes=0L)
     let runtime = @component.ComponentRuntime(
@@ -81,7 +81,7 @@ test "public Component facade classifies compute exhaustion in both engines" {
   for
     engine in [
       @component.interpreter_component_engine(),
-      @component.native_component_engine(opt_level=0),
+      @component.native_component_engine(),
     ] {
     let budget = @runtime.ResourceBudget::new(pending_work=16L)
     let runtime = @component.ComponentRuntime(

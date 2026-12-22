@@ -40,7 +40,7 @@ test "wide product recognition rejects changed masks shifts and signed limbs" {
       limb_multiply_function(shift=31L),
       limb_multiply_function(signed=true),
     ] {
-    optimize_with_level(function, O2) |> ignore
+    optimize(function) |> ignore
     function.verify()
     for block in function.blocks {
       for id in function.block_instruction_ids(block) {
@@ -57,7 +57,7 @@ test "wide product recognition rejects changed masks shifts and signed limbs" {
 test "unsigned 64-bit limb product becomes low and high multiply primitives" {
   for cross in [false, true] {
     let function = limb_multiply_function(cross~)
-    optimize_with_level(function, O2) |> ignore
+    optimize(function) |> ignore
     function.verify()
     let mut products = 0
     let mut high = 0

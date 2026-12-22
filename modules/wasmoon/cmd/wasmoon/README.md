@@ -456,32 +456,6 @@ $ moonx Milky2018/wasmoon/cmd/wasmoon settings
 Wasmoon Compiler Settings
 ============================================================
 
-== Optimization Levels ==
-  0  No optimization
-     - Fastest compilation, easiest debugging
-     - IR is not modified after translation
-
-  1  Basic optimizations
-     - Constant folding
-     - Copy propagation
-     - Common subexpression elimination (CSE)
-     - Dead code elimination (DCE)
-
-  2  Default optimizations
-     - All O1 optimizations, plus:
-     - Branch simplification
-     - Unreachable code elimination
-     - Basic block merging
-     - Jump threading
-     - Hoist invariant arithmetic from short single-block loops
-
-  3  Aggressive optimizations
-     - All O2 optimizations, plus:
-     - General loop invariant code motion (LICM)
-     - Loop unrolling (factor 2)
-     - Strength reduction (mul/div by power of 2)
-
-  optimization_level = 2 (run, explore), 0 (Core WAST)
   target = "host"
 run --wasm options (defaults shown)
 Repeat -W or use commas. A bare key means y. Values: y, n, true, false.

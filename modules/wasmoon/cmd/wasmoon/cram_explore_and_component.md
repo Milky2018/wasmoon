@@ -9,7 +9,7 @@ Inspect function compilation summaries, stage filtering (`ir`/`milkir`, `mc`, `a
 ```mooncram Milky2018/wasmoon
 $ moonx Milky2018/wasmoon/cmd/wasmoon explore testdata/explorable.wat --target x64
 Wasmoon · testdata/explorable.wat
-x64 · baseline · Offline · O2 · all definitions
+x64 · baseline · Offline · all definitions
 2 compiled / 2 defined · 0 imported · 19 native bytes
 
  Index      Wasm    Native    Ratio  Function
@@ -18,7 +18,7 @@ x64 · baseline · Offline · O2 · all definitions
 
 $ moonx Milky2018/wasmoon/cmd/wasmoon explore testdata/explorable.wat --target x64 --func one -s ir -s mc
 Wasmoon · testdata/explorable.wat
-x64 · baseline · Offline · O2 · all definitions
+x64 · baseline · Offline · all definitions
 2 compiled / 2 defined · 0 imported · 19 native bytes
 
 [1] one () -> (I32)
@@ -36,7 +36,7 @@ block0:
 
 $ moonx Milky2018/wasmoon/cmd/wasmoon explore testdata/explorable.wat --target x64 --func 1 -s milkir -s mc
 Wasmoon · testdata/explorable.wat
-x64 · baseline · Offline · O2 · all definitions
+x64 · baseline · Offline · all definitions
 2 compiled / 2 defined · 0 imported · 19 native bytes
 
 [1] one () -> (I32)
@@ -54,7 +54,7 @@ block0:
 
 $ moonx Milky2018/wasmoon/cmd/wasmoon explore testdata/explorable.wat --target x64 --entry one
 Wasmoon · testdata/explorable.wat
-x64 · baseline · Offline · O2 · entry one
+x64 · baseline · Offline · entry one
 1 compiled / 2 defined · 0 imported · 11 native bytes
 
  Index      Wasm    Native    Ratio  Function
@@ -65,7 +65,7 @@ one () -> (I32)
 
 $ moonx Milky2018/wasmoon/cmd/wasmoon explore testdata/explorable.wat --target x64 --invoke one
 Wasmoon · testdata/explorable.wat
-x64 · baseline · Offline · O2 · entry one
+x64 · baseline · Offline · entry one
 1 compiled / 2 defined · 0 imported · 11 native bytes
 
  Index      Wasm    Native    Ratio  Function
@@ -76,7 +76,7 @@ one () -> (I32)
 
 $ moonx Milky2018/wasmoon/cmd/wasmoon explore testdata/explorable.wat --target x64 --invoke one --stage mc
 Wasmoon · testdata/explorable.wat
-x64 · baseline · Offline · O2 · entry one
+x64 · baseline · Offline · entry one
 1 compiled / 2 defined · 0 imported · 11 native bytes
 
 [1] one () -> (I32)
@@ -86,7 +86,7 @@ x64 · baseline · Offline · O2 · entry one
 
 $ moonx Milky2018/wasmoon/cmd/wasmoon explore testdata/explorable.wat --target x64 --stage asm
 Wasmoon · testdata/explorable.wat
-x64 · baseline · Offline · O2 · all definitions
+x64 · baseline · Offline · all definitions
 2 compiled / 2 defined · 0 imported · 19 native bytes
 
 [0] zero () -> (I32)
@@ -110,7 +110,7 @@ x64 · baseline · Offline · O2 · all definitions
 
 $ moonx Milky2018/wasmoon/cmd/wasmoon explore testdata/explorable.wat --target aarch64 --stage asm
 Wasmoon · testdata/explorable.wat
-aarch64 · baseline · Offline · O2 · all definitions
+aarch64 · baseline · Offline · all definitions
 2 compiled / 2 defined · 0 imported · 40 native bytes
 
 [0] zero () -> (I32)
@@ -138,7 +138,7 @@ aarch64 · baseline · Offline · O2 · all definitions
 ```mooncram Milky2018/wasmoon
 $ moonx Milky2018/wasmoon/cmd/wasmoon explore testdata/memory64.wat --target x64 --stage opt-ir
 Wasmoon · testdata/memory64.wat
-x64 · baseline · Offline · O2 · all definitions
+x64 · baseline · Offline · all definitions
 1 compiled / 1 defined · 0 imported · 23 native bytes
 
 [0] func_0 (I64) -> (I64)
@@ -154,7 +154,7 @@ block0:
 
 $ moonx Milky2018/wasmoon/cmd/wasmoon explore testdata/memory64.wat --target x64 --stage opt-ir --memory-max 2147483648
 Wasmoon · testdata/memory64.wat
-x64 · baseline · Offline · O2 · all definitions · memory 0 max 2147483648 pages
+x64 · baseline · Offline · all definitions · memory 0 max 2147483648 pages
 1 compiled / 1 defined · 0 imported · 23 native bytes
 
 [0] func_0 (I64) -> (I64)
@@ -170,7 +170,7 @@ block0:
 
 $ moonx Milky2018/wasmoon/cmd/wasmoon explore testdata/memory64.wat --target x64 --stage opt-ir --memory-max 4294967294
 Wasmoon · testdata/memory64.wat
-x64 · baseline · Offline · O2 · all definitions · memory 0 max 4294967294 pages
+x64 · baseline · Offline · all definitions · memory 0 max 4294967294 pages
 1 compiled / 1 defined · 0 imported · 23 native bytes
 
 [0] func_0 (I64) -> (I64)
@@ -186,7 +186,7 @@ block0:
 
 $ moonx Milky2018/wasmoon/cmd/wasmoon explore testdata/memory64.wat --target x64 --stage opt-ir --memory-max 4294967295
 Wasmoon · testdata/memory64.wat
-x64 · baseline · Offline · O2 · all definitions · memory 0 max 4294967295 pages
+x64 · baseline · Offline · all definitions · memory 0 max 4294967295 pages
 1 compiled / 1 defined · 0 imported · 23 native bytes
 
 [0] func_0 (I64) -> (I64)

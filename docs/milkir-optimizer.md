@@ -8,7 +8,7 @@ session state, GVN, handwritten rewrites, cleanup and loop passes, metrics hooks
 and their tests. These are packages of the same module, not separate modules.
 
 Consumers import `milkir/optimize` explicitly and call
-`@optimize.optimize_with_level(func, level)` or `@optimize.optimize(func)`.
+`@optimize.optimize(func)`.
 The root package does not forward these APIs: a production dependency from
 the IR package back to its optimizer would form a cycle. The module README's
 executable example uses a black-box-test-only optimizer import.
@@ -27,14 +27,17 @@ graph. An optimization session maintains dense constant/use indexes and
 directional value aliases, scoped by dominance. A sibling block cannot reuse
 an expression that exists only in another sibling.
 
-O2 runs mandatory cleanup and scalar constant folding, then one dominator-order
+MilkIR runs mandatory cleanup, scalar constant folding, short-loop invariant
+motion and checked counted-loop unrolling, then one dominator-order
 walk that performs local rewrites and value numbering together. Cheap pure
 value numbering is not disabled by whole-function size. Memory GVN uses its
 own bounded analysis and effect/alias state; running out of memory-analysis
 work does not turn off scalar simplification or invalidate already proven
 prefix reuse. Alias/DCE and CFG cleanup run afterward, followed by sinking of
-single-use materializations. O3 performs its checked loop transformations
-before this acyclic walk, rather than running O2 twice.
+single-use materializations. GC lowering also runs the acyclic pipeline before
+and after expanding checked accesses. These passes allow up to 1,200 memory
+analysis work units to cover the expanded accesses, compared with 300 in the
+main pipeline. They do not repeat structural loop transformations.
 
 ## Handwritten direct dispatch
 

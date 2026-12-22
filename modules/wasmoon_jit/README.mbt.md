@@ -9,10 +9,10 @@ APIs through the existing root, `wasm_milkir`, `artifact`, and `perf` packages.
 ## When to use it
 
 Use `wasmoon_jit` when integrating generated code with the Wasmoon runtime,
-including VMContext layout, runtime helper symbols, trampolines, v15
+including VMContext layout, runtime helper symbols, trampolines, v16
 artifacts, and installed-code lifecycle management.
 
-At O2 and O3, an embedder can call `ValidatedJITInput::compile` with
+An embedder can call `ValidatedJITInput::compile` with
 `closed_table=true` if the host and its imports never modify non-exported
 local tables in any instance using the artifact. The default is false.
 The compiler checks each fixed-size table independently. It requires a
@@ -127,7 +127,7 @@ the mappings. Structural checks cannot authenticate native instructions or
 prove that they enforce Wasm isolation. If provenance is unknown, compile
 the original Wasm using a trusted toolchain and a fresh private cache.
 
-The [portable codec](../wasmoon_compiler/artifact/README.mbt.md) defines v15.
+The [portable codec](../wasmoon_compiler/artifact/README.mbt.md) defines v16.
 The cache namespace follows the format version. Reuse also requires matching
 JIT ABI, codegen revision (including layout), target, module identity,
 policy and context shape. The host must provide all required CPU features.
@@ -154,7 +154,7 @@ See [current compatibility and release evidence](https://github.com/Milky2018/wa
 
 `wasmoon run` caches binary preloads and the main module separately.
 [Tiered](../../docs/nova.md) checks the complete image first. On a miss it
-reads ordinary O2 promotions from a separate `.cwasm.tiered` file for the
+reads ordinary MilkIR promotions from a separate `.cwasm.tiered` file for the
 unchanged binary. A command shares one `TieredCaches` across instances.
 Each instance links cached callers and their direct dependencies against
 its own targets, replacing baseline callees when a cached promotion is

@@ -19,10 +19,9 @@ fn optimized_readonly_loop(
     m.codes[0].locals,
     m.codes[0].body,
   )
-  @wasm_optimize.optimize_with_level(
+  @wasm_optimize.optimize(
     f,
     @wasm_frontend.wasm_validation_context(ctx),
-    O2,
     expand_checked_leaves=tuned,
   )
   |> ignore

@@ -9,6 +9,15 @@ For on-demand compilation, `NovaCompiler` emits a function directly from
 validated Wasm. Its code objects use symbolic relocations. See the
 [Nova design](../../docs/nova.md) for instruction coverage and tiering.
 
+## Migrating to the single MilkIR pipeline
+
+Remove the `opt_level` argument from compiler and JIT calls. In the MilkIR
+and Wasm optimizer packages, replace `optimize_with_level` with `optimize`
+and `optimize_core_with_level` with `optimize_core`, omitting the level.
+The MoonBit profile (`formbt`) and cancellation settings remain independent.
+The [artifact format](artifact/README.mbt.md) is now version 16. The JIT uses
+a new cache namespace. Regenerate standalone Cwasm files from Wasm.
+
 ## Compile a binary
 
 Import `Milky2018/wasmoon_compiler` and `Milky2018/wasmoon_compiler/artifact`.

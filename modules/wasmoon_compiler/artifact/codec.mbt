@@ -416,34 +416,6 @@ fn read_pointer_width(
 }
 
 ///|
-fn write_optimization_level(
-  writer : ByteWriter,
-  value : OptimizationLevel,
-) -> Unit {
-  writer.write_u8(
-    match value {
-      O0 => 0
-      O1 => 1
-      O2 => 2
-      O3 => 3
-    },
-  )
-}
-
-///|
-fn read_optimization_level(
-  reader : ByteReader,
-) -> OptimizationLevel raise ArtifactDecodeError {
-  match reader.read_u8("manifest.policy.optimization_level") {
-    0 => O0
-    1 => O1
-    2 => O2
-    3 => O3
-    tag => raise InvalidTag(field="manifest.policy.optimization_level", tag~)
-  }
-}
-
-///|
 fn write_code_model(writer : ByteWriter, value : CodeModel) -> Unit {
   writer.write_u8(
     match value {
@@ -1158,7 +1130,6 @@ fn write_manifest(
     manifest.module_identity.semantic_features_digest,
     "manifest.module_identity.semantic_features_digest",
   )
-  write_optimization_level(writer, manifest.policy.optimization_level)
   write_code_model(writer, manifest.policy.code_model)
   write_call_binding(writer, manifest.policy.call_binding)
   writer.write_bool(manifest.policy.nan_canonicalization)
@@ -1205,7 +1176,6 @@ fn read_manifest(
     ),
   }
   let policy : CompilationPolicy = {
-    optimization_level: read_optimization_level(reader),
     code_model: read_code_model(reader),
     call_binding: read_call_binding(reader),
     nan_canonicalization: reader.read_bool(
@@ -1688,7 +1658,7 @@ fn image_start(position : Int32, target : TargetSpec) -> Int32 {
 }
 
 ///|
-/// Encode a v15 Cwasm artifact with hot execution metadata separated from cold
+/// Encode a v16 Cwasm artifact with hot execution metadata separated from cold
 /// source diagnostics, followed by page-aligned machine code and veneers.
 pub fn encode(
   artifact : Artifact,
@@ -1894,7 +1864,7 @@ pub fn encode(
 }
 
 ///|
-/// Decode untrusted v15 Cwasm bytes into ordinary artifact data (including cold
+/// Decode untrusted v16 Cwasm bytes into ordinary artifact data (including cold
 /// source diagnostics and function bodies).
 pub fn decode(
   data : Bytes,

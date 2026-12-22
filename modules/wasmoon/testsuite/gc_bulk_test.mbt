@@ -21,14 +21,7 @@ test "gc bulk: packed vector and reference ranges agree in interpreter and JIT" 
     #|   (i32.add (array.get_s $b (local.get $b) (i32.const 7))
     #|    (i32x4.extract_lane 3 (array.get $v (local.get $v) (i32.const 0))))
     #|   (struct.get $s 0 (array.get $r (local.get $r) (i32.const 0))))))
-  for level in [0, 2] {
-    let result = @testsuite.compare_jit_interp_with_opt_level(
-      source,
-      "test",
-      [],
-      level,
-    )
-    inspect(result, content="matched")
-  }
+  let result = @testsuite.compare_jit_interp(source, "test", [])
+  inspect(result, content="matched")
   assert_eq(@testsuite.run_interp_only(source, "test", []), Ok([I32(83)]))
 }

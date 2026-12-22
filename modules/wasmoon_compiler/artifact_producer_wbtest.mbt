@@ -28,7 +28,6 @@ test "CPU feature requirements respect target architecture and only mark genuine
   assert_true(wasm_host_cpu_requirements(popcnt_mod, target=AArch64).is_empty())
   let aarch64_manifest = build_jit_artifact_manifest(
     popcnt_mod,
-    2,
     source_module=Some(b"popcnt-cross"),
     enable_cancellation=false,
     target=Some(AArch64),
@@ -108,7 +107,6 @@ test "CPU feature requirements respect target architecture and only mark genuine
     unused_f64_select_mod,
     debug=false,
     dump_on_trap=false,
-    opt_level=2,
     target=Some(X64),
   )
   assert_true(unused_f64_artifact.manifest.required_cpu_features.is_empty())
@@ -132,7 +130,6 @@ test "CPU feature requirements respect target architecture and only mark genuine
   )
   let masked_manifest = build_jit_artifact_manifest(
     masked_popcnt_mod,
-    2,
     local_compile_mask=Some([true, false]),
     target=Some(X64),
   )
@@ -141,7 +138,6 @@ test "CPU feature requirements respect target architecture and only mark genuine
     masked_popcnt_mod,
     debug=false,
     dump_on_trap=false,
-    opt_level=2,
     local_compile_mask=Some([true, false]),
     target=Some(X64),
   )
@@ -156,29 +152,19 @@ test "CPU feature requirements respect target architecture and only mark genuine
       #|    (i32.popcnt (local.get 0))))
     ),
   )
-  let (inlined_o2_artifact, _) = compile_module_to_jit(
+  let (inlined_artifact, _) = compile_module_to_jit(
     inlined_popcnt_mod,
     debug=false,
     dump_on_trap=false,
-    opt_level=2,
     local_compile_mask=Some([true, false]),
     target=Some(X64),
   )
   assert_eq(
-    inlined_o2_artifact.manifest.required_cpu_features.any(f => {
+    inlined_artifact.manifest.required_cpu_features.any(f => {
       f.name == "x64-popcnt"
     }),
     @platform.target_arch() == 1 && (host_x64 & X64_POPCNT_BIT) != 0,
   )
-  let (not_inlined_o0_artifact, _) = compile_module_to_jit(
-    inlined_popcnt_mod,
-    debug=false,
-    dump_on_trap=false,
-    opt_level=0,
-    local_compile_mask=Some([true, false]),
-    target=Some(X64),
-  )
-  assert_true(not_inlined_o0_artifact.manifest.required_cpu_features.is_empty())
 
   // Relaxed FMA must record both `x64-avx` and `x64-fma` whenever VEX FMA3 is emitted,
   // and never emit `vfmadd213*` when `x64-fma` is absent from `required_cpu_features`.
@@ -196,7 +182,6 @@ test "CPU feature requirements respect target architecture and only mark genuine
     relaxed_fma_mod,
     debug=false,
     dump_on_trap=false,
-    opt_level=2,
     target=Some(X64),
   )
   let host_has_fma = @platform.target_arch() == 1 &&
@@ -262,7 +247,6 @@ test "CPU feature requirements respect target architecture and only mark genuine
     gc_array_bulk_select_mod,
     debug=false,
     dump_on_trap=false,
-    opt_level=2,
     target=Some(X64),
   )
   assert_eq(
@@ -315,7 +299,6 @@ test "CPU feature requirements respect target architecture and only mark genuine
       simd_mod,
       debug=false,
       dump_on_trap=false,
-      opt_level=2,
       target=Some(X64),
     )
     assert_eq(compiled.manifest.required_cpu_features == scanned, true)
@@ -334,7 +317,6 @@ test "CPU feature requirements respect target architecture and only mark genuine
     i64_extmul_mod,
     debug=false,
     dump_on_trap=false,
-    opt_level=2,
     target=Some(X64),
   )
   assert_true(i64_extmul_artifact.manifest.required_cpu_features.is_empty())

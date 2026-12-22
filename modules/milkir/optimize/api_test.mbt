@@ -30,30 +30,7 @@ test "public default optimizer folds a constant expression" {
 }
 
 ///|
-test "public integer optimization levels select complete pipelines" {
-  let outputs : Array[String] = []
-  for level in [0, 1, 2, 3, 99] {
-    let func = build_constant_expression("level_\{level}")
-    @optimize.optimize_with_level(func, @optimize.OptLevel::from_int(level))
-    |> ignore
-    outputs.push(func.print())
-  }
-  debug_inspect(
-    outputs,
-    content=(
-      #|[
-      #|  "function level_0() -> i32 {\nblock0:\n    v0:i32 = iconst 20\n    v1:i32 = iconst 22\n    v2:i32 = iadd v0, v1\n    return v2\n}\n",
-      #|  "function level_1() -> i32 {\nblock0:\n    v2:i32 = iconst 42\n    return v2\n}\n",
-      #|  "function level_2() -> i32 {\nblock0:\n    v2:i32 = iconst 42\n    return v2\n}\n",
-      #|  "function level_3() -> i32 {\nblock0:\n    v2:i32 = iconst 42\n    return v2\n}\n",
-      #|  "function level_99() -> i32 {\nblock0:\n    v2:i32 = iconst 42\n    return v2\n}\n",
-      #|]
-    ),
-  )
-}
-
-///|
-test "public O0 cleanup is mandatory for large functions" {
+test "public cleanup is mandatory for large functions" {
   let builder = @milkir.FunctionBuilder("large_dead_function")
   for i in 0..<300 {
     builder.iconst_i32(i) |> ignore
@@ -61,7 +38,7 @@ test "public O0 cleanup is mandatory for large functions" {
   builder.return_([])
   let func = builder.finalize()
   inspect(@optimize.instruction_count(func), content="300")
-  @optimize.optimize_with_level(func, O0) |> ignore
+  @optimize.cleanup(func) |> ignore
   inspect(@optimize.instruction_count(func), content="0")
   inspect(
     func.print(),
@@ -77,7 +54,7 @@ test "public O0 cleanup is mandatory for large functions" {
 }
 
 ///|
-test "public O1 folds a constant expression" {
+test "public cleanup folds a constant expression" {
   let builder = @milkir.FunctionBuilder("fold")
   builder.add_result(I32)
   let left = builder.iconst_i32(20)
@@ -85,7 +62,7 @@ test "public O1 folds a constant expression" {
   let answer = builder.iadd(left, right)
   builder.return_([answer])
   let func = builder.finalize()
-  @optimize.optimize_with_level(func, O1) |> ignore
+  @optimize.cleanup(func) |> ignore
   inspect(
     func.print(),
     content=(
@@ -101,57 +78,7 @@ test "public O1 folds a constant expression" {
 }
 
 ///|
-fn build_repeated_expression(
-  name : String,
-) -> @milkir.Function raise @milkir.VerifyError {
-  let builder = @milkir.FunctionBuilder(name)
-  let left = builder.add_param(I32)
-  let right = builder.add_param(I32)
-  builder.add_result(I32)
-  let first = builder.iadd(left, right)
-  let second = builder.iadd(left, right)
-  let product = builder.imul(first, second)
-  builder.return_([product])
-  builder.finalize()
-}
-
-///|
-test "public O1 and O2 select distinct optimization pipelines" {
-  let o1 = build_repeated_expression("repeated_o1")
-  let o2 = build_repeated_expression("repeated_o2")
-  @optimize.optimize_with_level(o1, O1) |> ignore
-  @optimize.optimize_with_level(o2, O2) |> ignore
-  inspect(
-    o1.print(),
-    content=(
-      #|function repeated_o1(v0:i32, v1:i32) -> i32 {
-      #|block0:
-      #|    v2:i32 = iadd v0, v1
-      #|    v3:i32 = iadd v0, v1
-      #|    v4:i32 = imul v2, v3
-      #|    return v4
-      #|}
-      #|
-    ),
-  )
-  inspect(
-    o2.print(),
-    content=(
-      #|function repeated_o2(v0:i32, v1:i32) -> i32 {
-      #|block0:
-      #|    v2:i32 = iadd v0, v1
-      #|    v4:i32 = imul v2, v2
-      #|    return v4
-      #|}
-      #|
-    ),
-  )
-  o1.verify()
-  o2.verify()
-}
-
-///|
-test "public O2 eliminates a duplicate expression" {
+test "public optimizer eliminates a duplicate expression" {
   let builder = @milkir.FunctionBuilder("common_subexpression")
   let left = builder.add_param(I32)
   let right = builder.add_param(I32)
@@ -161,7 +88,7 @@ test "public O2 eliminates a duplicate expression" {
   builder.return_([result])
   let func = builder.finalize()
   inspect(@optimize.instruction_count(func), content="2")
-  @optimize.optimize_with_level(func, O2) |> ignore
+  @optimize.optimize(func) |> ignore
   inspect(@optimize.instruction_count(func), content="1")
   inspect(
     func.print(),
@@ -196,12 +123,12 @@ fn build_optimization_boundary_function(
 }
 
 ///|
-test "public O2 optimization quality is continuous across 300 instructions" {
+test "public optimization quality is continuous across 300 instructions" {
   let optimized : Array[Bool] = []
   for count in [299, 300, 301] {
     let func = build_optimization_boundary_function("boundary_\{count}", count)
     inspect(@optimize.instruction_count(func), content="\{count}")
-    @optimize.optimize_with_level(func, O2) |> ignore
+    @optimize.optimize(func) |> ignore
     let text = func.print()
     optimized.push(text.contains("ishl") && !text.contains("imul"))
     func.verify()
@@ -210,7 +137,7 @@ test "public O2 optimization quality is continuous across 300 instructions" {
 }
 
 ///|
-test "public O2 rewrites the complete reachable function" {
+test "public optimizer rewrites the complete reachable function" {
   let builder = @milkir.FunctionBuilder("rewrite_fairness")
   let value = builder.add_param(I32)
   let results : Array[@milkir.Value] = []
@@ -228,7 +155,7 @@ test "public O2 rewrites the complete reachable function" {
   results.push(builder.imul(value, eight))
   builder.return_(results)
   let func = builder.finalize()
-  @optimize.optimize_with_level(func, O2) |> ignore
+  @optimize.optimize(func) |> ignore
   let text = func.print()
   inspect(text.contains("ishl"), content="true")
   inspect(text.contains("imul"), content="false")
@@ -236,7 +163,7 @@ test "public O2 rewrites the complete reachable function" {
 }
 
 ///|
-test "public O2 preserves local rewrites across a region boundary" {
+test "public optimizer preserves local rewrites across a region boundary" {
   let builder = @milkir.FunctionBuilder("regional_context")
   let value = builder.add_param(I32)
   let results : Array[@milkir.Value] = []
@@ -253,14 +180,14 @@ test "public O2 preserves local rewrites across a region boundary" {
   results.push(builder.ishl(first, two))
   builder.return_(results)
   let func = builder.finalize()
-  @optimize.optimize_with_level(func, O2) |> ignore
+  @optimize.optimize(func) |> ignore
   let text = func.print()
   inspect(text.contains("ishl v128"), content="false")
   func.verify()
 }
 
 ///|
-test "public O3 derives power-of-two strength-reduction constants" {
+test "public optimizer derives power-of-two strength-reduction constants" {
   let builder = @milkir.FunctionBuilder("strength_reduce")
   let value = builder.add_param(I32)
   builder.add_result(I32)
@@ -272,19 +199,19 @@ test "public O3 derives power-of-two strength-reduction constants" {
   let remainder = builder.urem(value, eight)
   builder.return_([product, quotient, remainder])
   let func = builder.finalize()
-  @optimize.optimize_with_level(func, O3) |> ignore
+  @optimize.optimize(func) |> ignore
   inspect(
     func.print(),
     content=(
       #|function strength_reduce(v0:i32) -> i32, i32, i32 {
       #|block0:
       #|    v5:i32 = iconst 3
-      #|    v2:i32 = ishl v0, v5
-      #|    v6:i32 = iconst 3
-      #|    v3:i32 = ushr v0, v6
-      #|    v7:i32 = iconst 7
-      #|    v4:i32 = band v0, v7
-      #|    return v2, v3, v4
+      #|    v6:i32 = ishl v0, v5
+      #|    v7:i32 = iconst 3
+      #|    v8:i32 = ushr v0, v7
+      #|    v9:i32 = iconst 7
+      #|    v10:i32 = band v0, v9
+      #|    return v6, v8, v10
       #|}
       #|
     ),
@@ -305,7 +232,7 @@ test "public optimizer preserves observable and trapping operations" {
   builder.emit_void_ext_inst(ExtOp("demo", "effect", []), [])
   builder.return_([])
   let func = builder.finalize()
-  @optimize.optimize_with_level(func, O3) |> ignore
+  @optimize.optimize(func) |> ignore
   debug_inspect(
     func.print(),
     content=(

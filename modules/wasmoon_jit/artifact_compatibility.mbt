@@ -45,7 +45,7 @@ pub fn jit_artifact_compatibility(
 }
 
 ///|
-/// Verify a freshly compiled v15 artifact before executable installation.
+/// Verify a freshly compiled v16 artifact before executable installation.
 pub fn verify_compiled_jit_artifact(
   artifact : @artifact.Artifact,
 ) -> LoadedArtifact raise ArtifactLoadError {

@@ -15,7 +15,6 @@ fn transaction_test_artifact(
         "registration-rollback-test", b"registration-rollback-source", b"registration-rollback-features",
       ),
       policy={
-        optimization_level: O2,
         code_model: Small,
         call_binding: DirectBody,
         nan_canonicalization: false,
@@ -129,7 +128,6 @@ test "one native image dispatches to the importing instance after its sibling cl
   )
   let (artifact, _) = @wasmoon_jit.compile_module_to_jit(
     module_,
-    opt_level=0,
     debug=false,
     dump_on_trap=false,
   )

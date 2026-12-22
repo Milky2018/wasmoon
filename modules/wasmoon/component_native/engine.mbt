@@ -100,7 +100,6 @@ fn component_native_outcome(
 
 ///|
 fn native_component_session_with_contexts(
-  opt_level : Int32,
   on_execution : (NativeComponentExecutionEvent) -> Unit,
   formbt~ : Bool = false,
   prepared_code~ : NativeComponentCode? = None,
@@ -150,7 +149,6 @@ fn native_component_session_with_contexts(
         instance,
         store,
         target,
-        opt_level,
         fn(_error) {
           if !suspension_enabled.val {
             return false
@@ -264,19 +262,10 @@ fn native_component_session_with_contexts(
 
 ///|
 pub fn open_native_component_session(
-  opt_level~ : Int32 = 2,
   formbt~ : Bool = false,
   on_execution~ : (NativeComponentExecutionEvent) -> Unit = fn(_event) { () },
 ) -> @runtime_impl.CoreExecutionEngine {
-  let normalized_level = if opt_level < 0 {
-    0
-  } else if opt_level > 3 {
-    3
-  } else {
-    opt_level
-  }
   let (engine, _) = native_component_session_with_contexts(
-    normalized_level,
     on_execution,
     formbt~,
   )

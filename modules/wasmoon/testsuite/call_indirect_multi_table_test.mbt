@@ -68,8 +68,5 @@ test "call_indirect uses live bounds after growing a non-zero table" {
     #|    table.set $target
     #|    i32.const 1
     #|    call_indirect $target (type $result-i32)))
-  inspect(
-    @testsuite.compare_jit_interp_with_opt_level(source, "test", [], 2),
-    content="matched",
-  )
+  inspect(@testsuite.compare_jit_interp(source, "test", []), content="matched")
 }

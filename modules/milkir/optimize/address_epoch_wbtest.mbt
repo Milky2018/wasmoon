@@ -45,7 +45,7 @@ test "address-invalidating read results never erase their epoch transition" {
   let second = b.emit_ext_inst(I32, read, [])
   b.return_([first, second])
   let function = b.finalize()
-  optimize_with_level(function, O3) |> ignore
+  optimize(function) |> ignore
   let mut transitions = 0
   for block in function.blocks {
     for id in function.block_instruction_ids(block) {
@@ -133,7 +133,7 @@ test "raw load CSE and forwarding respect address epochs" {
     let second = b.load_ptr(I32, address, zero)
     b.return_([first, second])
     let function = b.finalize()
-    optimize_with_level(function, O2) |> ignore
+    optimize(function) |> ignore
     let mut loads = 0
     for block in function.blocks {
       for id in function.block_instruction_ids(block) {
@@ -208,7 +208,7 @@ test "LICM never moves physical projections across address invalidation" {
   b.switch_to_block(exit)
   b.return_([value])
   let function = b.finalize()
-  optimize_with_level(function, O3) |> ignore
+  optimize(function) |> ignore
   let cfg = @milkir.CFG::build(function)
   let loops = cfg.find_loops()
   assert_false(loops.is_empty())
@@ -305,7 +305,7 @@ test "LICM keeps integer address-dependent reads inside moving loops" {
   b.switch_to_block(exit)
   b.return_([value])
   let function = b.finalize()
-  optimize_with_level(function, O3) |> ignore
+  optimize(function) |> ignore
   let loops = @milkir.CFG::build(function).find_loops()
   assert_false(loops.is_empty())
   for loop_ in loops {

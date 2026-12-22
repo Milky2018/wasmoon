@@ -1,5 +1,5 @@
 ///|
-fn require_o3_jit_match(
+fn require_jit_match(
   source : String,
   function_name : String,
   expected_trap~ : String? = None,
@@ -11,18 +11,13 @@ fn require_o3_jit_match(
         fail("expected successful interpreter execution: \{error}")
       }
   }
-  let result = @testsuite.compare_jit_interp_with_opt_level(
-    source,
-    function_name,
-    [],
-    3,
-  )
+  let result = @testsuite.compare_jit_interp(source, function_name, [])
   if expected_trap is None && !@testsuite.compare_result_is_match(result) {
-    fail("O3 JIT and interpreter results differed")
+    fail("JIT and interpreter results differed")
   }
   if expected_trap is Some(expected) &&
     !@testsuite.compare_result_errors_contain(result, expected) {
-    fail("O3 JIT and interpreter did not report the expected trap: \{expected}")
+    fail("JIT and interpreter did not report the expected trap: \{expected}")
   }
 }
 
@@ -56,36 +51,12 @@ fn optimized_milkir(
 ) -> (String, String) raise {
   let milk = translated_milkir(source, function_name)
   let before = milk.print()
-  @wasm_optimize.optimize_core_with_level(milk, O3) |> ignore
+  @wasm_optimize.optimize_core(milk) |> ignore
   (before, milk.print())
 }
 
 ///|
-/// Assert that O3's loop pipeline changed the function relative to O2.
-///
-/// Counting a mnemonic only evidences unrolling when the duplicated
-/// operation cannot be folded away again: side-effecting bodies (stores,
-/// calls, trapping division) qualify, but a body of pure arithmetic does
-/// not. Unrolling a `count += 1` / `i += -3` loop duplicates both adds, and
-/// the reassociation that follows legitimately fuses each pair into
-/// `count += 2` / `i += -6`, leaving the mnemonic count unchanged while the
-/// code is strictly better. Comparing against O2 evidences the transform
-/// without depending on what later passes do to it.
-fn require_o3_transforms_loop(
-  source : String,
-  function_name : String,
-) -> Unit raise {
-  let o2_func = translated_milkir(source, function_name)
-  @wasm_optimize.optimize_core_with_level(o2_func, O2) |> ignore
-  let o3_func = translated_milkir(source, function_name)
-  @wasm_optimize.optimize_core_with_level(o3_func, O3) |> ignore
-  if o2_func.print() == o3_func.print() {
-    fail("expected the O3 loop pipeline to transform '\{function_name}'")
-  }
-}
-
-///|
-fn require_o3_duplicates_loop_effect(
+fn require_duplicates_loop_effect(
   source : String,
   function_name : String,
   effect_text : String,
@@ -95,7 +66,7 @@ fn require_o3_duplicates_loop_effect(
   let after_count = after.split(effect_text).count() - 1
   if before_count == 0 || after_count <= before_count {
     fail(
-      "expected O3 loop unrolling to duplicate '\{effect_text}': before=\{before_count}, after=\{after_count}",
+      "expected loop unrolling to duplicate '\{effect_text}': before=\{before_count}, after=\{after_count}",
     )
   }
 }
@@ -139,6 +110,7 @@ fn generated_counted_loop_wat(
   }
   let template =
     #|(module
+    #|  (memory 1)
     #|  (func (export "run") (result i32)
     #|    (local $i __TYPE__)
     #|    (local $count i32)
@@ -153,6 +125,9 @@ fn generated_counted_loop_wat(
     #|        i32.const 1
     #|        i32.add
     #|        local.set $count
+    #|        i32.const 0
+    #|        local.get $count
+    #|        i32.store
     #|        local.get $i
     #|        __TYPE__.const __STEP__
     #|        __TYPE__.__UPDATE__
@@ -180,8 +155,8 @@ fn generated_counted_loop_wat(
 }
 
 ///|
-test "O3 loop unrolling matches reductions for odd and even trip counts" {
-  require_o3_jit_match(
+test "loop unrolling matches reductions for odd and even trip counts" {
+  require_jit_match(
     (
       #|(module
       #|  (func (export "sum10") (result i32)
@@ -208,7 +183,7 @@ test "O3 loop unrolling matches reductions for odd and even trip counts" {
     ),
     "sum10",
   )
-  require_o3_jit_match(
+  require_jit_match(
     (
       #|(module
       #|  (func (export "sum11") (result i32)
@@ -238,7 +213,7 @@ test "O3 loop unrolling matches reductions for odd and even trip counts" {
 }
 
 ///|
-test "O3 loop unrolling matches memory effects and calls" {
+test "loop unrolling matches memory effects and calls" {
   let memory_source =
     #|(module
     #|  (memory 1)
@@ -263,8 +238,8 @@ test "O3 loop unrolling matches memory effects and calls" {
     #|    i32.const 0
     #|    i32.load)
     #|)
-  require_o3_jit_match(memory_source, "memory_loop")
-  require_o3_duplicates_loop_effect(memory_source, "memory_loop", "store.i32")
+  require_jit_match(memory_source, "memory_loop")
+  require_duplicates_loop_effect(memory_source, "memory_loop", "store.i32")
   let call_source =
     #|(module
     #|  (func $bump (param i32) (result i32)
@@ -293,12 +268,12 @@ test "O3 loop unrolling matches memory effects and calls" {
     #|    end
     #|    local.get $sum)
     #|)
-  require_o3_jit_match(call_source, "call_loop")
-  require_o3_duplicates_loop_effect(call_source, "call_loop", "ext.wasm.call")
+  require_jit_match(call_source, "call_loop")
+  require_duplicates_loop_effect(call_source, "call_loop", "ext.wasm.call")
 }
 
 ///|
-test "O3 loop unrolling matches traps and boundary loops" {
+test "loop unrolling matches traps and boundary loops" {
   let trap_source =
     #|(module
     #|  (func (export "trap_loop")
@@ -321,13 +296,13 @@ test "O3 loop unrolling matches traps and boundary loops" {
     #|      end
     #|    end)
     #|)
-  require_o3_jit_match(
+  require_jit_match(
     trap_source,
     "trap_loop",
     expected_trap=Some("integer divide by zero"),
   )
-  require_o3_duplicates_loop_effect(trap_source, "trap_loop", "sdiv")
-  require_o3_jit_match(
+  require_duplicates_loop_effect(trap_source, "trap_loop", "sdiv")
+  require_jit_match(
     generated_counted_loop_wat(
       "i64", "9223372036854775806", "9223372036854775807", "1", "lt_s", "add",
     ),
@@ -336,7 +311,7 @@ test "O3 loop unrolling matches traps and boundary loops" {
 }
 
 ///|
-test "O3 generated counted loops cover predicate and step combinations" {
+test "generated counted loops cover predicate and step combinations" {
   let cases = [
     ("i32", "0", "31", "3", "ge_s", "add", false, false),
     ("i32", "0", "30", "3", "gt_s", "add", false, false),
@@ -371,13 +346,13 @@ test "O3 generated counted loops cover predicate and step combinations" {
       reverse_compare~,
       continue_on_true~,
     )
-    require_o3_jit_match(source, "run")
-    require_o3_transforms_loop(source, "run")
+    require_jit_match(source, "run")
+    require_duplicates_loop_effect(source, "run", "store.i32")
   }
 }
 
 ///|
-test "O3 transforms structured continue branches before acyclic cleanup" {
+test "transforms structured continue branches before acyclic cleanup" {
   let source = generated_counted_loop_wat(
     "i32",
     "0",
@@ -387,6 +362,6 @@ test "O3 transforms structured continue branches before acyclic cleanup" {
     "add",
     continue_on_true=true,
   )
-  require_o3_jit_match(source, "run")
-  require_o3_transforms_loop(source, "run")
+  require_jit_match(source, "run")
+  require_duplicates_loop_effect(source, "run", "store.i32")
 }

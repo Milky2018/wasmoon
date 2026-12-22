@@ -129,7 +129,6 @@ pub struct RegallocLoopMetric {
 pub struct FunctionMetrics {
   func_idx : Int32
   func_name : String
-  opt_level : Int32
   ir_insts_before : Int32
   mut ir_insts_after : Int32
   mut function_compile_us : Int64
@@ -162,6 +161,9 @@ pub struct ModuleMetricsReport {
 }
 
 ///|
+const COMPILE_METRICS_SCHEMA_VERSION : Int32 = 8
+
+///|
 let module_state : Ref[ModuleMetricsReport?] = { val: None, }
 
 ///|
@@ -173,7 +175,7 @@ fn ensure_module_state() -> ModuleMetricsReport {
     Some(m) => m
     None => {
       let m = {
-        schema_version: 7,
+        schema_version: COMPILE_METRICS_SCHEMA_VERSION,
         expected_functions: 0,
         module_compile_us: 0L,
         compile_subphases: [],
@@ -197,7 +199,7 @@ fn flush_current_function_if_any() -> Unit {
 pub fn reset_module(expected_functions : Int32) -> Unit {
   guard enabled() else { return }
   module_state.val = Some({
-    schema_version: 7,
+    schema_version: COMPILE_METRICS_SCHEMA_VERSION,
     expected_functions,
     module_compile_us: 0L,
     compile_subphases: [],
@@ -236,7 +238,6 @@ pub fn set_module_compile_us(us : Int64) -> Unit {
 pub fn begin_function(
   func_idx : Int32,
   func_name : String,
-  opt_level : Int32,
   ir_insts_before : Int32,
 ) -> Unit {
   guard enabled() else { return }
@@ -244,7 +245,6 @@ pub fn begin_function(
   current_function_state.val = Some({
     func_idx,
     func_name,
-    opt_level,
     ir_insts_before,
     ir_insts_after: ir_insts_before,
     function_compile_us: 0L,

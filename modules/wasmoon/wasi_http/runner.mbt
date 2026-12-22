@@ -30,7 +30,6 @@ pub fn PreparedHttpService::new(
     Some(
       @component_native.prepare_native_component_code(
         [component, ..middleware],
-        opt_level=0,
         formbt~,
       ),
     )
@@ -86,7 +85,7 @@ pub async fn run_http_command_component(
 ) -> Int32 {
   let linker = if use_jit {
     @runtime_impl.ComponentLinker::with_core_execution_engine(
-      @component_native.open_native_component_session(opt_level=0, formbt~),
+      @component_native.open_native_component_session(formbt~),
     )
   } else {
     ComponentLinker()

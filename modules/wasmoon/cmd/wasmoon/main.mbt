@@ -511,7 +511,6 @@ async fn main {
           is Some(true),
           dump_on_trap: sub.flags.get("dump-on-trap") is Some(true),
           use_jit: !(sub.flags.get("no-jit") is Some(true)),
-          opt_level: @options.DEFAULT_OPT_LEVEL,
           enable_dwarf: sub.flags.get("debug-info") is Some(true),
           formbt: sub.flags.get("formbt") is Some(true),
           readonly_dirs: sub.values.get("dir-ro").unwrap_or([]),
@@ -655,7 +654,6 @@ async fn main {
       @commands.run_explore(
         sub.values["file"][0],
         func_idx,
-        @options.DEFAULT_OPT_LEVEL,
         stages,
         html_output=sub.flags.get("html") is Some(true),
         debug=sub.flags.get("logging") is Some(true),

@@ -385,7 +385,7 @@ fn prepare_memory_for_lowering(
       }
     }
     on_event(PreparationStarted(name="gc_memory_logical_optimization"))
-    @generic.optimize_with_level(function, O3) |> ignore
+    @generic.optimize_acyclic(function, memory_expansion=true) |> ignore
     on_event(PreparationStarted(name="gc_memory_expansion"))
     for block in function.blocks.copy() {
       let ids = function.block_instruction_ids(block).to_owned()
@@ -455,20 +455,20 @@ fn prepare_memory_for_lowering(
       function.blocks.push(block)
     }
     on_event(PreparationStarted(name="gc_memory_physical_optimization"))
-    @generic.optimize_with_level(function, O3) |> ignore
+    @generic.optimize_acyclic(function, memory_expansion=true) |> ignore
     if has_cycle {
       on_event(PreparationStarted(name="gc_memory_placement"))
       if @generic.hoist_loop_invariants(function, guard_entries=true).changed {
         on_event(PreparationStarted(name="gc_memory_cleanup"))
-        @generic.optimize_with_level(function, O2) |> ignore
+        @generic.optimize_acyclic(function) |> ignore
       }
       if @generic.predicate_counted_loop_bounds(function).changed {
         on_event(PreparationStarted(name="gc_memory_predication_cleanup"))
-        @generic.optimize_with_level(function, O2) |> ignore
+        @generic.optimize_acyclic(function) |> ignore
       }
       if @generic.unroll_dynamic_memory_loop(function).changed {
         on_event(PreparationStarted(name="gc_memory_dynamic_unroll_cleanup"))
-        @generic.optimize_with_level(function, O2) |> ignore
+        @generic.optimize_acyclic(function) |> ignore
       }
       on_event(PreparationStarted(name="gc_memory_loop_materializations"))
       @generic.localize_loop_materializations(function) |> ignore

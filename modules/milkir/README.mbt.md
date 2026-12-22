@@ -325,7 +325,7 @@ test "fold a constant expression" {
   builder.return_([answer])
 
   let func = builder.finalize()
-  let result = @optimize.optimize_with_level(func, O1)
+  let result = @optimize.optimize(func)
 
   inspect(result.changed, content="true")
   inspect(@optimize.instruction_count(func), content="1")
@@ -334,18 +334,9 @@ test "fold a constant expression" {
 }
 ```
 
-The optimization levels are:
-
-| Level | Intended use |
-| --- | --- |
-| `O0` | Minimal pipeline: removes dead code plus constant and unused block parameters. |
-| `O1` | Inexpensive simplification: mandatory cleanup, constant folding, alias canonicalization, and dead-code elimination. |
-| `O2` | The default pipeline: O1-style cleanup plus direct acyclic rewriting, budgeted memory GVN, unbudgeted cheap value numbering, and CFG simplification. |
-| `O3` | Mandatory normalization, checked loop transformations, then one acyclic rewrite/GVN pipeline and final cleanup. |
-
-Use `@optimize.optimize(func)` for the default pipeline or
-`@optimize.optimize_with_level(func, level)` when the caller chooses the level
-explicitly. Optimizers assume a valid SSA and block-parameter structure. Verify
+Use `@optimize.optimize(func)` to simplify scalar expressions, hoist short-loop
+invariants, unroll eligible counted loops and run the acyclic rewrite and GVN
+passes. The optimizer assumes valid SSA and block parameters. Verify
 before optimization when the input comes from a frontend, then verify again
 after developing a new transformation.
 
@@ -357,9 +348,9 @@ NaNs/signed zero and trapping operations remain semantic constraints, not
 optional profitability hints. See the repository's
 [optimizer design](https://github.com/Milky2018/wasmoon/blob/main/docs/milkir-optimizer.md).
 
-### Counted-loop unrolling at O3
+### Counted-loop unrolling
 
-O3 unrolls only natural loops for which analysis produces a complete plan. The supported form has one preheader, one header comparison, one body path, one latch/back edge, and one exit; body and latch blocks must not introduce additional block parameters. Initial values, bounds, and steps must resolve to constants through any loop-external copy chain. The induction value may be I32 or I64 and may use signed or unsigned `<`, `<=`, `>`, or `>=` comparisons. Reversed comparison operands and inverted conditional-branch polarity are normalized before analysis. Increasing and decreasing updates use checked arithmetic, so a loop whose final update would wrap is rejected.
+MilkIR unrolls only natural loops for which analysis produces a complete plan. The supported form has one preheader, one header comparison, one body path, one latch/back edge, and one exit; body and latch blocks must not introduce additional block parameters. Initial values, bounds, and steps must resolve to constants through any loop-external copy chain. The induction value may be I32 or I64 and may use signed or unsigned `<`, `<=`, `>`, or `>=` comparisons. Reversed comparison operands and inverted conditional-branch polarity are normalized before analysis. Increasing and decreasing updates use checked arithmetic, so a loop whose final update would wrap is rejected.
 
 All header block parameters are treated as loop-carried state. Full unrolling is limited to at most eight source iterations, while larger proven loops use factor-two unrolling with one peeled iteration for odd trip counts. Both strategies cap newly cloned instructions at 64. Cloning assigns fresh instruction and value IDs, remaps zero-result and multi-result instructions, preserves metadata and effect order, and verifies correctly with calls, loads, stores, and traps.
 
@@ -413,7 +404,7 @@ A frontend using MilkIR normally follows this sequence:
 3. Translate each source basic block, keeping a map from source values to MilkIR `Value`s.
 4. Represent merges and loop-carried values with block parameters and jump arguments.
 5. Finalize and verify the function.
-6. Optimize it at the desired level.
+6. Optimize it with `@optimize.optimize`.
 7. Stream it into a native target with `Milky2018/milkir/native`.
 
 For debugging, `Function::print` produces a readable textual view and `CFG::to_dot` produces Graphviz DOT for the control-flow graph. `CFG` also provides predecessors, successors, traversal orders, dominators, back edges, and loop discovery.

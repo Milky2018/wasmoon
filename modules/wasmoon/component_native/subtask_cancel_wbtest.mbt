@@ -79,7 +79,7 @@ test "synchronous subtask cancellation waits for cancelled or returned status" {
           ComponentValidationConfig(false),
         )
         let engine = if native {
-          open_native_component_session(opt_level=0)
+          open_native_component_session()
         } else {
           @runtime_impl.interpreter_core_execution_engine()
         }
@@ -138,7 +138,7 @@ test "subtask cancellation cancels pending host futures once" {
         ComponentValidationConfig(false),
       )
       let engine = if native {
-        open_native_component_session(opt_level=0)
+        open_native_component_session()
       } else {
         @runtime_impl.interpreter_core_execution_engine()
       }
@@ -256,7 +256,7 @@ test "async cancellation resumes only cancellable suspension points" {
         ComponentValidationConfig(false),
       )
       let engine = if native {
-        open_native_component_session(opt_level=0)
+        open_native_component_session()
       } else {
         @runtime_impl.interpreter_core_execution_engine()
       }

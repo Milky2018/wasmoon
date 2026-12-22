@@ -16,10 +16,7 @@ test "prepared Component code survives independent cancellation and terminal tea
     ),
     ComponentValidationConfig(false),
   )
-  let code = @component_native.prepare_native_component_code(
-    [validated],
-    opt_level=0,
-  )
+  let code = @component_native.prepare_native_component_code([validated])
   let budget = @runtime.ResourceBudget::new()
   let first = @runtime_impl.ComponentLinker::with_core_execution_engine(
     code.open_session(),

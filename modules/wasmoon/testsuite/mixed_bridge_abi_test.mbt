@@ -179,24 +179,12 @@ test "far overflow result area survives spilled incoming result-area pointer" {
     $|    local.set $last local.set $prev
     $|    \{drops}
     $|    local.get $prev local.get $last i32.add))
-  for level in [0, 2] {
-    inspect(
-      @testsuite.compare_jit_interp_with_opt_level(
-        source,
-        "produce",
-        [I32(7)],
-        level,
-      ),
-      content="matched",
-    )
-    inspect(
-      @testsuite.compare_jit_interp_with_opt_level(
-        source,
-        "consume_tail",
-        [I32(7)],
-        level,
-      ),
-      content="matched",
-    )
-  }
+  inspect(
+    @testsuite.compare_jit_interp(source, "produce", [I32(7)]),
+    content="matched",
+  )
+  inspect(
+    @testsuite.compare_jit_interp(source, "consume_tail", [I32(7)]),
+    content="matched",
+  )
 }

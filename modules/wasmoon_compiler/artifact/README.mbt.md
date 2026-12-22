@@ -3,7 +3,10 @@
 Target-portable ordinary data for Wasmoon Cwasm files and persistent JIT cache
 entries.
 
-Format 15 separates hot execution metadata (manifest, imports, interned
+Format 16 removes the optimization level byte from the manifest. Readers reject
+older versions. Recompile existing Cwasm files from the original Wasm.
+
+The format separates hot execution metadata (manifest, imports, interned
 source-file/symbol/signature tables, per-function frames, compact relocations,
 and GC/cancellation safepoints) from a cold diagnostic section (`SourceSite`s,
 `TrapSite`s, optional `SafepointSite` source locations, and `UnwindDirective`s)

@@ -1,5 +1,5 @@
 ///|
-test "JIT shared loop bounds dominate both loop backedges at every optimization level" {
+test "JIT shared loop bounds dominate both loop backedges" {
   let source =
     #|(module
     #| (global $count (mut i32) (i32.const 0))
@@ -31,10 +31,5 @@ test "JIT shared loop bounds dominate both loop backedges at every optimization 
     #|  end
     #|  global.get $count)
     #| (func (export "_start") call 1 i32.const 131076 i32.ne if unreachable end))
-  for level in [0, 1, 2, 3] {
-    inspect(
-      @testsuite.compare_jit_interp_with_opt_level(source, "probe", [], level),
-      content="matched",
-    )
-  }
+  inspect(@testsuite.compare_jit_interp(source, "probe", []), content="matched")
 }

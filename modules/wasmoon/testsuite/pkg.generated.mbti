@@ -9,8 +9,6 @@ import {
 // Values
 pub fn compare_jit_interp(String, String, Array[@types.Value], nova? : Bool, osr? : Bool) -> CompareResult
 
-pub fn compare_jit_interp_with_opt_level(String, String, Array[@types.Value], Int32, nova? : Bool, osr? : Bool) -> CompareResult
-
 pub fn compare_result_errors_contain(CompareResult, String) -> Bool
 
 pub fn compare_result_is_match(CompareResult) -> Bool
@@ -21,7 +19,7 @@ pub fn jit_results_to_values(Array[Int64], ArrayView[@types.ValueType]) -> Array
 
 pub fn run_interp_only(String, String, Array[@types.Value]) -> Result[Array[@types.Value], String]
 
-pub fn run_jit(@types.Module, String, Int32, Array[@types.Value], ArrayView[@types.ValueType], ArrayView[@types.ValueType]) -> Result[Array[@types.Value], String]
+pub fn run_jit(@types.Module, String, Int32, Array[@types.Value], ArrayView[@types.ValueType], ArrayView[@types.ValueType], nova? : Bool, osr? : Bool) -> Result[Array[@types.Value], String]
 
 pub fn value_to_jit_arg(@types.Value) -> Int64
 

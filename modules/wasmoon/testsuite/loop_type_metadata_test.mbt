@@ -11,25 +11,20 @@ test "loop cast motion preserves zero-trip nulls and field mutations" {
       $|     local.get $p ref.cast (ref $s) local.get $i struct.set $s 0
       $|     local.get $i i32.const 1 i32.add local.set $i br $again))
       $|   local.get $i))
-    for level in [0, 2, 3] {
-      for count in [0, 1, 8] {
-        let comparison = @testsuite.compare_jit_interp_with_opt_level(
-          source,
-          "test",
-          [I32(count)],
-          level,
+    for count in [0, 1, 8] {
+      let comparison = @testsuite.compare_jit_interp(source, "test", [
+        I32(count),
+      ])
+      if setup == "ref.null $s" && count > 0 {
+        assert_true(
+          @testsuite.compare_result_errors_contain(comparison, "cast"),
         )
-        if setup == "ref.null $s" && count > 0 {
-          assert_true(
-            @testsuite.compare_result_errors_contain(comparison, "cast"),
-          )
-        } else {
-          assert_true(@testsuite.compare_result_is_match(comparison))
-          assert_eq(
-            @testsuite.run_interp_only(source, "test", [I32(count)]).unwrap(),
-            [I32(count)],
-          )
-        }
+      } else {
+        assert_true(@testsuite.compare_result_is_match(comparison))
+        assert_eq(
+          @testsuite.run_interp_only(source, "test", [I32(count)]).unwrap(),
+          [I32(count)],
+        )
       }
     }
   }

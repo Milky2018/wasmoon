@@ -26,7 +26,6 @@ pub using @compiler {
   type ModuleCacheSummary,
   type ModuleIdentity,
   type OperatingSystemAbi,
-  type OptimizationLevel,
   type PointerWidth,
   type TargetSpec,
   type ExternalSymbol,

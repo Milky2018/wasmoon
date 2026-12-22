@@ -168,7 +168,6 @@ async test "load_or_compile_binary_jit shares compatible feature policies and re
   let cold = @wasmoon_jit.ValidatedJITInput::load_or_compile_bytes(
     bulk_bytes,
     cache_dir~,
-    opt_level=2,
   )
   inspect(cold.cache_hit, content="false")
 
@@ -178,7 +177,6 @@ async test "load_or_compile_binary_jit shares compatible feature policies and re
   let compatible_hit = @wasmoon_jit.load_or_compile_binary_jit(
     bulk_bytes,
     cache_dir=Some(cache_dir),
-    opt_level=2,
     features=no_gc,
   )
   inspect(compatible_hit.cache_hit, content="true")
@@ -205,7 +203,6 @@ async test "load_or_compile_binary_jit shares compatible feature policies and re
     @wasmoon_jit.load_or_compile_binary_jit(
       bulk_bytes,
       cache_dir=Some(cache_dir),
-      opt_level=2,
       features=no_bulk,
     )
     |> ignore
@@ -217,7 +214,6 @@ async test "load_or_compile_binary_jit shares compatible feature policies and re
   let still_warm = @wasmoon_jit.load_or_compile_binary_jit(
     bulk_bytes,
     cache_dir=Some(cache_dir),
-    opt_level=2,
   )
   inspect(still_warm.cache_hit, content="true")
 
@@ -234,13 +230,12 @@ async test "load_or_compile_binary_jit shares compatible feature policies and re
   let updated = @wasmoon_jit.load_or_compile_binary_jit(
     updated_bytes,
     cache_dir=Some(cache_dir),
-    opt_level=2,
   )
   inspect(updated.cache_hit, content="false")
 }
 
 ///|
-async test "v15 cache verifies in-place cold diagnostic corruption and lazily materializes mapped traps and unwind" {
+async test "v16 cache verifies in-place cold diagnostic corruption and lazily materializes mapped traps and unwind" {
   let root = @async_fs.tmpdir(prefix="wasmoon-binary-cache-corrupt-")
   defer @async_fs.remove(root, recursive=true)
   let cache_dir = root + "/cache"
@@ -259,7 +254,6 @@ async test "v15 cache verifies in-place cold diagnostic corruption and lazily ma
   let first = @wasmoon_jit.load_or_compile_binary_jit(
     bytes,
     cache_dir=Some(cache_dir),
-    opt_level=2,
   )
   inspect(first.cache_hit, content="false")
 
@@ -267,7 +261,6 @@ async test "v15 cache verifies in-place cold diagnostic corruption and lazily ma
   let warm = @wasmoon_jit.load_or_compile_binary_jit(
     bytes,
     cache_dir=Some(cache_dir),
-    opt_level=2,
   )
   inspect(warm.cache_hit, content="true")
   let verified = warm.loaded.verified()
@@ -305,7 +298,6 @@ async test "v15 cache verifies in-place cold diagnostic corruption and lazily ma
   let mapped_flipped = @wasmoon_jit.load_or_compile_binary_jit(
     bytes,
     cache_dir=Some(cache_dir),
-    opt_level=2,
   )
   inspect(mapped_flipped.cache_hit, content="true")
   let flipped_verified = mapped_flipped.loaded.verified()
@@ -332,7 +324,6 @@ async test "v15 cache verifies in-place cold diagnostic corruption and lazily ma
   let recovered_truncated = @wasmoon_jit.load_or_compile_binary_jit(
     bytes,
     cache_dir=Some(cache_dir),
-    opt_level=2,
   )
   inspect(recovered_truncated.cache_hit, content="false")
 
@@ -342,13 +333,11 @@ async test "v15 cache verifies in-place cold diagnostic corruption and lazily ma
   let recovered_hot = @wasmoon_jit.load_or_compile_binary_jit(
     bytes,
     cache_dir=Some(cache_dir),
-    opt_level=2,
   )
   inspect(recovered_hot.cache_hit, content="false")
   let warm_again = @wasmoon_jit.load_or_compile_binary_jit(
     bytes,
     cache_dir=Some(cache_dir),
-    opt_level=2,
   )
   inspect(warm_again.cache_hit, content="true")
 }
@@ -391,12 +380,10 @@ async test "warm cached artifact isolates instances, charges ResourceBudget on l
   let _ = @wasmoon_jit.load_or_compile_binary_jit(
     bytes,
     cache_dir=Some(cache_dir),
-    opt_level=2,
   )
   let warm = @wasmoon_jit.load_or_compile_binary_jit(
     bytes,
     cache_dir=Some(cache_dir),
-    opt_level=2,
   )
   inspect(warm.cache_hit, content="true")
 
@@ -415,7 +402,7 @@ async test "warm cached artifact isolates instances, charges ResourceBudget on l
     store1,
     imports1,
   )
-  // `ResourceBudget` admitted `CompilationUnits` from the persisted v15 summary
+  // `ResourceBudget` admitted `CompilationUnits` from the persisted v16 summary
   // without forcing eager Section-10 decoding on `warm.validated`.
   inspect(budget1.used(CompilationUnits) > 0L, content="true")
   inspect(warm.validated.declaration_snapshot().codes.length(), content="0")
@@ -492,18 +479,16 @@ async test "warm cached artifact isolates instances, charges ResourceBudget on l
   store1.close()
   inspect(budget1.used(CodeBytes), content="0")
 
-  // Verify lazy cold `SourceSite` decoding on a mapped v15 `.cwasm` cache hit
-  // preserves exact `wasm_offset` and `@O2` inlined caller stack frames.
+  // Verify lazy cold `SourceSite` decoding on a mapped v16 `.cwasm` cache hit
+  // preserves exact `wasm_offset` and inlined caller stack frames.
   let trap_binary = b"\x00asm\x01\x00\x00\x00\x00\x06\x01x\x00\x00\x00\x00\x01\x08\x02\x60\x00\x00\x60\x00\x01\x7f\x03\x03\x02\x00\x01\x07\x07\x01\x03run\x00\x01\x0a\x0d\x02\x04\x80\x00\x00\x0b\x06\x00\x10\x00\x41\x07\x0b"
   let _ = @wasmoon_jit.load_or_compile_binary_jit(
     trap_binary,
     cache_dir=Some(cache_dir),
-    opt_level=2,
   )
   let warm_trap = @wasmoon_jit.load_or_compile_binary_jit(
     trap_binary,
     cache_dir=Some(cache_dir),
-    opt_level=2,
   )
   inspect(warm_trap.cache_hit, content="true")
   let trap_store = @runtime.Store::with_c_heap()
@@ -566,12 +551,10 @@ async test "warm cached WasmGC module preserves safepoint GC survival and activa
   let _ = @wasmoon_jit.load_or_compile_binary_jit(
     gc_bytes,
     cache_dir=Some(cache_dir),
-    opt_level=2,
   )
   let warm = @wasmoon_jit.load_or_compile_binary_jit(
     gc_bytes,
     cache_dir=Some(cache_dir),
-    opt_level=2,
   )
   inspect(warm.cache_hit, content="true")
   inspect(warm.validated.declares_gc_objects(), content="true")

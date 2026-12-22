@@ -186,17 +186,13 @@ fn make_counted_loop(
 
 ///|
 fn require_counted_loop_plan(func : @milkir.Function) -> CountedLoopPlan raise {
-  let loops = @milkir.CFG::build(func).find_loops()
+  let analysis = FunctionAnalysis::build(func)
+  let loops = analysis.natural_loops()
   if loops.length() != 1 {
     fail("expected exactly one loop")
   }
   match
-    analyze_counted_loop(
-      func,
-      @milkir.CFG::build(func),
-      loops[0],
-      MAX_FACTOR_TWO_TRIP_COUNT,
-    ) {
+    analyze_counted_loop(func, analysis, loops[0], MAX_FACTOR_TWO_TRIP_COUNT) {
     Apply(plan) => plan
     Skip(reason) => fail("expected an unroll plan, got: \{reason}")
   }
@@ -383,6 +379,12 @@ test "counted loops preserve direct branch arguments on the exit edge" {
   let func = builder.get_function()
 
   inspect(unroll_counted_loops(func).changed, content="true")
+  guard header.terminator is Some(Jump(target, [value])) else {
+    fail("the final header must jump directly to the exit")
+  }
+  assert_eq(target, exit.id)
+  assert_eq(value, induction)
+  assert_false(func.blocks.any(block => block.id == body.id))
   func.verify()
 }
 
@@ -555,7 +557,7 @@ test "factor-two policy preserves zero-trip and one-trip loops" {
     one.preheader.instruction_count() - original_preheader_insts,
     content="3",
   )
-  inspect(one.latch.instruction_count(), content="1")
+  assert_false(one.func.blocks.any(block => block.id == one.latch.id))
   one.func.verify()
 }
 
@@ -662,11 +664,12 @@ test "counted-loop analysis supports signed and unsigned I32 and I64 relations" 
       false,
       ContinueOnTrue,
     )
-    let loops = @milkir.CFG::build(fixture.func).find_loops()
+    let analysis = FunctionAnalysis::build(fixture.func)
+    let loops = analysis.natural_loops()
     match
       analyze_counted_loop(
         fixture.func,
-        @milkir.CFG::build(fixture.func),
+        analysis,
         loops[0],
         MAX_FACTOR_TWO_TRIP_COUNT,
       ) {
@@ -945,19 +948,23 @@ test "counted-loop analysis follows loop-external constant copies" {
 }
 
 ///|
-test "O3 invokes safe counted-loop unrolling" {
-  let fixture = make_carried_effect_loop(10)
-  optimize_with_level(fixture.func, O3) |> ignore
-  let mut pair_calls = 0
-  for block in fixture.func.blocks {
-    for inst in test_block_instructions(fixture.func, block) {
-      if inst.opcode is Call(Direct(symbol, _)) && symbol.name == "effect_pair" {
-        pair_calls = pair_calls + 1
+test "full and factor-two unrolling keep only the required calls" {
+  for (trips, calls, loops) in [(8, 8, 0), (10, 2, 1)] {
+    let fixture = make_carried_effect_loop(trips)
+    optimize(fixture.func) |> ignore
+    let mut pair_calls = 0
+    for block in fixture.func.blocks {
+      for inst in test_block_instructions(fixture.func, block) {
+        if inst.opcode is Call(Direct(symbol, _)) &&
+          symbol.name == "effect_pair" {
+          pair_calls = pair_calls + 1
+        }
       }
     }
+    assert_eq(pair_calls, calls)
+    assert_eq(@milkir.CFG::build(fixture.func).find_loops().length(), loops)
+    fixture.func.verify()
   }
-  inspect(pair_calls, content="2")
-  fixture.func.verify()
 }
 
 ///|

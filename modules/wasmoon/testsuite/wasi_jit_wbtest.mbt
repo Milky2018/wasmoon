@@ -317,7 +317,6 @@ fn run_wasi_jit_quiet(
       mod_,
       debug=false,
       dump_on_trap=false,
-      opt_level=0,
     ) catch {
       err => return (Err("\{err}"), Bytes::from_array([]))
     }

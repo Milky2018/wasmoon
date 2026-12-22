@@ -15,12 +15,7 @@ test "scaled low-word multiply preserves wraparound and a second product" {
       source.replace(old="i64.mul (local.get $x)", new="i64.add (local.get $x)"),
     ] {
     for (x, y) in [(-1L, -1L), (0x100000001L, -2L), (-1L, 0x100000000L)] {
-      let result = compare_jit_interp_with_opt_level(
-        wat,
-        "test",
-        [I64(x), I64(y)],
-        2,
-      )
+      let result = compare_jit_interp(wat, "test", [I64(x), I64(y)])
       assert_true(result.match_)
     }
   }
@@ -49,12 +44,11 @@ test "inlined wide product stores both halves and traps at the memory boundary" 
     #|    local.get 0 local.get 1 local.get 2 call $product
     #|    local.get 0 i64.load local.get 0 i64.load offset=8))
   for address in [1, 65520, 65521] {
-    let result = compare_jit_interp_with_opt_level(
-      source,
-      "test",
-      [I32(address), I64(-1L), I64(-1L)],
-      2,
-    )
+    let result = compare_jit_interp(source, "test", [
+      I32(address),
+      I64(-1L),
+      I64(-1L),
+    ])
     if address == 65521 {
       assert_true(
         compare_result_errors_contain(result, "out of bounds memory access"),

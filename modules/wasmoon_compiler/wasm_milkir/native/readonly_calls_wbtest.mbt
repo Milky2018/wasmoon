@@ -92,7 +92,7 @@ test "read-only value calls reuse only the same receiver in the same memory and 
         (8, NonCollectingReadOnly),
       ])
     }
-    optimize_memory_test(function, test_context(function_effects=effects), O2)
+    optimize_memory_test(function, test_context(function_effects=effects))
     |> ignore
     assert_eq(
       readonly_value_call_count(function),
@@ -141,7 +141,6 @@ test "read-only value call reuse does not cross conditional movement or side ent
     optimize_memory_test(
       function,
       test_context(function_effects=Map([(8, NonCollectingReadOnly)])),
-      O2,
     )
     |> ignore
     assert_eq(readonly_value_call_count(function), 2)
@@ -214,7 +213,6 @@ test "separate shared-global address constants do not hide equivalent read-only 
   optimize_memory_test(
     function,
     test_context(function_effects=Map([(8, NonCollectingReadOnly)])),
-    O2,
   )
   |> ignore
   assert_eq(readonly_value_call_count(function), 1)

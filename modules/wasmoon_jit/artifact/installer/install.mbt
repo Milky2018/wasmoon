@@ -681,7 +681,7 @@ fn install_artifact_with_failure(
   let { offsets, lengths, veneer_offsets, .. } = loaded.layout
   let staged : Array[ExecCode] = []
   errdefer release_staged_code(staged)
-  // A mapped v15 image has a fixed length. Keep its generated dispatch
+  // A mapped v16 image has a fixed length. Keep its generated dispatch
   // entries in a second allocation owned by the same installation.
   let mapped = loaded.file is Some(_)
   let buffer_start = if mapped { loaded.layout.size } else { 0 }

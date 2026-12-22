@@ -13,7 +13,6 @@ test "module linking resolves local calls and tail calls before encoding" {
       m,
       debug=false,
       dump_on_trap=false,
-      opt_level=0,
       target=Some(target),
     )
     let decoded = @artifact.decode(@artifact.encode(a))
@@ -35,7 +34,6 @@ test "far branch reservations move local targets before the final patch" {
       m,
       debug=false,
       dump_on_trap=false,
-      opt_level=0,
       target=Some(target),
     )
     let first = a.functions[0]
@@ -165,7 +163,6 @@ test "batch and compilation names agree across aliases, imports and a sparse mas
     m,
     debug=false,
     dump_on_trap=false,
-    opt_level=2,
     target=Some(AArch64),
     local_compile_mask=Some([true, true, false, true]),
     diagnostics=Some({

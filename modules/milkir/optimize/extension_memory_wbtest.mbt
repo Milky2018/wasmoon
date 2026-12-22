@@ -47,7 +47,7 @@ test "projection CSE distinguishes metadata lifetime from payload aliases" {
     let second = projection(builder, object)
     builder.return_([first, second])
     let function = builder.finalize()
-    optimize_with_level(function, O2) |> ignore
+    optimize(function) |> ignore
     let mut projections = 0
     for block in function.blocks {
       for id in function.block_instruction_ids(block) {
@@ -78,7 +78,7 @@ test "LICM records every result of a call defined inside a loop" {
   builder.return_([result])
   let function = builder.finalize()
   function.verify()
-  optimize_with_level(function, O3) |> ignore
+  optimize(function) |> ignore
   function.verify()
 }
 
@@ -150,7 +150,7 @@ test "memory versions distinguish loop entry from a conditional repeated call" {
   builder.switch_to_block(exit)
   builder.return_([])
   let function = builder.finalize()
-  optimize_with_level(function, O2) |> ignore
+  optimize(function) |> ignore
   function.verify()
   let mut projections = 0
   for block in function.blocks {
@@ -392,7 +392,7 @@ test "invocation control writes preserve payload metadata versions but opaque wr
     let second = projection(b, object)
     b.return_([first, second])
     let function = b.finalize()
-    optimize_with_level(function, O2) |> ignore
+    optimize(function) |> ignore
     let mut count = 0
     for block in function.blocks {
       for id in function.block_instruction_ids(block) {
@@ -447,7 +447,7 @@ test "control reads are invalidated by control and opaque writes" {
     let second = b.emit_ext_inst(I32, read, [])
     b.return_([first, second])
     let function = b.finalize()
-    optimize_with_level(function, O2) |> ignore
+    optimize(function) |> ignore
     let mut count = 0
     for block in function.blocks {
       for id in function.block_instruction_ids(block) {

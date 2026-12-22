@@ -4,11 +4,13 @@ fn host_gc_source() -> String {
     #|(module
     #| (type $s (struct (field i32)))
     #| (import "host" "gc" (func $gc (param (ref null any))))
-    #| (func (export "run") (result i32) (local $live (ref null $s))
+    #| (func (export "run") (result i32) (local $live (ref null $s)) (local $operand (ref null $s))
     #|  i32.const 42 struct.new $s local.set $live
     #|  i32.const 100 struct.new $s
     #|  i32.const 7 struct.new $s call $gc
-    #|  struct.get $s 0 local.get $live struct.get $s 0 i32.add))
+    #|  ;; Keep both identities live across the host call even after scalar replacement.
+    #|  local.tee $operand local.get $live ref.eq if unreachable end
+    #|  local.get $operand struct.get $s 0 local.get $live struct.get $s 0 i32.add))
   source
 }
 

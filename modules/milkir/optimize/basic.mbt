@@ -426,6 +426,9 @@ fn fold_srem(
       get_const(inst.operands[0], constants),
       get_const(inst.operands[1], constants),
     ) {
+    // MIN % -1 is zero in Wasm, but the host division can overflow.
+    (Some(I32(_)), Some(I32(-1))) => Some(I32(0))
+    (Some(I64(_)), Some(I64(-1L))) => Some(I64(0L))
     (Some(I32(a)), Some(I32(b))) => if b == 0 { None } else { Some(I32(a % b)) }
     (Some(I64(a)), Some(I64(b))) =>
       if b == 0L {
@@ -510,7 +513,7 @@ fn eval_icmp_i64(cc : @milkir.IntCC, a : Int64, b : Int64) -> Bool {
 /// Alias/copy canonicalization pass.
 /// Resolves visible copy chains along the dominator tree and rewrites operands
 /// to canonical values (Cranelift analogue: `resolve_all_aliases()`).
-fn canonicalize_aliases(func : @milkir.Function) -> OptResult {
+pub fn canonicalize_aliases(func : @milkir.Function) -> OptResult {
   canonicalize_aliases_with_analysis(func, None)
 }
 

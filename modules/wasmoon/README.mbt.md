@@ -165,7 +165,7 @@ alone, or `--engine tiered` for automatic promotion to the optimizing JIT.
 Experimental stack switching requires Tiered or JIT. Strict Nova reports
 the first reachable stack-switching instruction on demand.
 
-At O2 and O3, both JIT profiles remove redundant signed bounds checks in
+Both JIT profiles remove redundant signed bounds checks in
 zero-based, unit-step loops over a single unshared memory. A repeated length
 load can reuse the loop header's value when the address matches and no
 intervening operation can change it.
@@ -178,20 +178,19 @@ profile applies its usual inlining policy to the resulting direct calls.
 For MoonBit modules built with `--target wasm` (linear memory) or
 `--target wasm-gc`, try `wasmoon run --formbt program.wasm`. On linear-memory
 modules, the profile inlines small range checks
-in loops, preserving trap behavior. At O2 and O3 it doubles the
+in loops, preserving trap behavior. It doubles the
 usual budget for those calls. Loops of up to eight basic blocks keep priority.
 Any remaining budget can cover range checks in nine- or ten-block loops,
-and at O2 and O3 the same priority applies to single-load accessors. The
+and the same priority applies to single-load accessors. The
 remaining scalar inlining budget can cover straight-line header writers and
 numeric getters outside loops or in loops of up to ten blocks. These leaves
 perform at most two ordinary loads or stores in total. Getters take one to
 three arguments and only read memory. Each inlined access retains its Wasm trap
 frame, entry cancellation polls are preserved, balanced RC updates cancel across
 dominating non-trapping reads or merge consecutive increments, and nearby
-covered word accesses merge or pair. On Wasm-GC modules at O2 and O3, `--formbt`
+covered word accesses merge or pair. On Wasm-GC modules, `--formbt`
 also specializes non-escaping closure and trait-adapter calls, forwards same-block
-struct writes, and eliminates unused non-escaping GC struct allocations. At lower
-optimization levels the profile enables only range-check inlining. The default
+struct writes, and eliminates unused non-escaping GC struct allocations. The default
 and tuned modes use separate JIT cache entries.
 
 On AArch64, a cancellation poll saves live caller-saved registers only when

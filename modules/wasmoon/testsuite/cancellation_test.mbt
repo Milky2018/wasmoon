@@ -18,7 +18,6 @@ test "JIT controlled call cancels at loop safepoint" {
     mod_,
     debug=false,
     dump_on_trap=false,
-    opt_level=0,
     enable_cancellation=true,
   )
   let jm = @jit.JITModule::load_artifact(
@@ -54,7 +53,6 @@ test "JIT controlled call rejects an uninstrumented artifact" {
     mod_,
     debug=false,
     dump_on_trap=false,
-    opt_level=0,
   )
   let jm = @jit.JITModule::load_artifact(
     @wasmoon_jit.verify_compiled_jit_artifact(artifact),

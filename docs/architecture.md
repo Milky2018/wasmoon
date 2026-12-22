@@ -15,7 +15,7 @@ core Wasm binary ───────→ wasm_core/parser ──┴→ wasm_cor
                                                                           → register allocation (milkir/vcode_regalloc → regalloc)
                                                                           → target emission (x64_target / aarch64_target assemblers)
                                                                           → verified code object (milkir/code_object)
-                                                                          → v15 artifact (wasmoon_compiler/artifact)
+                                                                          → v16 artifact (wasmoon_compiler/artifact)
                                                                           → wasmoon_jit installer & native runtime
 
 WAST test script → wasm_core/wat → wasmoon/wast runner → the same validation and execution paths
@@ -45,7 +45,7 @@ The compiler emits symbolic relocations so these modules can work independently 
 
 | Module | Targets & internal dependencies | Responsibility |
 | --- | --- | --- |
-| `wasmoon_compiler` | All targets, depends on `wasm_core`, `milkir`, `aarch64_target` and `x64_target` | Nova, Wasm dialect, frontend, optimization, lowering, VMContext layout, module compilation, v15 `.cwasm` codec and offline Explorer. |
+| `wasmoon_compiler` | All targets, depends on `wasm_core`, `milkir`, `aarch64_target` and `x64_target` | Nova, Wasm dialect, frontend, optimization, lowering, VMContext layout, module compilation, v16 `.cwasm` codec and offline Explorer. |
 | `wasmoon_jit` | Native, depends on `wasmoon_compiler`, `wasm_core` and `milkir` | Artifact verification, cache, trampolines, transactional installation, JIT C runtime and managed descriptors. Reexports compiler APIs for native callers. |
 | `wasmoon` | `native+wasm`; depends on `wasm_core`, `wasm_component`, and on native only, `wasmoon_compiler` and `wasmoon_jit` | Universal WebAssembly runtime: portable Core `runtime` and `executor` on both `wasm` and `native`; Store-integrated `jit`/`jit/execution`, `host_io`, WASI Preview 1 (`wasi`), Component runtime facade (`component`), WASI Preview 2/0.3 (`wasi_component`, `wasi_http`), `wit_binding`, WAST runners, and CLIs (`wasmoon`, `wasmoon-tools`) on `native`. |
 
@@ -58,7 +58,7 @@ The compiler emits symbolic relocations so these modules can work independently 
 | `.wast` script | `wasm_core/wat` plus `wasmoon/wast` runner | Test commands and modules |
 | Component binary | `wasm_component` plus `wasm_component/validator` | Validated portable component model |
 | Component text | `wasm_component/text` plus `wasm_component/validator` | Validated portable component model |
-| Persisted JIT artifact | `wasmoon_compiler/artifact` | Decoded v15 data, subject to native verification and producer trust |
+| Persisted JIT artifact | `wasmoon_compiler/artifact` | Decoded v16 data, subject to native verification and producer trust |
 
 Core modules pass through `wasm_core/validator` before the CLI instantiates or
 compiles them. Portable component syntax and validation live in
@@ -88,11 +88,11 @@ and uses the baseline Linux GNU ABI. Step 8 requires the native runtime.
 
 1. Parse and validate the core module.
 2. Build a canonical `wasmoon_compiler/wasm_milkir/frontend` translation context.
-3. Translate each selected function into MilkIR and run the requested optimization level.
+3. Translate each selected function into MilkIR and optimize it.
 4. Stream verified core and WebAssembly-dialect MilkIR operations directly into an AArch64 or x64 lowering session (`milkir/aarch64` or `milkir/x64`), which constructs verified Target VCode.
 5. Expose Target VCode directly through the read-only `regalloc.FunctionView`, run the verified backtracking allocator through `milkir/vcode_regalloc`, materialize its `AllocationPlan`, and construct a verified target frame.
 6. Emit machine code via the zero-dependency `aarch64_target` or `x64_target` assembler along with relocations, traps, and safepoint metadata into a `milkir/code_object.UnlinkedCodeObject`.
-7. Lay out the final function order and patch in-range, module-local calls and tail calls. The v15 artifact stores hot execution metadata (manifest, interned signatures and symbols, compact relocations, and safepoints) separately from cold diagnostic metadata (source sites, trap sites, and unwind directives) and the page-aligned code image.
+7. Lay out the final function order and patch in-range, module-local calls and tail calls. The v16 artifact stores hot execution metadata (manifest, interned signatures and symbols, compact relocations, and safepoints) separately from cold diagnostic metadata (source sites, trap sites, and unwind directives) and the page-aligned code image.
 8. Verify the manifest and code metadata in `wasmoon_jit`. Install live code from a staging buffer or map the code section of a trusted cache file privately. Resolve imports and runtime symbols, apply remaining fixups and publish executable code. Then initialize VMContext state and enter through trampolines. `wasmoon/jit/execution` binds this context to a `wasmoon/runtime.Store`.
 
 The [artifact codec](../modules/wasmoon_compiler/artifact/README.mbt.md)
@@ -100,7 +100,12 @@ bounds decoding. The [native loader](../modules/wasmoon_jit/README.mbt.md#persis
 checks compatibility and metadata. Neither authenticates the producer or
 proves that arbitrary machine instructions respect the Wasm sandbox.
 
-At O3, MilkIR may unroll only canonical constant-trip natural loops after checked signed/unsigned I32 or I64 trip analysis and complete SSA/effect remapping. Unsupported shapes, dynamic bounds, possible arithmetic wraparound, and transformations beyond the code-growth budget remain unchanged.
+The initial MilkIR pipeline unrolls canonical counted loops only when checked
+signed or unsigned I32 or I64 arithmetic proves a constant trip count without
+wraparound and the copies fit the code-growth budget. It remaps SSA values and
+preserves effect order. Later, after GC memory placement, a separate pass can
+unroll a memory loop with a dynamic bound. Each copied header keeps its own
+condition so the loop can still exit on either iteration.
 
 MilkIR uses its authoritative DFG for handwritten acyclic rewrites and GVN in
 one dominator-order walk, not a separate equality-saturation graph. See the

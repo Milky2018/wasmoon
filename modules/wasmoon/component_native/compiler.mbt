@@ -21,7 +21,6 @@ fn compile_component_artifact(
   module_ : @types.Module,
   target : @wasmoon_jit.NativeTarget,
   actual_memory_max : Int32?,
-  opt_level : Int32,
   source_bytes~ : Bytes,
   nan_canonicalization~ : Bool,
   rewritten_binary~ : Bytes? = None,
@@ -53,7 +52,6 @@ fn compile_component_artifact(
     debug=false,
     dump_on_trap=false,
     actual_memory_max~,
-    opt_level~,
     force_subtype_indirect_check=Some(true),
     enable_cancellation=true,
     stack_switching=true,
@@ -108,7 +106,6 @@ fn load_component_jit_context(
   instance : @runtime.ModuleInstance,
   store : @runtime.Store,
   target : @wasmoon_jit.NativeTarget,
-  opt_level : Int32,
   classify_suspension : (@runtime.RuntimeError) -> Bool,
   formbt~ : Bool = false,
   prepared_code~ : NativeComponentCode? = None,
@@ -151,7 +148,6 @@ fn load_component_jit_context(
   }
   let prepared = match (prepared_code, source_bytes) {
     (Some(code), Some(bytes)) if code.target == target &&
-      code.opt_level == opt_level &&
       code.formbt == formbt &&
       code.nan_canonicalization == store.nan_canonicalization &&
       rewritten_binary is None => code.artifacts.get((bytes, actual_memory_max))
@@ -170,7 +166,6 @@ fn load_component_jit_context(
           lowered_module,
           target,
           actual_memory_max,
-          opt_level,
           source_bytes=source_bytes.unwrap_or_else(() => {
             @encoder.encode_bytes(module_)
           }),

@@ -20,7 +20,6 @@ fn artifact_test_manifest(
   target : @wasmoon_jit.NativeTarget,
 ) -> @artifact.CompatibilityManifest {
   let policy : @artifact.CompilationPolicy = {
-    optimization_level: O2,
     code_model: Small,
     call_binding: DirectBody,
     nan_canonicalization: false,
@@ -154,7 +153,7 @@ test "live artifact and encoded artifact share verification" {
     content=(
       #|{
       #|  manifest: {
-      #|    format_version: 15,
+      #|    format_version: 16,
       #|    target: {
       #|      architecture: X64,
       #|      operating_system_abi: MacOS,
@@ -170,7 +169,6 @@ test "live artifact and encoded artifact share verification" {
       #|      semantic_features_digest: sha256:db16a81b3b565b635f74daa02c4509ba368390794c615783c40d28ccd8db40c1,
       #|    },
       #|    policy: {
-      #|      optimization_level: O2,
       #|      code_model: Small,
       #|      call_binding: DirectBody,
       #|      nan_canonicalization: false,

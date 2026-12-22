@@ -18,7 +18,7 @@ test "component compute obeys shared Store execution limits and recovers" {
   for native in [false, true] {
     for mode in 0..<3 {
       let engine = if native {
-        open_native_component_session(opt_level=0)
+        open_native_component_session()
       } else {
         @runtime_impl.interpreter_core_execution_engine()
       }
@@ -64,7 +64,7 @@ test "component compute obeys shared Store execution limits and recovers" {
       linker.close()
       assert_eq(budget.used(Instances), 0L)
       let replacement_engine = if native {
-        open_native_component_session(opt_level=0)
+        open_native_component_session()
       } else {
         @runtime_impl.interpreter_core_execution_engine()
       }
@@ -94,7 +94,7 @@ async test "pure component compute yields to language cancellation and cleans pa
   for native in [false, true] {
     let budget = @runtime.ResourceBudget::new(pending_work=16L)
     let engine = if native {
-      open_native_component_session(opt_level=0)
+      open_native_component_session()
     } else {
       @runtime_impl.interpreter_core_execution_engine()
     }
@@ -137,7 +137,7 @@ test "component native code quota rolls back instantiation and remains classifie
   )
   let budget = @runtime.ResourceBudget::new(code_bytes=0L)
   let linker = @runtime_impl.ComponentLinker::with_core_execution_engine(
-    open_native_component_session(opt_level=0),
+    open_native_component_session(),
     resource_budget=Some(budget),
   )
   defer linker.close()
@@ -180,7 +180,7 @@ test "native and interpreter GC allocation cannot bypass payload admission" {
   for native in [false, true] {
     let budget = @runtime.ResourceBudget::new(gc_bytes=32L, gc_objects=4L)
     let engine = if native {
-      open_native_component_session(opt_level=0)
+      open_native_component_session()
     } else {
       @runtime_impl.interpreter_core_execution_engine()
     }

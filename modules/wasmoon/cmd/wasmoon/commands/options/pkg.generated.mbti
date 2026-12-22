@@ -6,10 +6,6 @@ import {
 }
 
 // Values
-pub const DEFAULT_OPT_LEVEL : Int32 = 2
-
-pub const WAST_OPT_LEVEL : Int32 = 0
-
 pub fn features(Map[String, Bool]) -> @validator.WasmFeatures raise OptionError
 
 pub fn group_help(ArrayView[String], tools? : Bool) -> String?

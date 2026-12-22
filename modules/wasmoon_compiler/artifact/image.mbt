@@ -22,7 +22,7 @@ pub fn ColdFunctionSlice::ColdFunctionSlice(
 }
 
 ///|
-/// Summary of validated module capabilities persisted in the v15 hot header so
+/// Summary of validated module capabilities persisted in the v16 hot header so
 /// mapped cache hits can enforce feature policies and resource budgets without
 /// re-decoding Section-10 function bodies.
 #derive(Eq, Debug)
@@ -72,7 +72,7 @@ pub struct ImageLayout {
 }
 
 ///|
-/// The v15 layout reserves one veneer per distinct branch destination in
+/// The v16 layout reserves one veneer per distinct branch destination in
 /// each function, matching the target link plans. No process address enters
 /// the file. A module image must fit in one native allocation.
 pub fn image_layout(functions : Array[FunctionCode]) -> ImageLayout? {

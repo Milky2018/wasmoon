@@ -19,7 +19,6 @@ pub using @compiler {
   jit_function_name,
   memory_descriptor_layout,
   module_indirect_subtype_check_reason,
-  normalize_opt_level,
   private_table_targets,
   shaped_vmcontext_layout,
   standalone_table_candidate,

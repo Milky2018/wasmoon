@@ -27,19 +27,12 @@ test "optimized GC reads respect aliases calls loops and packed writes" {
     #|     (i32.add (struct.get $s 0 (local.get $s))
     #|       (i32.add (struct.get_s $s 2 (local.get $s))
     #|         (struct.get_u $s 2 (local.get $s)))))))
-  for level in [0, 2, 3] {
-    let result = @testsuite.compare_jit_interp_with_opt_level(
-      wat,
-      "test",
-      [],
-      level,
-    )
-    assert_true(@testsuite.compare_result_is_match(result))
-    debug_inspect(
-      @testsuite.run_interp_only(wat, "test", []),
-      content="Ok([I32(368)])",
-    )
-  }
+  let result = @testsuite.compare_jit_interp(wat, "test", [])
+  assert_true(@testsuite.compare_result_is_match(result))
+  debug_inspect(
+    @testsuite.run_interp_only(wat, "test", []),
+    content="Ok([I32(368)])",
+  )
 }
 
 ///|
@@ -61,12 +54,7 @@ test "optimized unused GC reads retain null and array bounds traps" {
       #|  (type $a (array (mut i32)))
       $|  (func (export "test") (result i32) \{body})
       #|)
-    let result = @testsuite.compare_jit_interp_with_opt_level(
-      wat,
-      "test",
-      [],
-      2,
-    )
+    let result = @testsuite.compare_jit_interp(wat, "test", [])
     assert_true(@testsuite.compare_result_errors_contain(result, trap))
   }
 }
@@ -80,11 +68,7 @@ test "large struct declarations keep checked access beyond the exact view prefix
     $|  struct.new_default $large local.set $p
     $|  local.get $p i32.const 42 struct.set $large 16
     $|  local.get $p struct.get $large 16))
-  for level in [0, 2, 3] {
-    assert_true(
-      @testsuite.compare_jit_interp_with_opt_level(source, "test", [], level).matched(),
-    )
-  }
+  assert_true(@testsuite.compare_jit_interp(source, "test", []).matched())
 }
 
 ///|
@@ -109,31 +93,14 @@ test "adjacent cast and field read retain subtype, packed load and trap behavior
     #|   else i32.const 254 i64.const 42 i32.const 0 struct.new $child
     #|   end
     #|   call $read))
-  for level in [0, 2, 3] {
+  assert_true(@testsuite.compare_jit_interp(source, "test", [I32(0)]).matched())
+  assert_eq(@testsuite.run_interp_only(source, "test", [I32(0)]), Ok([I32(-2)]))
+  for mode in [1, 2] {
     assert_true(
-      @testsuite.compare_jit_interp_with_opt_level(
-        source,
-        "test",
-        [I32(0)],
-        level,
-      ).matched(),
+      @testsuite.compare_result_errors_contain(
+        @testsuite.compare_jit_interp(source, "test", [I32(mode)]),
+        "cast failure",
+      ),
     )
-    assert_eq(
-      @testsuite.run_interp_only(source, "test", [I32(0)]),
-      Ok([I32(-2)]),
-    )
-    for mode in [1, 2] {
-      assert_true(
-        @testsuite.compare_result_errors_contain(
-          @testsuite.compare_jit_interp_with_opt_level(
-            source,
-            "test",
-            [I32(mode)],
-            level,
-          ),
-          "cast failure",
-        ),
-      )
-    }
   }
 }

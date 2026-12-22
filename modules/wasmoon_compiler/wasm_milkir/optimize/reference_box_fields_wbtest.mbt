@@ -40,7 +40,7 @@ test "reference box promotion exposes constructor field SSA in the same pipeline
   b.switch_to_block(exit)
   b.return_([value])
   let function = b.finalize()
-  optimize_with_level(function, context, O2) |> ignore
+  optimize(function, context) |> ignore
   let cfg = @milkir.CFG::build(function)
   for loop_ in cfg.find_loops() {
     for block in function.blocks {

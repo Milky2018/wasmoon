@@ -60,18 +60,8 @@ test "JIT: constant reciprocal division preserves signed rounding at both widths
         $| (\{width}.rem_s (local.get $x) (\{width}.const \{constant}))
         $| (\{width}.rem_u (local.get $x) (\{width}.const \{constant}))))
       for input in inputs {
-        for level in [2, 3] {
-          let result = @testsuite.compare_jit_interp_with_opt_level(
-            source,
-            "test",
-            [input],
-            level,
-          )
-          assert_true(
-            result.matched(),
-            msg="\{width} / \{constant} at O\{level}: \{result}",
-          )
-        }
+        let result = @testsuite.compare_jit_interp(source, "test", [input])
+        assert_true(result.matched(), msg="\{width} / \{constant} at \{result}")
       }
     }
   }
@@ -93,18 +83,11 @@ test "JIT: constant legalization retains divide by zero and signed overflow trap
       } else {
         I64(-9223372036854775808L)
       }
-      for level in [2, 3] {
-        let result = @testsuite.compare_jit_interp_with_opt_level(
-          source,
-          "test",
-          [value],
-          level,
-        )
-        assert_true(
-          @testsuite.compare_result_errors_contain(result, expected),
-          msg=result.to_string(),
-        )
-      }
+      let result = @testsuite.compare_jit_interp(source, "test", [value])
+      assert_true(
+        @testsuite.compare_result_errors_contain(result, expected),
+        msg=result.to_string(),
+      )
     }
   }
 }

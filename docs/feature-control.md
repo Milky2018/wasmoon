@@ -37,8 +37,8 @@ wasmoon run -W help
 Use `--no-jit` to select the interpreter. File names, `--invoke`, `--arg`,
 `--preload`, `--dir`, `--dir-ro`, `--env`, output formats, inspection filters,
 network grants and test harness options remain separate command arguments.
-`run` and `explore` use O2. Core WAST uses O0. Execution paths retain their
-required cancellation checks.
+Core commands and Component execution share the MilkIR optimization pipeline.
+Each execution path retains its required cancellation checks.
 
 ### Which commands accept which settings?
 
