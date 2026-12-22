@@ -27,7 +27,7 @@ See the [portable interpreter guide](https://github.com/Milky2018/wasmoon/blob/m
 - Required:
   - `moon`
 - Optional:
-  - `wasmtime` (useful for the algorithm corpus benchmark)
+  - `wasmtime` (required for the [Algorithm Corpus Benchmark](https://github.com/Milky2018/wasmoon/blob/main/docs/compile-metrics.md#algorithm-corpus-benchmark))
 
 ## Installation
 

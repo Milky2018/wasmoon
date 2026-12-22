@@ -74,6 +74,7 @@ async fn measure(
   let env : Map[String, String] = Map([])
   let report = root + "/wasmoon-jit-report.json"
   if engine == "wasmoon" {
+    args.append(["--engine", "tiered"])
     env["WASMOON_JIT_CACHE_DIR"] = cache
     env["WASMOON_JIT_CACHE_REPORT"] = report
   } else {
@@ -140,8 +141,10 @@ async fn measure(
       let f : Bool = @json.from_json(f)
       let h : Bool = @json.from_json(h)
       let w : Bool? = if w is Null { None } else { Some(@json.from_json(w)) }
-      guard f != h && (!h || w is None) else {
-        fail("invalid JIT report outcomes")
+      // The report covers complete JIT images only. Tiered may write promoted
+      // functions to its own cache even when no complete image is compiled.
+      guard !f && w is None else {
+        fail("unexpected complete JIT compilation or write in Tiered mode")
       }
       fresh = Some(f)
       hit = Some(h)
@@ -255,9 +258,9 @@ async fn main {
   let failures = []
   let gaps = []
   let md = [
-    "# Algorithms Benchmark: Wasmoon vs Wasmtime", "", "One run per engine and workload with cold, isolated caches. Wasmtime parallel compilation is disabled.",
-    "", "| Workload | Status | Value ratio | Wall ratio | Wasmoon freshly compiled | Wasmoon cache hit | Wasmoon cache write | Wasmoon cache files changed | Wasmtime cache files changed |",
-    "|---|---|---:|---:|---|---|---|---|---|",
+    "# Algorithm Corpus Benchmark", "", "Wasmoon Tiered and Wasmtime each run every workload once with a cold, isolated cache. Wasmtime parallel compilation is disabled.",
+    "", "| Workload | Status | Value ratio | Wall ratio | Wasmoon complete JIT image hit | Wasmoon cache files changed | Wasmtime cache files changed |",
+    "|---|---|---:|---:|---|---|---|",
   ]
   let mut ok = 0
   for i, name in names {
@@ -298,7 +301,7 @@ async fn main {
       (None, None)
     }
     let status = match (value, wall) {
-      (Some(v), Some(w)) if a.freshly_compiled == Some(true) =>
+      (Some(v), Some(w)) if a.cache_hit == Some(false) =>
         if v > value_limit || w > wall_limit {
           gaps.push("\{path}: value ratio \{v}, wall ratio \{w}")
           "perf_gap"
@@ -307,7 +310,9 @@ async fn main {
           "ok"
         }
       (Some(_), Some(_)) => {
-        failures.push(path + ": missing fresh compilation evidence")
+        failures.push(
+          path + ": expected a complete JIT image miss in Tiered mode",
+        )
         "measurement_error"
       }
       _ => {
@@ -334,7 +339,7 @@ async fn main {
       },
     })
     md.push(
-      "| \{path} | \{status} | \{nullable(value).stringify()} | \{nullable(wall).stringify()} | \{nullable(a.freshly_compiled).stringify()} | \{nullable(a.cache_hit).stringify()} | \{nullable(a.cache_write_succeeded).stringify()} | \{a.cache_files_changed} | \{b.cache_files_changed} |",
+      "| \{path} | \{status} | \{nullable(value).stringify()} | \{nullable(wall).stringify()} | \{nullable(a.cache_hit).stringify()} | \{a.cache_files_changed} | \{b.cache_files_changed} |",
     )
     println("\{path}: \{status}")
   }
@@ -343,6 +348,7 @@ async fn main {
     "generated_at_unix_sec": (@env.now() / 1000UL).to_double(),
     "config": {
       "wasmoon": args.values["wasmoon"][0],
+      "wasmoon_engine": "tiered",
       "wasmtime": args.values["wasmtime"][0],
       "timeout_sec": seconds,
       "runs_per_engine": 1,
