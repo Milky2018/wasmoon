@@ -76,6 +76,7 @@ async test "cached Nova dependencies share an image and retain distinct trap ran
   assert_eq(warm.call_with_context(caller, [0L]), [2L])
   assert_eq(state.stats.cached, 3)
   assert_eq(state.images.length(), 1)
+  assert_eq(state.images[0].functions()[0].code_address() % 4096L, 0L)
   assert_eq(warm.nova_counts(), (0, 0))
   assert_eq(warm.call_with_context(warm.get_func(3).unwrap(), []), [42L])
   assert_eq(warm.nova_counts(), (1, 0))
@@ -86,6 +87,20 @@ async test "cached Nova dependencies share an image and retain distinct trap ran
     _ => fail("expected unreachable")
   }
   assert_eq(warm.get_last_trap_report().unwrap().wasm_func_idx, Some(0))
+}
+
+///|
+async test "a single cached Nova helper keeps its promoted placement" {
+  let warm = warm_nova_module()
+  defer warm.close()
+  // Publish the leaf first so the next installation only contains the caller.
+  for i in 0..<2 {
+    assert_eq(warm.call_with_context(warm.get_func(i).unwrap(), [0L]), [1L])
+  }
+  let state = warm.nova.unwrap()
+  assert_eq(state.stats.cached, 2)
+  assert_eq(state.images.length(), 2)
+  assert_eq(state.images[1].functions()[0].code_address() % 4096L, 256L)
 }
 
 ///|

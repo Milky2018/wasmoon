@@ -144,6 +144,7 @@ pub fn TieredCache::install_cached(
   Some(
     entries.install_image(
       { manifest: self.manifest, imports, functions, },
+      optimize=true,
       code_quota~,
     ),
   )

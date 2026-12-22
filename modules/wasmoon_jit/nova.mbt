@@ -124,7 +124,7 @@ pub fn NativeEntryTable::install(
       !(i == index && budget is None) && self.is_mutable_callee(i)
     }),
   )
-  let image = self.install_image(artifact, code_quota~)
+  let image = self.install_image(artifact, optimize~, code_quota~)
   errdefer image.release()
   if optimize && osr_ordinal == 0 && cache is Some(c) {
     c.record(compiler, artifact)
@@ -136,6 +136,7 @@ pub fn NativeEntryTable::install(
 fn NativeEntryTable::install_image(
   self : NativeEntryTable,
   artifact : @artifact.Artifact,
+  optimize~ : Bool,
   code_quota~ : @jit_ffi.Quota?,
 ) -> InstalledCode raise Error {
   // This image is owned by the installer and never escapes to an artifact
@@ -158,7 +159,16 @@ fn NativeEntryTable::install_image(
     },
     code_quota~,
   )
-  installer.install(loaded)
+  // Baseline and MilkIR bodies share a manifest. Only spread individual
+  // optimized entries, keeping private OSR continuations page aligned.
+  let offset_hint = if optimize &&
+    artifact.functions.length() == 1 &&
+    artifact.functions[0].entry_offset == 0 {
+    artifact.functions[0].identity.function_index.reinterpret_as_uint() * 256U
+  } else {
+    0U
+  }
+  installer.install(loaded, offset_hint~)
 }
 
 ///|
