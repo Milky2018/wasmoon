@@ -51,7 +51,7 @@ fn create_symlink_to_root(dir_fd : Int32) -> Unit {
 ///|
 fn main {
   let dir_fd = @p1.scratch()
+  create_symlink_to_root(dir_fd)
   create_symlink_to_file(dir_fd)
   create_symlink_to_directory(dir_fd)
-  create_symlink_to_root(dir_fd)
 }

@@ -22,6 +22,67 @@ let readonly_guests : Array[String] = [
 ]
 
 ///|
+let symlink_guests : Array[String] = [
+  "p1_nofollow_errors", "p1_path_exists", "p1_readlink", "p1_symlink_create", "p1_symlink_filestat",
+]
+
+///|
+fn host_symlinks_required() -> Bool {
+  match @env.get_env_var("WASMOON_TEST_REQUIRE_SYMLINKS") {
+    Some(value) => !value.is_empty() && value != "0"
+    None => false
+  }
+}
+
+///|
+async fn probe_host_symlinks() -> Bool {
+  if !(@async.platform is Windows) {
+    return true
+  }
+  let dir = @fs.tmpdir(prefix="wasmoon-p1-symlink-probe-")
+  defer @fs.remove(dir, recursive=true, allow_missing=true)
+  let link = dir + "\\probe-link"
+  let script =
+    #|Add-Type -Namespace WasmoonProbe -Name Symlink -MemberDefinition @'
+    #|[System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+    #|public static extern byte CreateSymbolicLinkW(string lpSymlinkFileName, string lpTargetFileName, uint dwFlags);
+    #|[System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+    #|public static extern bool DeleteFileW(string lpFileName);
+    #|'@
+    #|if ([WasmoonProbe.Symlink]::CreateSymbolicLinkW($env:P1_PROBE_LINK, 'wasmoon-symlink-probe-target', 2) -ne 0) {
+    #|  if (![WasmoonProbe.Symlink]::DeleteFileW($env:P1_PROBE_LINK)) {
+    #|    $err = [System.Runtime.InteropServices.Marshal]::GetLastWin32Error()
+    #|    [Console]::Error.WriteLine("failed to remove host symlink probe '$($env:P1_PROBE_LINK)' (GetLastError=$err)")
+    #|    exit 2
+    #|  }
+    #|  exit 0
+    #|}
+    #|$err = [System.Runtime.InteropServices.Marshal]::GetLastWin32Error()
+    #|if ($err -eq 1314) { exit 10 }
+    #|exit 0
+  let run_probe = async fn(shell : String) {
+    @process.run(
+      shell,
+      ["-NoProfile", "-Command", script],
+      extra_env={ "P1_PROBE_LINK": link },
+      stdout=Collect,
+      stderr=Collect,
+      accepted_exit_code=_ => true,
+    )
+  }
+  let result = run_probe("pwsh") catch { _ => run_probe("powershell") }
+  match result.exit_code {
+    0 => true
+    10 => false
+    rc =>
+      fail(
+        "host symlink probe failed (exit \{rc}): " +
+        result.stderr_text().trim().to_owned(),
+      )
+  }
+}
+
+///|
 let contents = b"read only test file\n"
 
 ///|
@@ -154,6 +215,7 @@ async fn run_case(
   timeout : Int32,
   pending : Bool,
   profile : String,
+  host_symlinks : Bool?,
 ) -> (String, Json) {
   let id = name + (if pending { "__pending_stdin" } else { "" })
   let row : Map[String, Json] = {
@@ -197,6 +259,11 @@ async fn run_case(
   if mode == "wasmtime" && read_only {
     return done(
       "unsupported", "The reference CLI does not expose per-preopen read-only permissions",
+    )
+  }
+  if host_symlinks == Some(false) && symlink_guests.contains(name) {
+    return done(
+      "unsupported", "Windows denies symbolic link creation without Developer Mode or SeCreateSymbolicLinkPrivilege",
     )
   }
   let scratch = dir + "/scratch"
@@ -373,6 +440,20 @@ async fn main {
   }
   let seconds = @string.parse_double(args.values["timeout"][0])
   guard seconds > 0 else { fail("timeout must be positive") }
+  let symlinks_required = host_symlinks_required()
+  let needs_symlink_probe = symlinks_required ||
+    names.iter().any(n => symlink_guests.contains(n))
+  let host_symlinks : Bool? = if needs_symlink_probe {
+    let available = probe_host_symlinks()
+    if !available && symlinks_required {
+      fail(
+        "host symbolic links are unavailable, but WASMOON_TEST_REQUIRE_SYMLINKS is set",
+      )
+    }
+    Some(available)
+  } else {
+    None
+  }
   let report : Map[String, Json] = {
     "profile": Json(profile),
     "engine": Json(binary),
@@ -386,6 +467,10 @@ async fn main {
       .to_owned(),
     ),
     "guest_environment": Json(guest_env()),
+    "host_symlinks_available": match host_symlinks {
+      Some(available) => Json(available)
+      None => Json::null()
+    },
     "filter": Json(filter),
     "timeout": Json(seconds),
   }
@@ -397,6 +482,7 @@ async fn main {
     counts[s] = 0
   }
   let results : Array[Json] = []
+  let mut symlink_skipped = 0
   if output is Some(dir) {
     println("Results: " + dir)
   }
@@ -408,6 +494,9 @@ async fn main {
         } else {
           [false]
         }) {
+        if host_symlinks == Some(false) && symlink_guests.contains(name) {
+          symlink_skipped += 1
+        }
         let (status, result) = run_case(
           name,
           m,
@@ -417,6 +506,7 @@ async fn main {
           (seconds * 1000).to_int(),
           pending,
           profile,
+          host_symlinks,
         )
         results.push(result)
         counts[status] = counts[status] + 1
@@ -432,10 +522,13 @@ async fn main {
       }
     }
   }
+  let all_skipped_for_symlinks = !results.is_empty() &&
+    symlink_skipped == results.length()
   if counts["harness_error"] > 0 {
     @env.exit(2)
   }
-  if counts["fail"] + counts["timeout"] > 0 || counts["pass"] == 0 {
+  if counts["fail"] + counts["timeout"] > 0 ||
+    (counts["pass"] == 0 && !all_skipped_for_symlinks) {
     @env.exit(1)
   }
 }

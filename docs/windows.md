@@ -48,11 +48,13 @@ moonx scripts/run_all_wast.mbtx --rec --dump-failures
 moon test --target native --jobs 2 --strip
 ```
 
-Native tests whose fixtures need host symbolic links first probe whether the
-process may create one. Without Developer Mode or `SeCreateSymbolicLinkPrivilege`,
-those tests, or their symlink portions, return early instead of failing. Enable
-Developer Mode to run them locally. CI sets `WASMOON_TEST_REQUIRE_SYMLINKS=1`,
-which turns an unavailable probe into a test failure rather than a skip. The
+Native tests and `scripts/run_wasmtime_p1.mbtx` first probe whether the process
+may create host symbolic links before running symlink-dependent fixtures or
+guests. Without Developer Mode or `SeCreateSymbolicLinkPrivilege`, native tests
+(or their symlink portions) return early and the P1 runner marks the affected
+guests `unsupported` instead of failing. Enable Developer Mode to run them
+locally. CI sets `WASMOON_TEST_REQUIRE_SYMLINKS=1`, which turns an unavailable
+probe into a failure rather than a skip. The
 `check_host_io.mbtx --symlinks` matrix separately verifies guest permission
 errors and exercises the test probe (`false` by default, raising when
 `WASMOON_TEST_REQUIRE_SYMLINKS=1`) under a restricted token with Developer Mode
