@@ -670,6 +670,7 @@ fn install_artifact_with_failure(
   loaded : LoadedArtifact,
   failure? : InstallFailurePoint,
   dispatch~ : Map[String, Array[Byte]] = Map([]),
+  offset_hint~ : UInt32 = 0U,
   admit~ : (Int32) -> Unit raise JitInstallError = fn(_) { () },
 ) -> InstalledCode raise JitInstallError {
   let artifact = loaded.metadata
@@ -707,6 +708,7 @@ fn install_artifact_with_failure(
         body_size,
         file=loaded.file,
         code_bytes=body_charge,
+        offset_hint=if body_size <= 512 { offset_hint } else { 0U },
         reservation~,
       ) {
       Some(code) => code
@@ -912,9 +914,10 @@ pub fn JitCodeInstaller::install(
   self : JitCodeInstaller,
   loaded : LoadedArtifact,
   dispatch~ : Map[String, Array[Byte]] = Map([]),
+  offset_hint~ : UInt32 = 0U,
   admit~ : (Int32) -> Unit raise JitInstallError = fn(_) { () },
 ) -> InstalledCode raise JitInstallError {
-  install_artifact_with_failure(self, loaded, dispatch~, admit~)
+  install_artifact_with_failure(self, loaded, dispatch~, offset_hint~, admit~)
 }
 
 ///|

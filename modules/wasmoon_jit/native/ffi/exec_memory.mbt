@@ -85,6 +85,7 @@ pub extern "c" fn alloc_exec_managed(
 pub extern "c" fn stage_exec_managed(
   size : Int32,
   code_bytes~ : Int32 = -1,
+  offset_hint~ : UInt32 = 0U,
 ) -> ExecCodeHandle = "wasmoon_jit_stage_exec_managed"
 
 ///|

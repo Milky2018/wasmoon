@@ -497,7 +497,6 @@ fn inline_fresh_closures(
     if expanded == 4 {
       break
     }
-    let uses = @generic.compute_use_counts(f)
     let ids = block.instruction_ids()
     for pos, id in ids {
       let call = f.instruction_by_id(id).unwrap()
@@ -525,7 +524,6 @@ fn inline_fresh_closures(
         context.admits_function_body(target, body) else {
         continue
       }
-      let sole_box_use = uses.get(receiver.id).unwrap_or(0) == 1
       let leaf_cost = if !wrapper_has_poll {
         reference_leaf_cost(
           body,
@@ -553,6 +551,8 @@ fn inline_fresh_closures(
       guard multi_plan is Some({ cost, guard_subsequent, inline_body_now, }) else {
         continue
       }
+      let uses = @generic.compute_use_counts(f)
+      let sole_box_use = uses.get(receiver.id).unwrap_or(0) == 1
       if verify_ir {
         @wasm_milkir.verify_function_with_context(wrapper, context)
         @wasm_milkir.verify_function_with_context(body, context)

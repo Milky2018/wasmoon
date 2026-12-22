@@ -39,6 +39,7 @@ fn ExecCode::try_stage(
   size : Int32,
   file~ : @exec_memory.CodeFile? = None,
   code_bytes~ : Int32 = size,
+  offset_hint~ : UInt32 = 0U,
   reservation~ : @jit_ffi.Reservation? = None,
 ) -> ExecCode? {
   if size <= 0 {
@@ -46,7 +47,7 @@ fn ExecCode::try_stage(
   }
   let code = match file {
     Some(file) => file.stage(file.size().to_int() - size, size, code_bytes)
-    None => stage_exec_managed(size, code_bytes~)
+    None => stage_exec_managed(size, code_bytes~, offset_hint~)
   }
   if exec_code_pointer(code) == 0L {
     None

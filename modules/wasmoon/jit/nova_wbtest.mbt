@@ -76,6 +76,7 @@ async test "cached Nova dependencies share an image and retain distinct trap ran
   assert_eq(warm.call_with_context(caller, [0L]), [2L])
   assert_eq(state.stats.cached, 3)
   assert_eq(state.images.length(), 1)
+  assert_eq(state.images[0].functions()[0].code_address() % 4096L, 0L)
   assert_eq(warm.nova_counts(), (0, 0))
   assert_eq(warm.call_with_context(warm.get_func(3).unwrap(), []), [42L])
   assert_eq(warm.nova_counts(), (1, 0))
@@ -86,6 +87,20 @@ async test "cached Nova dependencies share an image and retain distinct trap ran
     _ => fail("expected unreachable")
   }
   assert_eq(warm.get_last_trap_report().unwrap().wasm_func_idx, Some(0))
+}
+
+///|
+async test "a single cached Nova helper keeps its promoted placement" {
+  let warm = warm_nova_module()
+  defer warm.close()
+  // Publish the leaf first so the next installation only contains the caller.
+  for i in 0..<2 {
+    assert_eq(warm.call_with_context(warm.get_func(i).unwrap(), [0L]), [1L])
+  }
+  let state = warm.nova.unwrap()
+  assert_eq(state.stats.cached, 2)
+  assert_eq(state.images.length(), 2)
+  assert_eq(state.images[1].functions()[0].code_address() % 4096L, 256L)
 }
 
 ///|
@@ -488,14 +503,42 @@ test "Tiered bypasses Nova only for stack switching and publishes once" {
 }
 
 ///|
+test "Nova spreads small promoted functions and keeps large bodies page aligned" {
+  let wat =
+    #|(module
+    #| (func $inc (param i32) (result i32) local.get 0 i32.const 1 i32.add)
+    #| (func (param i32) (result i32) local.get 0 call $inc)
+    #| (func (param i32) (result i32) local.get 0
+  // Rotating 41 and XORing with 123 yields 41 again.
+  let wat = wat +
+    " i32.const 1 i32.rotl i32.const 123 i32.xor".repeat(96) +
+    " call $inc))"
+  let jm = lazy_module(wat, budget=Some(1))
+  defer jm.close()
+  for index in 0..<3 {
+    for tier in 0..<2 {
+      let func = jm.get_func(index).unwrap()
+      assert_eq(jm.call_with_context(func, [41L]), [42L])
+      let body = jm.nova.unwrap().images.last().unwrap().functions()[0]
+      if index == 2 && tier == 1 {
+        assert_true(body.code_size() > 512)
+      }
+      let offset = if index == 1 && tier == 1 { 256L } else { 0L }
+      assert_eq(body.code_address() % 4096L, offset)
+    }
+  }
+  assert_eq(jm.nova_counts(), (3, 3))
+}
+
+///|
 test "OSR trap PC is in the continuation during the first invocation" {
   let wat =
-    #|(module (func (param i32)
+    #|(module (func) (func (param i32)
     #| loop local.get 0 i32.const 1 i32.sub local.tee 0 br_if 0 end
     #| unreachable))
   let jm = lazy_module(wat, budget=Some(1))
   defer jm.close()
-  try jm.call_with_context(jm.get_func(0).unwrap(), [20L]) catch {
+  try jm.call_with_context(jm.get_func(1).unwrap(), [20L]) catch {
     JITTrap(Unreachable, _) => ()
     e => fail("unexpected trap: \{e}")
   } noraise {
@@ -504,12 +547,13 @@ test "OSR trap PC is in the continuation during the first invocation" {
   let report = jm.get_last_trap_report().unwrap()
   let state = jm.nova.unwrap()
   let body = state.images[1].functions()[0]
-  assert_eq(state.osr[(0, 1)], body.entry_address())
+  assert_eq(body.code_address() % 4096L, 0L)
+  assert_eq(state.osr[(1, 1)], body.entry_address())
   // Guest traps belong to the optimized body before the transfer code.
   assert_true(
     report.pc >= body.code_address() && report.pc < body.entry_address(),
   )
-  assert_eq(report.wasm_func_idx, Some(0))
+  assert_eq(report.wasm_func_idx, Some(1))
 }
 
 ///|

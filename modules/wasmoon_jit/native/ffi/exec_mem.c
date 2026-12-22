@@ -48,20 +48,20 @@ static size_t get_page_size(void) {
 #endif
 }
 
-static size_t round_up_to_page(size_t size) {
-    size_t page_size = get_page_size();
-    if (!page_size || size > SIZE_MAX - (page_size - 1)) return 0;
-    return (size + page_size - 1) & ~(page_size - 1);
-}
-
 // ============ Executable Memory Allocation ============
 
-static int64_t alloc_exec_internal(int size) {
+static int64_t alloc_exec_internal(int size, uint32_t *offset_hint) {
     if (size <= 0 || !wasmoon_native_allocation_allowed()) {
         return 0;
     }
-    size_t alloc_size = round_up_to_page((size_t)size);
-    if (!alloc_size) return 0;
+    size_t page_size = get_page_size();
+    if (!page_size || (size_t)size > SIZE_MAX - (page_size - 1)) return 0;
+    size_t alloc_size = ((size_t)size + page_size - 1) & ~(page_size - 1);
+    // Only use slack in the original mapping. Never allocate another page.
+    if (offset_hint) {
+        size_t offset = *offset_hint & (page_size - 1);
+        *offset_hint = offset <= alloc_size - size ? (uint32_t)offset : 0;
+    }
 
 #ifdef _WIN32
     void *ptr = VirtualAlloc(NULL, alloc_size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
@@ -105,11 +105,11 @@ static int64_t alloc_exec_internal(int size) {
 
 // ============ Code Copy with Permission Change ============
 
-static int copy_code_internal(int64_t dest, const uint8_t *src, int size) {
-    void *ptr = (void *)dest;
-    if (!ptr || !src || size <= 0) {
+static int copy_code_internal(int64_t base, uint32_t offset, const uint8_t *src, int size) {
+    if (!base || !src || size <= 0) {
         return -1;
     }
+    void *ptr = (uint8_t *)base + offset;
 #ifdef __APPLE__
     pthread_jit_write_protect_np(0);
 #endif
@@ -118,7 +118,7 @@ static int copy_code_internal(int64_t dest, const uint8_t *src, int size) {
 
 #ifdef _WIN32
     DWORD ignored = 0;
-    if (!VirtualProtect(ptr, (size_t)size, PAGE_EXECUTE_READ, &ignored)) {
+    if (!VirtualProtect((void *)base, (size_t)size + offset, PAGE_EXECUTE_READ, &ignored)) {
         return -1;
     }
 #elif defined(__APPLE__)
@@ -126,7 +126,7 @@ static int copy_code_internal(int64_t dest, const uint8_t *src, int size) {
     pthread_jit_write_protect_np(1);
 #else
     // Change permissions from WRITE to EXEC.
-    if (mprotect(ptr, (size_t)size, PROT_READ | PROT_EXEC) != 0) {
+    if (mprotect((void *)base, (size_t)size + offset, PROT_READ | PROT_EXEC) != 0) {
         return -1;
     }
 #endif
@@ -164,7 +164,8 @@ static int free_exec_internal(int64_t address, int size, int mapped) {
 // ============ Executable Memory FFI Exports ============
 
 typedef struct {
-    int64_t ptr;
+    int64_t ptr; // Mapping base for protection and release.
+    uint32_t offset; // Code starts here relative to ptr.
     int32_t size;
     int32_t finalized;
     int32_t code_bytes; // Logical code size, excluding inter-function alignment.
@@ -191,6 +192,7 @@ static void *make_managed_exec_code(int64_t ptr, int size, int finalized, int ma
         return NULL;
     }
     payload->ptr = ptr;
+    payload->offset = 0;
     payload->size = size;
     payload->code_bytes = size;
     payload->finalized = finalized;
@@ -335,12 +337,12 @@ MOONBIT_FFI_EXPORT void *wasmoon_jit_alloc_exec_managed(moonbit_bytes_t code, in
         return NULL;
     }
 
-    int64_t ptr = alloc_exec_internal(size);
+    int64_t ptr = alloc_exec_internal(size, NULL);
     if (ptr == 0) {
         return NULL;
     }
 
-    int result = copy_code_internal(ptr, code, size);
+    int result = copy_code_internal(ptr, 0, code, size);
     if (result != 0) {
         free_exec_internal(ptr, size, 0);
         return NULL;
@@ -349,13 +351,16 @@ MOONBIT_FFI_EXPORT void *wasmoon_jit_alloc_exec_managed(moonbit_bytes_t code, in
     return make_managed_exec_code(ptr, size, 1, 0);
 }
 
-MOONBIT_FFI_EXPORT void *wasmoon_jit_stage_exec_managed(int size, int code_bytes) {
+MOONBIT_FFI_EXPORT void *wasmoon_jit_stage_exec_managed(int size, int code_bytes, uint32_t offset_hint) {
     if (code_bytes == -1) code_bytes = size;
     if (size <= 0 || code_bytes < 0 || code_bytes > size) return NULL;
-    int64_t ptr = alloc_exec_internal(size);
+    int64_t ptr = alloc_exec_internal(size, &offset_hint);
     if (ptr == 0) return NULL;
     managed_exec_code_t *code = make_managed_exec_code(ptr, size, 0, 0);
-    if (code) code->code_bytes = code_bytes;
+    if (code) {
+        code->code_bytes = code_bytes;
+        code->offset = offset_hint;
+    }
     return code;
 }
 
@@ -367,7 +372,7 @@ MOONBIT_FFI_EXPORT int wasmoon_jit_finalize_exec_managed(
     if (!exec_code || !code || size > Moonbit_array_length(code)) return -1;
     managed_exec_code_t *payload = (managed_exec_code_t *)exec_code;
     if (payload->ptr == 0 || payload->mapped || payload->finalized || size != payload->size) return -1;
-    if (copy_code_internal(payload->ptr, code, size) != 0) return -1;
+    if (copy_code_internal(payload->ptr, payload->offset, code, size) != 0) return -1;
     payload->finalized = 1;
     return 0;
 }
@@ -386,7 +391,8 @@ MOONBIT_FFI_EXPORT int wasmoon_jit_release_exec_managed(void *exec_code) {
 
 MOONBIT_FFI_EXPORT int64_t wasmoon_jit_exec_code_ptr(void *exec_code) {
     if (!exec_code) return 0;
-    return ((managed_exec_code_t *)exec_code)->ptr;
+    managed_exec_code_t *code = exec_code;
+    return code->ptr ? code->ptr + code->offset : 0;
 }
 
 MOONBIT_FFI_EXPORT int wasmoon_jit_exec_mapping_count(void) {
