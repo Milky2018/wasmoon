@@ -56,6 +56,21 @@ test "explore accepts standalone cancellation and rejects retired CLI forms" {
 }
 
 ///|
+test "run only applies priority when explicitly requested by the host" {
+  assert_eq(switches_for(["run", "file"]).get("apply-priority"), None)
+  let flags = switches_for([
+    "run", "--apply-priority", "--engine", "tiered", "file",
+  ])
+  assert_eq(flags.get("apply-priority"), Some(true))
+  let argv = ["run", "file", "--", "--apply-priority"]
+  guard build_command().parse(argv=argv[:]).subcommand is Some((_, args)) else {
+    fail("missing command")
+  }
+  assert_eq(args.flags.get("apply-priority"), None)
+  assert_eq(args.values["args"], ["--apply-priority"])
+}
+
+///|
 test "run forwards guest optimization arguments unchanged" {
   let argv = ["run", "m.wat", "--", "-O", "formbt", "--formbt"]
   guard build_command().parse(argv=argv[:]).subcommand is Some((name, args)) else {

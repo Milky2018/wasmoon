@@ -12,4 +12,8 @@ import {
 
 pkgtype(kind: "executable")
 
+options(
+  "native-stub": [ "priority.c" ],
+)
+
 supported_targets = "+native"

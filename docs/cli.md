@@ -56,6 +56,10 @@ Options:
   and promotes hot functions. Both reject `--explore-output` and enabled
   `debug-info`, `dump-on-trap` and `formbt` switches.
 - `--explore-output FILE` saves an [interactive JIT report](#capturing-a-run).
+- `--apply-priority` requests higher scheduling priority for this run on
+  macOS, Linux and Windows. It is off by default. Use `-D logging` to check
+  whether the OS accepted all, some or none of the requests. A denial does
+  not stop execution.
 
 ### Run WAST Tests
 

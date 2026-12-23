@@ -6,6 +6,9 @@
 const WASMOON_VERSION : String = "0.25.0"
 
 ///|
+extern "c" fn apply_priority() -> Int32 = "wasmoon_cli_apply_priority"
+
+///|
 /// Print usage text as a diagnostic.
 ///
 /// Usage shown after a mistake is a diagnostic, not output: it goes to
@@ -172,6 +175,10 @@ fn build_command() -> @argparse.Command {
         ],
         flags=[
           formbt,
+          FlagArg(
+            "apply-priority",
+            about="Request higher scheduling priority for this run (best effort)",
+          ),
           FlagArg(
             "dump-on-trap",
             about="On JIT trap, dump MilkIR/VCode/MC for the failing function",
@@ -454,7 +461,20 @@ async fn main {
         }
       }
     }
-    "run" =>
+    "run" => {
+      if sub.flags.get("apply-priority") is Some(true) {
+        let status = apply_priority()
+        if sub.flags.get("logging") is Some(true) {
+          @logger.enable_debug()
+          @logger.debug(
+            match status {
+              0 => "Priority request unavailable"
+              1 => "Priority request partially applied"
+              _ => "Priority request applied"
+            },
+          )
+        }
+      }
       @commands.run_with_options(
         sub.values["file"][0],
         {
@@ -484,6 +504,7 @@ async fn main {
           _ => None
         },
       )
+    }
     "test" =>
       @commands.run_testsuite(
         sub.values["file"][0],

@@ -37,6 +37,7 @@ Arguments:
 Options:
   -h, --help                         Show help information.
   --formbt                           Tune JIT code generation for MoonBit Wasm
+  --apply-priority                   Request higher scheduling priority for this run (best effort)
   --dump-on-trap                     On JIT trap, dump MilkIR/VCode/MC for the failing function
   --dwarf                            Generate DWARF debug info for JIT code (enables LLDB stack traces)
   --no-jit                           Disable JIT compilation (use interpreter)
@@ -127,6 +128,7 @@ Arguments:
 Options:
   -h, --help                         Show help information.
   --formbt                           Tune JIT code generation for MoonBit Wasm
+  --apply-priority                   Request higher scheduling priority for this run (best effort)
   --dump-on-trap                     On JIT trap, dump MilkIR/VCode/MC for the failing function
   --dwarf                            Generate DWARF debug info for JIT code (enables LLDB stack traces)
   --no-jit                           Disable JIT compilation (use interpreter)
@@ -601,6 +603,7 @@ Arguments:
 Options:
   -h, --help                         Show help information.
   --formbt                           Tune JIT code generation for MoonBit Wasm
+  --apply-priority                   Request higher scheduling priority for this run (best effort)
   --dump-on-trap                     On JIT trap, dump MilkIR/VCode/MC for the failing function
   --dwarf                            Generate DWARF debug info for JIT code (enables LLDB stack traces)
   --no-jit                           Disable JIT compilation (use interpreter)
@@ -635,6 +638,7 @@ Arguments:
 Options:
   -h, --help                         Show help information.
   --formbt                           Tune JIT code generation for MoonBit Wasm
+  --apply-priority                   Request higher scheduling priority for this run (best effort)
   --dump-on-trap                     On JIT trap, dump MilkIR/VCode/MC for the failing function
   --dwarf                            Generate DWARF debug info for JIT code (enables LLDB stack traces)
   --no-jit                           Disable JIT compilation (use interpreter)
