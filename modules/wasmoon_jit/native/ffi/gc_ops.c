@@ -157,7 +157,6 @@ static int64_t gc_finish_allocation(const gc_allocation_request_t *request,
     if (request->ctx) {
         GcHeap *heap = request->heap;
         if (ctx_gc_heap(request->ctx) != heap) {
-            ctx_clear_gc_offset_struct_bindings(request->ctx);
             ctx_set_gc_heap(request->ctx, heap);
         }
         ctx_set_gc_heap_ptr(request->ctx, heap->data + heap->size);
@@ -816,13 +815,11 @@ void* WASMOON_GUEST_ABI gc_array_data_heap_impl(GcHeap *heap, int64_t ref, int32
     if (!heap || !ref || gc_verify_env_cached != 0) return NULL;
     GcArrayViewCache *cached = gc_array_view_entry(heap, ref);
     if (cached->reference != ref) {
-        if (!gc_heap_ref_id(heap, ref)) return NULL;
-        GcHeader *header = gc_access_offset_header(heap, ref);
-        if (!header) header = gc_access_object_header(heap, gc_heap_ref_id(heap, ref));
+        int32_t gc_ref = gc_heap_ref_id(heap, ref);
+        if (!gc_ref) return NULL;
+        GcHeader *header = gc_access_object_header(heap, gc_ref);
         if (!header || header->kind != GC_KIND_ARRAY) return NULL;
-        int32_t compact_width = header->flags >= 1 && header->flags <= 4
-            ? 1 << (header->flags - 1)
-            : gc_access_compact_array_width(gc_object_layout(heap, header));
+        int32_t compact_width = gc_access_compact_array_width(gc_object_layout(heap, header));
         *cached = (GcArrayViewCache){ref, gc_access_array_view(header + 1, compact_width), compact_width};
     }
     if (width == 0) return (void *)cached->view;
@@ -866,8 +863,7 @@ static void* WASMOON_GUEST_ABI gc_struct_data_slow(jit_context_t *ctx, int64_t r
         cached->reference == ref && gc_struct_view_has_prefix(cached, shape, fields) &&
         (cached->identity == target ||
          callable_subtype_registered(ctx_runtime(ctx), cached->identity, type_idx))) return cached->payload;
-    GcHeader *header = gc_access_offset_header(heap, ref);
-    if (!header) header = gc_access_object_header(heap, gc_heap_ref_id(heap, ref));
+    GcHeader *header = gc_access_object_header(heap, gc_heap_ref_id(heap, ref));
     if (!header || header->kind != GC_KIND_STRUCT || (uint32_t)header->reserved < (uint32_t)fields) {
         jit_trap_result(WASMOON_TRAP_UNREACHABLE); return NULL;
     }
@@ -923,23 +919,6 @@ void* WASMOON_GUEST_ABI gc_struct_data_impl(jit_context_t *ctx, int64_t ref, int
                     type_idx < runtime->callable_local_type_count) {
                     int32_t target = runtime->callable_local_types[type_idx];
                     if (target >= 0 && cached->identity == target) return cached->payload;
-                }
-            }
-            jit_runtime_state_t *runtime = ctx_runtime(ctx);
-            if (runtime->gc_offset_struct_bindings && type_idx >= 0 &&
-                type_idx < runtime->callable_local_type_count && fields >= 0 && fields <= 16) {
-                const gc_offset_struct_binding_t *binding = &runtime->gc_offset_struct_bindings[type_idx];
-                GcHeader *header = gc_access_offset_header(heap, ref);
-                if (header && header->kind == GC_KIND_STRUCT &&
-                    header->flags == GC_OFFSET_STRUCT_LAYOUT &&
-                    header->reserved == binding->header &&
-                    (uint32_t)binding->header == (uint32_t)fields &&
-                    binding->prefix_shape == shape) {
-                    void *payload = header + 1;
-                    int32_t identity = (int32_t)(binding->header >> 32) - 1;
-                    if (gc_heap_runtime_type(heap, (int32_t)((uint32_t)ref >> 1)) == identity)
-                        *cached = (GcStructViewCache){ref, identity, fields, shape, payload};
-                    return payload;
                 }
             }
         }

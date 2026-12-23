@@ -7,9 +7,7 @@ fn adjacent_cast_views(
   environment : Environment,
 ) -> Map[Int32, Int32] {
   let pairs : Map[Int32, Int32] = Map([])
-  if !environment.ordinary_view_publication ||
-    environment.struct_views is None ||
-    environment.gc_heap_field is None {
+  if environment.struct_views is None || environment.gc_heap_field is None {
     return pairs
   }
   for block in function.blocks {

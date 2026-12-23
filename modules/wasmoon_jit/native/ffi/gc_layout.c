@@ -116,11 +116,6 @@ static int32_t allocate_typed(GcHeap *heap, GcTypeLayout *layout, int32_t identi
         memset(header, 0, (size_t)bytes);
     }
     header->kind = (uint8_t)layout->kind;
-    if (heap->offset_ids) {
-        header->flags = array
-            ? (uint8_t)gc_access_array_view(NULL, gc_access_compact_array_width(layout))
-            : GC_OFFSET_STRUCT_LAYOUT;
-    }
     header->type_idx = (uint16_t)local_type;
     header->size = (uint32_t)bytes;
     header->reserved = ((uint64_t)(identity + 1) << 32) | (array ? 0 : (uint32_t)count);

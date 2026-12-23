@@ -4,8 +4,6 @@
 let native_struct_view_layout : @wasm_native.StructViewLayout = {
   type_ids_offset: native_layout_field(CallableLocalTypes),
   type_count_offset: native_layout_field(CallableLocalTypeCount),
-  allocation_control: native_layout_field(HeapAllocationControl),
-  control_enabled: native_layout_field(AllocationControlEnabled),
   struct_views: native_layout_field(HeapStructViews),
   view_reference: native_layout_field(StructViewReference),
   view_identity: native_layout_field(StructViewIdentity),
@@ -60,38 +58,8 @@ fn wasmoon_native_environment(
       field
     },
     function_table_field,
-    fn(index) {
-      let field = @native.EnvironmentField(
-        "wasmoon.vmctx.table.\{index}.base",
-        Ptr64,
-      )
-      let path = if index == 0 {
-        [layout.table0_base_offset]
-      } else {
-        [layout.tables_offset, index * layout.pointer_stride]
-      }
-      field_paths.set(field.name, path)
-      field
-    },
-    fn(index) {
-      let field = @native.EnvironmentField(
-        "wasmoon.vmctx.table.\{index}.size",
-        I64,
-      )
-      let path = if index == 0 {
-        [layout.table0_elements_offset]
-      } else {
-        [layout.table_sizes_offset, index * layout.pointer_stride]
-      }
-      field_paths.set(field.name, path)
-      field
-    },
     fn(helper) { ExternalSymbol(runtime_symbols.symbol_name(helper)) },
     mutable_callee~,
-    // The C helpers publish only after the process verification setting has
-    // resolved to ordinary mode. Allocation fault injection changes only
-    // allocation attempts; it cannot change the verification setting.
-    ordinary_view_publication=true,
     indirect_targets=if layout.table0_base_offset >= 0 &&
       layout.table0_base_offset != 255 &&
       layout.table0_elements_offset >= 0 &&
@@ -113,22 +81,8 @@ fn wasmoon_native_environment(
       None
     },
     heap_cast_pages=Some(native_layout_field(HeapIdentityPages)),
-    offset_refs=if @context_layout.offset_references_enabled() {
-      Some({
-        directory: native_layout_field(HeapOffsetIds),
-        view_directory: native_layout_field(HeapOffsetViewIds),
-        struct_bindings: native_layout_field(OffsetStructBindings),
-        header_flags: native_layout_field(HeaderFlags),
-        header_reserved: native_layout_field(HeaderReserved),
-        header_size: native_layout_field(HeaderSize),
-      })
-    } else {
-      None
-    },
     struct_views=Some(native_struct_view_layout),
     array_views=Some({
-      allocation_control: native_layout_field(HeapAllocationControl),
-      control_enabled: native_layout_field(AllocationControlEnabled),
       array_views: native_layout_field(HeapArrayViews),
       view_reference: native_layout_field(ArrayViewReference),
       view_payload: native_layout_field(ArrayViewPayload),
@@ -166,10 +120,7 @@ fn wasmoon_native_environment(
       identity_window_limit: native_layout_field(HeapIdentityWindowLimit),
       identity_window_page: native_layout_field(HeapIdentityWindowPage),
     }),
-    prepared_arrays=true,
-    gc_array_regions=true,
     debit_bound_counter~,
-    exclusive_poll_controls=true,
     poll_budget_offset=Some(PollLayoutField::PollBudget.offset()),
     gc_heap_field=if layout.gc_heap_offset >= 0 && layout.gc_heap_offset != 255 {
       Some(gc_heap_field)

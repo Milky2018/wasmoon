@@ -6,7 +6,6 @@
 priv enum Projection {
   ArrayData(Int32)
   ArrayElements(Int32)
-  ArrayPayload(Int32)
   ArrayLength
   StructData(Int32)
   FieldData(Int32, Int32, Int32, Int32, Bool)
@@ -17,7 +16,6 @@ fn projection_opcode(projection : Projection) -> @milkir.ExtOp {
   let (name, immediates) : (String, FixedArray[Int32]) = match projection {
     ArrayData(width) => ("native_array_data", [width])
     ArrayElements(width) => ("native_array_elements", [width])
-    ArrayPayload(width) => ("native_array_payload", [width])
     ArrayLength => ("native_array_length", [])
     StructData(type_) => ("native_struct_data", [type_])
     FieldData(type_, field, width, reference, read) =>
@@ -31,8 +29,7 @@ fn projection_opcode(projection : Projection) -> @milkir.ExtOp {
     name,
     immediates,
     effects=Some({
-      read: if projection
-        is (FieldData(_, _, _, _, _) | ArrayElements(_) | ArrayPayload(_)) {
+      read: if projection is (FieldData(_, _, _, _, _) | ArrayElements(_)) {
         None
       } else {
         Some(Context)
@@ -48,7 +45,7 @@ fn projection_opcode(projection : Projection) -> @milkir.ExtOp {
       pointer_region: match projection {
         ArrayLength => None
         StructData(_) => Some(Context)
-        ArrayData(_) | ArrayElements(_) | ArrayPayload(_) => Some(Heap(-1))
+        ArrayData(_) | ArrayElements(_) => Some(Heap(-1))
         FieldData(_, field, _, _, _) => Some(Heap(-2 - field))
       },
     }),
@@ -70,10 +67,6 @@ fn decode_projection(extension : @milkir.ExtOp) -> Projection? {
       width == 2 ||
       width == 4 ||
       width == 8 => Some(ArrayElements(width))
-    ("native_array_payload", [width]) if width == 1 ||
-      width == 2 ||
-      width == 4 ||
-      width == 8 => Some(ArrayPayload(width))
     ("native_array_length", []) => Some(ArrayLength)
     ("native_struct_data", [type_]) if type_ >= 0 => Some(StructData(type_))
     ("native_field_data", [type_, field, width, reference, read]) if type_ >= 0 &&
@@ -204,8 +197,7 @@ fn validate_memory_extension(
     let (parameters, returns) : (Array[@milkir.Type], Array[@milkir.Type]) = match
       projection {
       ArrayLength => ([Ptr], [I32])
-      ArrayElements(_) | ArrayPayload(_) | FieldData(_, _, _, _, _) =>
-        ([Ptr], [Ptr])
+      ArrayElements(_) | FieldData(_, _, _, _, _) => ([Ptr], [Ptr])
       _ => ([Ref], [Ptr])
     }
     if view.operand_types.length() != parameters.length() ||
@@ -372,10 +364,6 @@ fn lower_projection(
     ])
     return None
   }
-  if projection is ArrayPayload(_) {
-    context.forward_results([offset_payload(context, context.operands()[0], 16)])
-    return None
-  }
   if projection is ArrayLength {
     let tagged = context.emit(
         Convert(Bitcast(Ptr64, I64)),
@@ -436,61 +424,16 @@ fn lower_projection(
       environment.projection_budget -= 1
     }
     let (shape, fields) = struct_view_shape(validation, type_).unwrap()
-    if environment.checked_struct_sites.contains(context.instruction_id()) &&
-      environment.offset_refs is Some((offsets, heap_layout)) {
-      inline_offset_struct_projection(
-        context,
-        environment,
-        offsets,
-        heap_layout,
-        type_,
-        shape,
-        fields,
-        checked_type=true,
-      )
-    } else {
-      inline_cached_struct_projection(
-        context,
-        environment,
-        layout,
-        type_,
-        shape,
-        fields,
-        exact_type=validation.is_final_type(type_),
-      )
-    }
+    inline_cached_struct_projection(
+      context,
+      environment,
+      layout,
+      type_,
+      shape,
+      fields,
+      exact_type=validation.is_final_type(type_),
+    )
     return None
-  }
-  // Expand offsets only in loops and small accessors. Acyclic regions
-  // of larger functions share the checked projection helpers.
-  if environment.offset_refs is Some((offsets, heap_layout)) &&
-    environment.projection_sites is Some(sites) &&
-    sites.offset_sites.contains(context.instruction_id()) {
-    match projection {
-      StructData(type_) if type_ <= (2147483647 - 8) / 16 => {
-        let (shape, fields) = struct_view_shape(validation, type_).unwrap()
-        inline_offset_struct_projection(
-          context,
-          environment,
-          offsets,
-          heap_layout,
-          type_,
-          shape,
-          fields,
-          checked_type=environment.checked_struct_sites.contains(
-            context.instruction_id(),
-          ),
-        )
-        return None
-      }
-      ArrayData(0) => {
-        inline_offset_array_projection(
-          context, environment, offsets, heap_layout,
-        )
-        return None
-      }
-      _ => ()
-    }
   }
   let heap = context.emit(
       EnvironmentField(environment.gc_heap_field.unwrap(), Mutable),
@@ -518,8 +461,7 @@ fn lower_projection(
       parameters.push(I32)
       @wasm_milkir.WasmRuntimeHelper::GcStructData
     }
-    ArrayElements(_) | ArrayPayload(_) =>
-      return Some("unexpected array element projection")
+    ArrayElements(_) => return Some("unexpected array element projection")
     ArrayData(width) => {
       operands.push(i32_immediate(context, width))
       parameters.push(I32)

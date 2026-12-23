@@ -136,22 +136,3 @@ pub fn decode_store_funcref(raw : Int64) -> Int32? {
     Some((address - 1L).to_int())
   }
 }
-
-///|
-#cfg(target="native")
-let offset_refs : Bool = match
-  @env.get_env_var("WASMOON_EXPERIMENT_OFFSET_REFS") {
-  Some("1" | "true" | "TRUE" | "yes" | "YES" | "on" | "ON") => true
-  _ => false
-}
-
-///|
-#cfg(not(target="native"))
-let offset_refs : Bool = false
-
-///|
-/// Code generation, artifact keys and heap allocation must agree for the
-/// process lifetime, even if the environment changes after startup.
-pub fn offset_references_enabled() -> Bool {
-  offset_refs
-}

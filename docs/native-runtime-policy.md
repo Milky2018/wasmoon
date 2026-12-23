@@ -260,8 +260,7 @@ Those results apply only to the listed revisions. For changes to allocation
 or collection, run the shared fixtures in `modules/wasmoon/sanitizer_testsuite`
 and `moonx scripts/run_sanitizers.mbtx`. They cover allocation failures,
 reentry, parked roots, cancellation and rollback. Exercise the Core GC suite
-on both engines and repeat the allowance tests with
-`WASMOON_EXPERIMENT_STABLE_HEAP=1`. The sanitizer runner instruments native
+on both engines. The sanitizer runner instruments native
 stubs and generated application C. JIT machine code and MoonBit runtime
 objects are excluded. Leak detection requires Linux. Changes to callback
 signatures also need fresh Windows Clang and MSVC runs.

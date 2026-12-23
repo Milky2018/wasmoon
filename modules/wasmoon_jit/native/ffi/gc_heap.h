@@ -65,7 +65,7 @@ typedef int32_t (*GcCollectionPolicy)(void *, void *, int32_t);
  */
 typedef struct GcHeader {
     uint8_t kind;       // GC_KIND_STRUCT or GC_KIND_ARRAY
-    uint8_t flags;      // Optional offset view layout; marks live in identity pages.
+    uint8_t flags;      // Unused; marks live in identity pages.
     uint16_t type_idx;  // Type index in module
     uint32_t size;      // Total object size (including header)
     uint64_t reserved;  // For structs: field count; for arrays: unused
@@ -236,26 +236,10 @@ typedef struct GcHeap {
     GcGeneration generation;
     uint64_t structural_epoch; // Invalidates trace shortcuts before identity retirement.
     GcArrayViewCache array_views[GC_ARRAY_VIEW_CACHE_SIZE];
-    // Experimental nonmoving payload space. A zero reservation selects the
-    // existing compacting allocator. Free spans are linked in their headers.
-    size_t payload_reservation;
-    size_t payload_page_size;
-    size_t free_payload_bytes;
-    int32_t free_payload_head;
-    int32_t reclaimed_payload_head;
-    uint32_t largest_free_payload;
-    // Offset-indexed live identity, one entry per aligned heap position.
-    // Interior positions stay zero, and retirement clears the entry before
-    // reuse. Compaction maintains this directory while old reference words
-    // retain the stable identity needed to resolve a stale offset.
-    uint32_t *offset_ids;
-    // The directory is allocated once. Full verification keeps this alias
-    // null so native projections use the checked runtime path.
-    const uint32_t *offset_view_ids;
 } GcHeap;
 
 static inline size_t gc_heap_payload_bytes(const GcHeap *heap) {
-    return heap->size - heap->free_payload_bytes;
+    return heap->size;
 }
 
 typedef enum { GC_ROOT_UNBOUND, GC_ROOT_EXCEPTION, GC_ROOT_CONTINUATION } GcRootOwnerKind;
@@ -319,48 +303,14 @@ static inline int32_t gc_heap_identity_offset(GcHeap *heap, int32_t ref) {
     return page ? page->offsets[(ref - 1) & (GC_ID_PAGE_SIZE - 1)] : -1;
 }
 
-// The low 32 bits retain the existing tagged identity. The high word holds
-// the aligned heap offset and a representation bit distinct from all Wasm
-// reference tags. Offsets fit because allocation already caps size at INT32_MAX.
-#define GC_OFFSET_REF_TAG UINT64_C(0x0800000000000000)
-#define GC_OFFSET_REF_MASK UINT64_C(0xF800000000000001)
-#define GC_OFFSET_SLOT_MASK UINT32_C(0x07FFFFFF)
-#define GC_OFFSET_ALIGNMENT_SHIFT 4
-#define GC_OFFSET_STRUCT_LAYOUT UINT8_C(0x80)
-
-static inline int gc_is_offset_ref(int64_t word) {
-    return ((uint64_t)word & GC_OFFSET_REF_MASK) == GC_OFFSET_REF_TAG;
-}
-
-// Zero means vacant. The odd encoding makes an invalid zero identity
-// unmatchable without a separate branch in generated projections.
-static inline uint32_t gc_offset_entry_word(int32_t id) {
-    return ((uint32_t)id << 1) | 1;
-}
-
 static inline int32_t gc_heap_ref_id(GcHeap *heap, int64_t word) {
-    if (!heap || word <= 0 || (word & 1)) return 0;
-    uint32_t id = (uint32_t)word >> 1;
-    if ((uint64_t)word <= UINT32_MAX) return (int32_t)id;
-    if (!heap->offset_ids || !id || !gc_is_offset_ref(word)) return 0;
-    // Moving heaps may still hold older hints in roots and fields. Their
-    // slow path uses only the identity, never the stale address. A stable
-    // heap can also reject a mismatched hint at the checked boundary.
-    if (!heap->payload_reservation) return (int32_t)id;
-    uint32_t slot = ((uint64_t)word >> 32) & GC_OFFSET_SLOT_MASK;
-    return heap->offset_ids[slot] == ((uint32_t)word | 1) ? (int32_t)id : 0;
+    if (!heap || word <= 0 || (word & 1) || (uint64_t)word > UINT32_MAX) return 0;
+    return (int32_t)((uint32_t)word >> 1);
 }
 
 static inline int64_t gc_heap_ref_word(GcHeap *heap, int32_t id) {
-    uint64_t word = (uint64_t)(uint32_t)id << 1;
-    if (heap && heap->offset_ids && id > 0) {
-        int32_t offset = gc_heap_identity_offset(heap, id);
-        if (offset >= 0) {
-            uint64_t slot = (uint32_t)offset >> GC_OFFSET_ALIGNMENT_SHIFT;
-            word |= GC_OFFSET_REF_TAG | (slot << 32);
-        }
-    }
-    return (int64_t)word;
+    (void)heap;
+    return (int64_t)((uint64_t)(uint32_t)id << 1);
 }
 
 static inline int gc_try_decode_heap_ref_candidate(
@@ -438,7 +388,6 @@ static inline int32_t gc_heap_publish_object(GcHeap *heap, int32_t offset, int32
     page->runtime_types[index & (GC_ID_PAGE_SIZE - 1)] = type;
     page->live_count++;
     int32_t ref = index + 1;
-    if (heap->offset_ids) heap->offset_ids[(uint32_t)offset >> GC_OFFSET_ALIGNMENT_SHIFT] = gc_offset_entry_word(ref);
     heap->live_objects[heap->live_count++] = ref;
     heap->total_allocations++;
     return ref;

@@ -106,8 +106,8 @@ struct VMContext {
 ```
 
 [Nova](nova.md) uses two pointers in the runtime prefix relative to VMContext.
-`NovaCells` at `-272` points to per-function pairs of body address and remaining
-budget. `NovaTargets` at `-264` points to local call targets. The native context
+`NovaCells` at `-264` points to per-function pairs of body address and remaining
+budget. `NovaTargets` at `-256` points to local call targets. The native context
 retains both arrays until release. Both tiers load them through VMContext.
 
 ### Offset Constants

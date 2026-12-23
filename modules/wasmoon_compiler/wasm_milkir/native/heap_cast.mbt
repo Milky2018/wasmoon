@@ -67,39 +67,12 @@ fn inline_exact_heap_cast(
       context.environment(),
       [Ptr64],
     )[0]
-  let legacy = context.create_block([])
-  let validated = context.create_block([])
-  if environment.offset_refs is Some((offsets, _)) {
-    let packed = context.create_block([])
-    let tag = context.emit(IntBinaryImmediate(And, OFFSET_REF_MASK), [bits], [
-        I64,
-      ])[0]
-    context.branch_int_compare_immediate(
-      Equal,
-      tag,
-      OFFSET_REF_TAG,
-      packed,
-      [],
-      legacy,
-      [],
-    )
-    context.switch_to_block(packed)
-    // Validate the entire packed reference before using its low identity word.
-    // An interior or recycled slot must never become a valid legacy identity.
-    checked_offset_header(context, heap, offsets, heap_layout, slow) |> ignore
-    context.jump(validated, [])
-  } else {
-    context.jump(legacy, [])
-  }
-  context.switch_to_block(legacy)
   let disallowed = context.emit(
       IntBinaryImmediate(And, 0xFFFFFFFF00000001UL),
       [bits],
       [I64],
     )[0]
   view_guard_immediate(context, Equal, disallowed, 0UL, slow)
-  context.jump(validated, [])
-  context.switch_to_block(validated)
   let bits = context.emit(Convert(I32WrapI64), [bits], [I32])[0]
   let ref_ = context.emit(IntShiftImmediate(UnsignedShiftRight, 1), [bits], [
       I32,
