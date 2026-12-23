@@ -165,6 +165,15 @@ alone, or `--engine tiered` for automatic promotion to the optimizing JIT.
 Experimental stack switching requires Tiered or JIT. Strict Nova reports
 the first reachable stack-switching instruction on demand.
 
+Use `wasmoon run --apply-priority program.wasm` to request higher scheduling
+priority for this CLI run. On macOS this requests foreground and interactive
+QoS, on Windows above-normal process and thread priority and HighQoS, and
+on Linux a utilization hint up to the existing cap and a nice level of -5.
+The OS can deny individual requests. Execution continues even if none are
+available. Add `-D logging` to see the result. This option can increase power
+use and affect other workloads. It is off by default and does not change the
+embedding API.
+
 Both JIT profiles remove redundant signed bounds checks in
 zero-based, unit-step loops over a single unshared memory. A repeated length
 load can reuse the loop header's value when the address matches and no

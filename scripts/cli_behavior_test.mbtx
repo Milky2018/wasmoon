@@ -158,6 +158,15 @@ async fn main {
   assert_true(@json.parse(@fs.read_text(report)) is {
     "cache_hit": false, "freshly_compiled": false, ..
   })
+  ignore(
+    check(
+      ["run", "--apply-priority", "-D", "logging", "--engine", "tiered", tiered],
+      0,
+      stdout="1\n",
+      env=tiered_env,
+      err_has=["Priority request "],
+    ),
+  )
   // Promote the callee before the caller, then enter the caller first in
   // another process. Its direct edge must bind to the new instance.
   let hot = tmp + "/hot.wasm"
