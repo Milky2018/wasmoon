@@ -37,7 +37,7 @@ fn ExecCode::try_alloc(
 ///|
 fn ExecCode::try_stage(
   size : Int32,
-  file~ : @exec_memory.CodeFile? = None,
+  file~ : @jit_ffi.CodeFile? = None,
   code_bytes~ : Int32 = size,
   offset_hint~ : UInt32 = 0U,
   reservation~ : @jit_ffi.Reservation? = None,

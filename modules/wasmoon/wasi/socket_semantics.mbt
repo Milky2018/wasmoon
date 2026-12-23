@@ -1,5 +1,5 @@
 ///|
-using @native_io {c_socket_kind, c_p1_recv, c_p1_send}
+using @host_io {c_socket_kind, c_p1_recv, c_p1_send}
 
 ///|
 let socket_rights : Int64 = right_fd_read |

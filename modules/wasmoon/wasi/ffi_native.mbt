@@ -1,8 +1,8 @@
 ///|
-pub using @native_io {type NativeResolverHandle}
+pub using @host_io {type NativeResolverHandle}
 
 ///|
-using @native_io {
+using @host_io {
   c_open,
   c_open_parent_beneath,
   c_openat_beneath,

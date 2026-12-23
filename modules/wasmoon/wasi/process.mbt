@@ -1,5 +1,5 @@
 ///|
-using @native_io {c_cpu_clock, c_yield, c_raise_signal}
+using @host_io {c_cpu_clock, c_yield, c_raise_signal}
 
 ///|
 /// Deliver a P1 signal to the hosting process. This can terminate the entire

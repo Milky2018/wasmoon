@@ -15,13 +15,13 @@ pub extern "c" fn safepoint_ownership() -> Int32 = "wasmoon_test_safepoint_owner
 ///|
 #borrow(view)
 extern "c" fn lookup_view(
-  view : @callable.NativeCallableView,
+  view : @jit_ffi.NativeCallableView,
   value : Int64,
 ) -> Int32 = "wasmoon_test_callable_lookup"
 
 ///|
 pub fn callable_lookup(
-  registry : @callable.NativeCallableRegistry,
+  registry : @jit_ffi.NativeCallableRegistry,
   value : Int64,
 ) -> Int32 {
   lookup_view(registry.native_view(), value)

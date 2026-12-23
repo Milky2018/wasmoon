@@ -1,7 +1,7 @@
 import {
-  "Milky2018/wasmoon_jit/native/layout" @context_layout,
+  "Milky2018/wasmoon_compiler/native/layout" @context_layout,
   "Milky2018/wasm_core/types",
-  "Milky2018/wasmoon_jit/native/platform",
+  "Milky2018/wasmoon_compiler/native/platform",
   "moonbitlang/core/encoding/utf16",
   "moonbitlang/core/encoding/utf8",
 }

@@ -7,7 +7,7 @@ import {
   "Milky2018/wasmoon/runtime",
   "Milky2018/wasmoon/jit/execution" @core_jit,
   "Milky2018/wasmoon_jit",
-  "Milky2018/wasmoon_jit/artifact",
+  "Milky2018/wasmoon_compiler/artifact",
   "Milky2018/wasm_component" @component,
   "Milky2018/wasm_component/validator" @component_validator,
 }

@@ -3,8 +3,10 @@
 JIT integration and native runtime support for Wasmoon.
 
 Use [`wasmoon_compiler`](../wasmoon_compiler/README.mbt.md) for portable
-compilation and offline Explore. This native module reexports the compiler
-APIs through the existing root, `wasm_milkir`, `artifact`, and `perf` packages.
+compilation, Wasm-to-MilkIR lowering, v16 artifact encoding/decoding,
+performance metrics, and offline Explore. This native module reexports key
+compiler entry points from its root package and provides native verification,
+installation, and execution.
 
 ## When to use it
 
@@ -35,7 +37,7 @@ consumed them to implement lazy or tiered compilation. The root reexports
 entries per instance and retains their target and budget arrays in VMContext.
 Core `wasmoon run` defaults to `--engine tiered` and also supports
 `--engine eager`, `--engine nova` and `--engine interp`. The independent call-counting prototype was also unused;
-`Milky2018/wasmoon_jit/perf` remains the metrics API used by compilation.
+`Milky2018/wasmoon_compiler/perf` remains the metrics API used by compilation.
 
 `load_artifact` keeps loading separate from installation: it performs bounded
 decoding, exact manifest and CPU-feature compatibility checks, symbolic target

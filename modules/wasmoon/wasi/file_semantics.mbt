@@ -1,5 +1,5 @@
 ///|
-using @native_io {c_allocate}
+using @host_io {c_allocate}
 
 ///|
 // Synchronization belongs to the descriptor contract rather than F_SETFL:

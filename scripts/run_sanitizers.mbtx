@@ -108,12 +108,9 @@ async fn main {
       ("resolver", "resolver"),
       ("files", "files"),
     ] {
-    let text = @fs.read_text(
-      "modules/wasmoon/host_io/wasi/" + src + "_test.mbt",
-    )
-    @fs.write_text(
+    @fs.write_binary(
       pkg + "/" + dest + "_test.mbt",
-      text.replace_all(old="@wasi.", new="@native_host."),
+      @fs.read_binary("modules/wasmoon/host_io/" + src + "_test.mbt"),
     )
   }
   @fs.mkdir(pkg + "/testsuite/fixtures", recursive=true)
