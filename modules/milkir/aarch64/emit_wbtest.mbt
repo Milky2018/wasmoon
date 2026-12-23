@@ -1564,6 +1564,6 @@ test "production AArch64 emitter relaxes out-of-range conditional branches" {
   assert_eq(buffer.read_word(8), (0x34000000U ^ 0x01000000U) | (2U << 5))
   assert_eq(
     buffer.read_word(12),
-    AARCH64_BRANCH | ((far_target - 12) / 4).reinterpret_as_uint(),
+    @hw.AARCH64_BRANCH | ((far_target - 12) / 4).reinterpret_as_uint(),
   )
 }

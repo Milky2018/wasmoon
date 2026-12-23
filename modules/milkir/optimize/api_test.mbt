@@ -257,3 +257,39 @@ test "use counts include repeated operands and every input of a select" {
     content="[2, 3, 1, 1]",
   )
 }
+
+///|
+test "public cleanup masks negative shift counts using WebAssembly width semantics" {
+  let builder = @milkir.FunctionBuilder("negative_shifts")
+  builder.add_result(I32)
+  builder.add_result(I32)
+  builder.add_result(I32)
+  builder.add_result(I64)
+  let one32 = builder.iconst_i32(1)
+  let neg32 = builder.iconst_i32(-1)
+  let top32 = builder.iconst_i32(-2147483648)
+  let shl32 = builder.ishl(one32, neg32)
+  let sshr32 = builder.sshr(top32, neg32)
+  let ushr32 = builder.ushr(top32, neg32)
+  let one64 = builder.iconst_i64(1L)
+  let neg64 = builder.iconst_i64(-1L)
+  let shl64 = builder.ishl(one64, neg64)
+  builder.return_([shl32, sshr32, ushr32, shl64])
+  let func = builder.finalize()
+  @optimize.cleanup(func) |> ignore
+  inspect(
+    func.print(),
+    content=(
+      #|function negative_shifts() -> i32, i32, i32, i64 {
+      #|block0:
+      #|    v3:i32 = iconst -2147483648
+      #|    v4:i32 = iconst -1
+      #|    v5:i32 = iconst 1
+      #|    v8:i64 = iconst -9223372036854775808
+      #|    return v3, v4, v5, v8
+      #|}
+      #|
+    ),
+  )
+  func.verify()
+}

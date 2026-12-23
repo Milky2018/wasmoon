@@ -23,7 +23,6 @@ struct Environment {
   mut array_projection_budget : Int32
   mut projection_budget : Int32
   projection_sites : InlineProjectionSites?
-  debit_bound_counter : Bool
   poll_budget_offset : Int32?
   prepared_arrays : Bool
   expand_structs : Bool
@@ -50,7 +49,6 @@ pub fn Environment::Environment(
   mutable_callee~ : ((Int32) -> Bool)? = None,
   indirect_targets~ : IndirectTargetLayout? = None,
   gc_heap_field~ : @native_types.EnvironmentField? = None,
-  debit_bound_counter~ : Bool = false,
   poll_budget_offset~ : Int32? = None,
   inline_heap~ : InlineHeapLayout? = None,
   heap_cast_pages~ : Int32? = None,
@@ -67,7 +65,6 @@ pub fn Environment::Environment(
     global_cell_field,
     runtime_symbol,
     gc_heap_field,
-    debit_bound_counter,
     poll_budget_offset,
     prepared_arrays: gc_heap_field is Some(_),
     projection_budget: 8,
@@ -1921,10 +1918,7 @@ pub fn lower_to_sink(
   }
   let poll_cache = if features.polls &&
     environment.poll_budget_offset is Some(_) {
-    prepare_poll_cache(
-      function,
-      prefer_bound_counter=environment.debit_bound_counter,
-    ) catch {
+    prepare_poll_cache(function) catch {
       error =>
         raise @milkir_native.NativeLowerError::invalid_milkir(error.to_string())
     }
@@ -1932,13 +1926,6 @@ pub fn lower_to_sink(
     None
   }
   defer (if poll_cache is Some(edit) { (edit.restore)() })
-  // A loop with its own SSA countdown can defer publication. Keep that
-  // convention throughout the function so it cannot leave a stale register.
-  let environment = if poll_cache is Some(_) && environment.debit_bound_counter {
-    { ..environment, debit_bound_counter: false, }
-  } else {
-    environment
-  }
   let cached_polls = match poll_cache {
     Some(edit) => edit.operations
     None => Map([])

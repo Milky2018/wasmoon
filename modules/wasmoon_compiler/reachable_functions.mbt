@@ -3,6 +3,7 @@ priv struct ReachableFunctions {
   imports : Int32
   selected : Array[Bool]
   pending : Array[Int32]
+  pending_tables : Map[Int32, Map[Int32, Int32]]
 }
 
 ///|
@@ -24,6 +25,12 @@ fn ReachableFunctions::visit(
   for instruction in instructions {
     match instruction {
       Call(index) | ReturnCall(index) | RefFunc(index) => self.mark(index)
+      CallIndirect(_, table_idx) | ReturnCallIndirect(_, table_idx) =>
+        if self.pending_tables.remove_and_get(table_idx) is Some(slots) {
+          for target in slots.values() {
+            self.mark(target)
+          }
+        }
       Block(_, body) | Loop(_, body) | TryTable(_, _, body) => self.visit(body)
       If(_, then_body, else_body) => {
         self.visit(then_body)
@@ -31,6 +38,17 @@ fn ReachableFunctions::visit(
       }
       _ => ()
     }
+  }
+}
+
+///|
+fn ReachableFunctions::drain(
+  self : ReachableFunctions,
+  codes : Array[@types.FunctionCode],
+) -> Unit {
+  for cursor = 0; cursor < self.pending.length(); {
+    self.visit(codes[self.pending[cursor]].body)
+    continue cursor + 1
   }
 }
 
@@ -44,6 +62,7 @@ pub fn build_compile_mask(
     imports: @types.count_func_imports(mod_.imports),
     selected: Array::make(mod_.codes.length(), false),
     pending: [],
+    pending_tables: Map([]),
   }
   for index in roots {
     reachable.mark(index)
@@ -67,16 +86,47 @@ pub fn build_compile_mask(
       reachable.visit(initializer)
     }
   }
-  for cursor = 0; cursor < reachable.pending.length(); {
-    reachable.visit(mod_.codes[reachable.pending[cursor]].body)
-    continue cursor + 1
-  }
+  reachable.drain(mod_.codes)
   let count = reachable.pending.length()
   if count == 0 || count == reachable.selected.length() {
     None
   } else {
     Some(reachable.selected)
   }
+}
+
+///|
+/// Expand an explicit local-function compile mask across direct calls,
+/// `ref.func`, and (when `closed_table` is true) private-table indirect calls.
+fn reachable_compiled_codes(
+  mod_ : @types.Module,
+  local_compile_mask : Array[Bool]?,
+  closed_table~ : Bool = false,
+) -> Array[Bool] {
+  let num_codes = mod_.codes.length()
+  let roots = match local_compile_mask {
+    Some(mask) if mask.length() == num_codes && mask.any(b => b) => mask
+    _ => return Array::make(num_codes, true)
+  }
+  let selected = roots.copy()
+  let pending : Array[Int32] = []
+  for i, included in selected {
+    if included {
+      pending.push(i)
+    }
+  }
+  let reachable : ReachableFunctions = {
+    imports: @types.count_func_imports(mod_.imports),
+    selected,
+    pending,
+    pending_tables: if closed_table {
+      private_tables(mod_)
+    } else {
+      Map([])
+    },
+  }
+  reachable.drain(mod_.codes)
+  reachable.selected
 }
 
 ///|

@@ -54,9 +54,33 @@ fn migration_eval(
         }
         (Scalar(IntCompare(cc)), [a, b]) => {
           let yes = if inst.operands[0].ty == I32 {
-            eval_icmp_i32(cc, a.to_int(), b.to_int())
+            let va = a.to_int()
+            let vb = b.to_int()
+            match cc {
+              Eq => va == vb
+              Ne => va != vb
+              Slt => va < vb
+              Sle => va <= vb
+              Sgt => va > vb
+              Sge => va >= vb
+              Ult => va.reinterpret_as_uint() < vb.reinterpret_as_uint()
+              Ule => va.reinterpret_as_uint() <= vb.reinterpret_as_uint()
+              Ugt => va.reinterpret_as_uint() > vb.reinterpret_as_uint()
+              Uge => va.reinterpret_as_uint() >= vb.reinterpret_as_uint()
+            }
           } else {
-            eval_icmp_i64(cc, a, b)
+            match cc {
+              Eq => a == b
+              Ne => a != b
+              Slt => a < b
+              Sle => a <= b
+              Sgt => a > b
+              Sge => a >= b
+              Ult => a.reinterpret_as_uint64() < b.reinterpret_as_uint64()
+              Ule => a.reinterpret_as_uint64() <= b.reinterpret_as_uint64()
+              Ugt => a.reinterpret_as_uint64() > b.reinterpret_as_uint64()
+              Uge => a.reinterpret_as_uint64() >= b.reinterpret_as_uint64()
+            }
           }
           if yes {
             1L

@@ -27,7 +27,6 @@ priv struct WasmoonNativeEnvironment {
 fn wasmoon_native_environment(
   layout : VMContextLayout,
   mutable_callee~ : ((Int32) -> Bool)?,
-  debit_bound_counter~ : Bool = false,
 ) -> WasmoonNativeEnvironment {
   let field_paths : Map[String, Array[Int32]] = Map([])
   let runtime_symbols = wasm_runtime_symbols()
@@ -120,7 +119,6 @@ fn wasmoon_native_environment(
       identity_window_limit: native_layout_field(HeapIdentityWindowLimit),
       identity_window_page: native_layout_field(HeapIdentityWindowPage),
     }),
-    debit_bound_counter~,
     poll_budget_offset=Some(PollLayoutField::PollBudget.offset()),
     gc_heap_field=if layout.gc_heap_offset >= 0 && layout.gc_heap_offset != 255 {
       Some(gc_heap_field)
@@ -216,31 +214,20 @@ fn lower_wasm_body_to_sink(
 ///|
 fn NativeCompiler::wasm_lowering_environment(
   self : NativeCompiler,
-  debit_bound_counter~ : Bool,
 ) -> (WasmoonNativeEnvironment, @vcode.LoweringContext) raise JitPipelineError {
-  let cached = if debit_bound_counter {
-    self.countdown_environment
-  } else {
-    self.default_environment
-  }
-  if cached is Some(existing) {
+  if self.default_environment is Some(existing) {
     return existing
   }
   let environment = wasmoon_native_environment(
     self.context_layout,
     mutable_callee=self.mutable_callee,
-    debit_bound_counter~,
   )
   let context = native_lowering_context(self.backend.target()).with_environment_field_resolver(field => {
       environment.field_paths.get(field.name)
     },
   )
   let pair = (environment, context)
-  if debit_bound_counter {
-    self.countdown_environment = Some(pair)
-  } else {
-    self.default_environment = Some(pair)
-  }
+  self.default_environment = Some(pair)
   pair
 }
 
@@ -251,13 +238,10 @@ fn NativeCompiler::compile_wasm_body(
   validation_context : @wasm_milkir.WasmValidationContext,
   function_index~ : Int32,
   record_metrics~ : Bool = false,
-  countdown_calls? : @aarch64_target.CountdownCalls,
   diagnostics~ : NativeObserver? = None,
 ) -> (@code_object.UnlinkedCodeObject, Int32) raise JitPipelineError {
   let environment_tick = detail_metrics_tick(record_metrics)
-  let (environment, context) = self.wasm_lowering_environment(
-    debit_bound_counter=countdown_calls is Some(_),
-  )
+  let (environment, context) = self.wasm_lowering_environment()
   record_compile_subphase("native_environment", environment_tick)
   let signature = @milkir_native.function_signature(function, environment_parameters=[
     (0, Ptr64),
@@ -300,7 +284,6 @@ fn NativeCompiler::compile_wasm_body(
       )
       target_lower_tick.val = target_metrics_tick(record_metrics)
     },
-    countdown_calls?,
     preserve_live_for=ExternalSymbol(
       environment.runtime_symbols.symbol_name(CancelPoll),
     ),

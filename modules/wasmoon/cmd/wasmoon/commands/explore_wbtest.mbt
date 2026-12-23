@@ -311,14 +311,14 @@ async test "explore matches standalone and open-store table specialization" {
 }
 
 ///|
-async test "explore filters diagnostics after planning cancellation countdown calls" {
+async test "explore filters diagnostics for a single function under cancellation" {
   let reads = Array::make(32, "i32.const 17 call $load drop").join(" ")
   let wat =
     #|(module (memory 1)
     #| (func (export "caller") (param i32)
     $|   loop \{reads} local.get 0 call $load drop local.get 0 br_if 0 end)
     #| (func $load (param i32) (result i32) local.get 0 i32.load))
-  let base = @test_fs.temp_dir() + "/wasmoon-explore-countdown-\{@env.now()}"
+  let base = @test_fs.temp_dir() + "/wasmoon-explore-cancel-\{@env.now()}"
   @fs.write_text(base + ".wat", wat)
   defer (@fs.remove(base + ".wat") catch { _ => () })
   defer (@fs.remove(base + ".html") catch { _ => () })
@@ -333,9 +333,6 @@ async test "explore filters diagnostics after planning cancellation countdown ca
       target=Some(AArch64),
     ).0
   let expected = trace.function(compiled, 0)
-  assert_true(
-    expected.relocations.any(r => r.target is Code(_) && r.addend > 0L),
-  )
   inspect(
     run_explore(
       base + ".wat",

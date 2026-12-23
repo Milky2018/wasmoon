@@ -1,7 +1,6 @@
 ///|
 #derive(Debug)
 pub suberror AArch64CompileError {
-  CountdownConventionDeclined
   TargetValidationFailed(cause~ : TargetVCodeVerifyError)
   AllocationFailed(cause~ : AArch64AllocationError)
   FramePlanningFailed(cause~ : AArch64FrameError)
@@ -56,7 +55,6 @@ fn CompilationSession::compile_selected_function(
   function : @vcode.Function[AArch64Inst],
   on_event~ : (@vcode.TargetCompileEvent) -> Unit = fn(_) { () },
   verify_allocation~ : Bool = true,
-  countdown_calls? : CountdownCalls,
   include_allocation~ : Bool = true,
   on_diagnostics~ : ((String, String) -> Unit)? = None,
 ) -> (@code_object.UnlinkedCodeObject, Int32) raise AArch64CompileError {
@@ -77,10 +75,6 @@ fn CompilationSession::compile_selected_function(
     error => raise AllocationFailed(cause=error)
   }
   on_event(RegallocFinished(allocation.statistics()))
-  if countdown_calls is Some(calls) &&
-    !admit_countdown(function, allocation, calls) {
-    raise CountdownConventionDeclined
-  }
   on_event(FramePlanningStarted)
   let frame = plan_frame_verified(
     function,
@@ -95,7 +89,6 @@ fn CompilationSession::compile_selected_function(
     function,
     allocation,
     frame,
-    countdown_calls?,
     lse_atomic_add=self.lse_atomic_add,
   ) catch {
     error => raise EmissionFailed(cause=error)
@@ -141,7 +134,6 @@ pub fn CompilationSession::compile_selected(
   selected : SelectedFunction,
   on_event~ : (@vcode.TargetCompileEvent) -> Unit = fn(_) { () },
   verify_allocation~ : Bool = true,
-  countdown_calls? : CountdownCalls,
   include_allocation~ : Bool = true,
   on_diagnostics~ : ((String, String) -> Unit)? = None,
 ) -> (@code_object.UnlinkedCodeObject, Int32) raise AArch64CompileError {
@@ -149,7 +141,6 @@ pub fn CompilationSession::compile_selected(
     selected.constructed.function,
     on_event~,
     verify_allocation~,
-    countdown_calls?,
     include_allocation~,
     on_diagnostics~,
   )
