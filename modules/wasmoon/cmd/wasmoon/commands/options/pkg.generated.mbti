@@ -18,8 +18,6 @@ pub fn parse_switches(String, Array[String], Array[String], Map[String, Bool]) -
 
 pub fn parse_wasi(Array[String], grants~ : Bool) -> WasiOptions raise OptionError
 
-pub fn set_switch(Map[String, Bool], String, Bool) -> Unit raise OptionError
-
 pub fn split_assignment(String) -> (String, String)?
 
 pub fn validation_message(@validator.ValidationError) -> String

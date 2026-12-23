@@ -4,7 +4,7 @@ pub(all) suberror OptionError {
 }
 
 ///|
-pub fn set_switch(
+fn set_switch(
   values : Map[String, Bool],
   key : String,
   value : Bool,
@@ -113,13 +113,7 @@ fn definitions(
       ]
     ("test" | "explore", "wasm") =>
       proposals() +
-      [
-        (
-          "nan-canonicalization",
-          Some(false),
-          "Canonicalize arithmetic NaNs (--canonicalize-nans)",
-        ),
-      ]
+      [("nan-canonicalization", Some(false), "Canonicalize arithmetic NaNs")]
     ("validate" | "wat2wasm", "wasm") => proposals()
     ("component" | "component-test" | "serve", "wasm") =>
       proposals() +
@@ -133,11 +127,7 @@ fn definitions(
     ("run", "debug") =>
       [
         ("logging", Some(false), "Print runtime diagnostics"),
-        (
-          "debug-info",
-          Some(false),
-          "Register DWARF information (--dwarf). Requires JIT",
-        ),
+        ("debug-info", Some(false), "Register DWARF information. Requires JIT"),
         (
           "dump-on-trap",
           Some(false),

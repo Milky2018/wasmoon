@@ -60,8 +60,8 @@ async fn bind_cached_jit(
   instance : @runtime.ModuleInstance,
   store : @runtime.Store,
   source : Bytes?,
-  options : RunOptions,
   directory : String,
+  closed_store~ : Bool,
   entry~ : Int32?,
 ) -> @core_jit.JITModuleContext? raise @runtime.RuntimeError {
   let preload = entry is None
@@ -86,10 +86,8 @@ async fn bind_cached_jit(
     local_compile_mask=input.local_compile_mask,
     force_subtype_indirect_check=if preload { Some(true) } else { None },
     enable_cancellation=preload,
-    nan_canonicalization=options.nan_canonicalization,
-    formbt=options.formbt,
-    closed_table=!preload &&
-      use_closed_table(input.lowered, closed_store=options.preloads.is_empty()),
+    nan_canonicalization=store.nan_canonicalization,
+    closed_table=!preload && use_closed_table(input.lowered, closed_store~),
   ) catch {
     _ => return None
   }
@@ -146,7 +144,7 @@ async fn compile_preload(
     source_module~,
     instruction_sources~,
     formbt~,
-    cache_dir=run_cache_directory(source_module is Some(_), dump_on_trap),
+    cache_dir=run_cache_directory(source_module is Some(_), dump_on_trap~),
     actual_memory_max=input.actual_memory_max,
     local_compile_mask=input.local_compile_mask,
     force_subtype_indirect_check=Some(true),

@@ -1,14 +1,15 @@
 ///|
 fn continuation_roundtrip(source : String) -> Unit raise {
+  let features = @validator.WasmFeatures(stack_switching=true)
   let module_ = @wat.parse(source)
-  @validator.validate_module(module_, stack_switching=true)
-  @validator.validate_module_with_context(module_, stack_switching=true)
+  @validator.validate_module(module_, features~)
+  @validator.validate_module_with_context(module_, features~)
   let bytes = Bytes::from_array(@encoder.encode(module_).map(Int32::to_byte))
   let decoded = @parser.parse_module(bytes)
-  @validator.validate_module(decoded, stack_switching=true)
+  @validator.validate_module(decoded, features~)
   assert_eq(@encoder.encode(decoded), @encoder.encode(module_))
   let rendered = @wat.parse(@wat.render(module_))
-  @validator.validate_module(rendered, stack_switching=true)
+  @validator.validate_module(rendered, features~)
   // Text rendering uses numeric identifiers; this comparison checks semantic
   // sections. Binary roundtrip above must preserve the function-name section.
   assert_eq(decoded.func_names.length(), module_.func_names.length())
@@ -106,7 +107,12 @@ test "continuation frontend: feature gate and hierarchy isolation" {
       ),
     ] {
     let invalid = @wat.parse(source)
-    try @validator.validate_module(invalid, stack_switching=true) catch {
+    try
+      @validator.validate_module(
+        invalid,
+        features=WasmFeatures(stack_switching=true),
+      )
+    catch {
       _ => ()
     } noraise {
       _ => fail(source)

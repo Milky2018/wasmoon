@@ -62,10 +62,10 @@ configuration matrix. Explicit missing host contracts are listed per file in
   chains and parked continuations. `wasmtime.set-max-table-capacity` limits the
   shared concurrent resource slot pool; cancellation and drop return slots,
   and growth beyond the configured capacity traps.
-- `bulk_memory = false` is forwarded to `wasmoon test --no-bulk-memory` and
+- `bulk_memory = false` is forwarded to `wasmoon test -W bulk-memory=n` and
   enforced by core validation, including WAST assertion modules. Active table64
   elements and reference-types table operations remain enabled.
-- `nan_canonicalization = true` enables `--canonicalize-nans`. Scalar and SIMD
+- `nan_canonicalization = true` enables `-W nan-canonicalization`. Scalar and SIMD
   arithmetic results are canonicalized before guest consumers observe their
   bits; constants, loads, and sign-only operations retain their payloads.
 - Upstream `hogs_memory` tests are separately `deferred` by default. Use

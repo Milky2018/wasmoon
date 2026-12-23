@@ -2,9 +2,7 @@
 /// Validate a complete module
 pub fn validate_module(
   mod : @types.Module,
-  bulk_memory~ : Bool = true,
-  stack_switching~ : Bool = false,
-  features~ : WasmFeatures = WasmFeatures(bulk_memory~, stack_switching~),
+  features~ : WasmFeatures = WasmFeatures(),
 ) -> Unit raise ValidationError {
   validate_module_core(mod, features, with_context=false) |> ignore
 }
@@ -13,9 +11,7 @@ pub fn validate_module(
 /// Run the complete module validation with instruction-level diagnostics.
 pub fn validate_module_with_context(
   mod : @types.Module,
-  bulk_memory~ : Bool = true,
-  stack_switching~ : Bool = false,
-  features~ : WasmFeatures = WasmFeatures(bulk_memory~, stack_switching~),
+  features~ : WasmFeatures = WasmFeatures(),
 ) -> Unit raise ValidationError {
   validate_module_core(mod, features, with_context=true) |> ignore
 }

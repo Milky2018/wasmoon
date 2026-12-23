@@ -54,11 +54,11 @@ pub fn proposal_dependencies() -> Array[(String, String)]
 
 pub fn types_declare_continuation_gc_storage(ArrayView[@types.SubType]) -> Bool
 
-pub fn validate_module(@types.Module, bulk_memory? : Bool, stack_switching? : Bool, features? : WasmFeatures) -> Unit raise ValidationError
+pub fn validate_module(@types.Module, features? : WasmFeatures) -> Unit raise ValidationError
 
 pub fn validate_module_declarations_only(@types.Module, features? : WasmFeatures) -> Unit raise ValidationError
 
-pub fn validate_module_with_context(@types.Module, bulk_memory? : Bool, stack_switching? : Bool, features? : WasmFeatures) -> Unit raise ValidationError
+pub fn validate_module_with_context(@types.Module, features? : WasmFeatures) -> Unit raise ValidationError
 
 // Errors
 pub(all) suberror FeatureConflict {
@@ -127,8 +127,8 @@ pub fn ValidatedModule::jit_function_name(Self, Int32) -> String
 pub fn ValidatedModule::jit_function_name_opt(Self, Int32) -> String?
 pub fn ValidatedModule::local_function_count(Self) -> Int32
 pub fn ValidatedModule::memories(Self) -> ReadOnlyArray[@types.MemoryType]
-pub fn ValidatedModule::new(@types.Module, bulk_memory? : Bool, stack_switching? : Bool, features? : WasmFeatures) -> Self raise ValidationError
-pub fn ValidatedModule::new_with_context(@types.Module, bulk_memory? : Bool, stack_switching? : Bool, features? : WasmFeatures) -> Self raise ValidationError
+pub fn ValidatedModule::new(@types.Module, features? : WasmFeatures) -> Self raise ValidationError
+pub fn ValidatedModule::new_with_context(@types.Module, features? : WasmFeatures) -> Self raise ValidationError
 pub fn ValidatedModule::required_feature_bits(Self) -> Int32
 pub fn ValidatedModule::snapshot(Self) -> @types.Module
 pub fn ValidatedModule::start(Self) -> Int32?

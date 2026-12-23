@@ -37,8 +37,6 @@ Arguments:
 Options:
   -h, --help                         Show help information.
   --formbt                           Tune JIT code generation for MoonBit Wasm
-  --dump-on-trap                     On JIT trap, dump MilkIR/VCode/MC for the failing function
-  --dwarf                            Generate DWARF debug info for JIT code (enables LLDB stack traces)
   --no-jit                           Disable JIT compilation (use interpreter)
   -W, --wasm <wasm>                  Core Wasm features (-W help)
   -D, --debug <debug>                Debug options (-D help)
@@ -127,8 +125,6 @@ Arguments:
 Options:
   -h, --help                         Show help information.
   --formbt                           Tune JIT code generation for MoonBit Wasm
-  --dump-on-trap                     On JIT trap, dump MilkIR/VCode/MC for the failing function
-  --dwarf                            Generate DWARF debug info for JIT code (enables LLDB stack traces)
   --no-jit                           Disable JIT compilation (use interpreter)
   -W, --wasm <wasm>                  Core Wasm features (-W help)
   -D, --debug <debug>                Debug options (-D help)
@@ -160,10 +156,7 @@ Options:
   -h, --help             Show help information.
   --formbt               Tune JIT code generation for MoonBit Wasm
   --no-jit               Disable JIT compilation (use interpreter)
-  --canonicalize-nans    Canonicalize arithmetic NaNs
-  --stack-switching      Enable typed continuations
   --wasmtime-validation  Include Wasmtime engine build restrictions in assert_invalid
-  --no-bulk-memory       Disable bulk-memory instructions and passive segments
   --show-success         Print successful assertions (default: only print failures)
   -W, --wasm <wasm>      Core Wasm features (-W help)
 "" (escaped)
@@ -200,7 +193,6 @@ Arguments:
 
 Options:
   -h, --help                     Show help information.
-  --no-component-implements      Disable the component implements proposal
   --formbt                       Tune JIT code generation for MoonBit Wasm
   --dump                         Print the parsed component structure
   --validate                     Validate the component after parsing
@@ -238,7 +230,6 @@ Options:
   -h, --help                     Show help information.
   --formbt                       Tune JIT code generation for MoonBit Wasm
   --no-jit                       Use the core interpreter for all component test calls
-  --no-component-implements      Disable the component implements proposal
   -W, --wasm <wasm>              Core Wasm features (-W help)
   --error-format <error-format>  component-test output format: text (default) or json [default: text]
 "" (escaped)
@@ -261,7 +252,6 @@ Options:
   --formbt                   Tune JIT code generation for MoonBit Wasm
   --open-store               Advanced: disable private table specialization as with run --preload
   --enable-cancellation      Advanced: compile with cancellation safepoints
-  --canonicalize-nans        Advanced: canonicalize arithmetic NaNs
   --html                     Write an interactive report (default: <module>.html)
   -W, --wasm <wasm>          Core Wasm features (-W help)
   -D, --debug <debug>        Debug options (-D help)
@@ -294,7 +284,6 @@ Arguments:
 
 Options:
   -h, --help                     Show help information.
-  --no-component-implements      Disable the component implements proposal
   --formbt                       Tune JIT code generation for MoonBit Wasm
   --dump                         Print the parsed component structure
   --validate                     Validate the component after parsing
@@ -330,7 +319,6 @@ Arguments:
 
 Options:
   -h, --help                     Show help information.
-  --no-component-implements      Disable the component implements proposal
   --formbt                       Tune JIT code generation for MoonBit Wasm
   --dump                         Print the parsed component structure
   --validate                     Validate the component after parsing
@@ -366,7 +354,6 @@ Arguments:
 
 Options:
   -h, --help                     Show help information.
-  --no-component-implements      Disable the component implements proposal
   --formbt                       Tune JIT code generation for MoonBit Wasm
   --dump                         Print the parsed component structure
   --validate                     Validate the component after parsing
@@ -482,7 +469,7 @@ Inheritance, --env, --dir and --dir-ro require cli=y.
 run --debug options (defaults shown)
 Repeat -D or use commas. A bare key means y. Values: y, n, true, false.
   logging=n                    Print runtime diagnostics
-  debug-info=n                 Register DWARF information (--dwarf). Requires JIT
+  debug-info=n                 Register DWARF information. Requires JIT
   dump-on-trap=n               Dump IR and machine code on traps. Requires JIT
 
 == Target Architectures ==
@@ -580,8 +567,7 @@ help: remove cli=n or disable inherit-stdin
 $ moonx Milky2018/wasmoon/cmd/wasmoon run --no-jit -D debug-info missing.wasm
 @STDOUT (empty)
 @STDERR
-Error: debug-info=y requires JIT execution
-help: remove --no-jit or disable debug-info
+Error: debug-info=y requires --engine jit
 [2]
 
 $ moonx Milky2018/wasmoon/cmd/wasmoon run -W missing.wasm
@@ -601,8 +587,6 @@ Arguments:
 Options:
   -h, --help                         Show help information.
   --formbt                           Tune JIT code generation for MoonBit Wasm
-  --dump-on-trap                     On JIT trap, dump MilkIR/VCode/MC for the failing function
-  --dwarf                            Generate DWARF debug info for JIT code (enables LLDB stack traces)
   --no-jit                           Disable JIT compilation (use interpreter)
   -W, --wasm <wasm>                  Core Wasm features (-W help)
   -D, --debug <debug>                Debug options (-D help)
@@ -635,8 +619,6 @@ Arguments:
 Options:
   -h, --help                         Show help information.
   --formbt                           Tune JIT code generation for MoonBit Wasm
-  --dump-on-trap                     On JIT trap, dump MilkIR/VCode/MC for the failing function
-  --dwarf                            Generate DWARF debug info for JIT code (enables LLDB stack traces)
   --no-jit                           Disable JIT compilation (use interpreter)
   -W, --wasm <wasm>                  Core Wasm features (-W help)
   -D, --debug <debug>                Debug options (-D help)

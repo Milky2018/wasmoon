@@ -24,7 +24,7 @@ pub struct WasmFeatures {
 }
 
 ///|
-/// Default policy for the legacy bulk-memory and stack-switching options.
+/// Default Core policy with optional bulk-memory and stack-switching settings.
 /// Use WasmFeatures::resolve for explicit proposal settings.
 pub fn WasmFeatures::WasmFeatures(
   bulk_memory~ : Bool = true,

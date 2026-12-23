@@ -29,7 +29,7 @@ with `--no-jit` or `--engine interp` is a usage error (exit code 2).
 
 Replace standalone `-W` with `-D debug-info` and standalone `-D` or `--debug`
 with `-D logging`. See the [migration table](feature-control.md#migration)
-for retained aliases.
+for the grouped options that replace retired flags.
 
 Explicit settings override the Core baseline. For example,
 `-W all-proposals=n,gc=y` also enables function references and reference types.
@@ -219,7 +219,7 @@ In either profile, `--open-store` disables private table specialization
 when other modules can access tables, as with `run --preload`.
 `--memory-max PAGES` supplies the bound maximum of memory
 0 in unsigned 32-bit pages (0 through 4294967295). `--enable-cancellation`
-adds cancellation safepoints and `--canonicalize-nans` enables arithmetic
+adds cancellation safepoints and `-W nan-canonicalization` enables arithmetic
 NaN canonicalization.
 
 ### Disassemble

@@ -11,7 +11,7 @@ fn build_gc_root_context(
     dump_on_trap=false,
     nan_canonicalization=store.nan_canonicalization,
     enable_cancellation~,
-    stack_switching=true,
+    features=WasmFeatures(stack_switching=true),
   )
   let loaded = @wasmoon_jit.verify_compiled_jit_artifact(artifact)
   let jit_module = @jit.JITModule::load_with_import_resolver(
@@ -66,7 +66,10 @@ test "guest continuation roots retire after bound and suspended handles are drop
     #|  (func (export "drop") (global.set $saved (ref.null $k)))
     #|  (func (export "finish") (result i32) (resume $k (global.get $saved))))
   let module_ = @wat.parse(source)
-  @validator.validate_module(module_, stack_switching=true)
+  @validator.validate_module(
+    module_,
+    features=WasmFeatures(stack_switching=true),
+  )
   for mode in 0..<3 {
     let store = if mode == 0 {
       @runtime.Store()

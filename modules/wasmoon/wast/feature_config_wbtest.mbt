@@ -1,5 +1,6 @@
 ///|
 test "bulk memory feature rejects instructions and passive segments" {
+  let features = @validator.WasmFeatures(bulk_memory=false)
   for
     source in [
       (
@@ -80,13 +81,13 @@ test "bulk memory feature rejects instructions and passive segments" {
     @validator.validate_module(mod_)
     @validator.validate_module_with_context(mod_)
     let basic_rejected = try {
-      @validator.validate_module(mod_, bulk_memory=false)
+      @validator.validate_module(mod_, features~)
       false
     } catch {
       _ => true
     }
     let contextual_rejected = try {
-      @validator.validate_module_with_context(mod_, bulk_memory=false)
+      @validator.validate_module_with_context(mod_, features~)
       false
     } catch {
       _ => true
@@ -99,7 +100,7 @@ test "bulk memory feature rejects instructions and passive segments" {
       script,
       use_jit=false,
       show_success=false,
-      bulk_memory=false,
+      features~,
     )
     assert_eq((disabled.passed, disabled.failed), (1, 0))
     let enabled = run_wast_commands(script, use_jit=false, show_success=false)
@@ -123,18 +124,19 @@ test "disabled bulk memory retains active table64 elements and reference table o
     parse(source),
     use_jit=false,
     show_success=false,
-    bulk_memory=false,
+    features=WasmFeatures(bulk_memory=false),
   )
   assert_eq((result.passed, result.failed), (1, 0))
 }
 
 ///|
 test "Wasmtime invalidity profile checks only the typed engine build restriction" {
+  let features = @validator.WasmFeatures(stack_switching=true)
   let module_ =
     #|(module (type $f (func)) (type $c (cont $f))
     #| (type $s (struct (field (ref null $c))))
     #| (func struct.new_default $s drop))
-  @validator.validate_module(@wat.parse(module_), stack_switching=true)
+  @validator.validate_module(@wat.parse(module_), features~)
   let assertion =
     #|(assert_invalid
     $|  \{module_}
@@ -144,14 +146,14 @@ test "Wasmtime invalidity profile checks only the typed engine build restriction
       parse(assertion),
       use_jit~,
       show_success=false,
-      stack_switching=true,
+      features~,
     )
     assert_eq((strict.passed, strict.failed), (0, 1))
     let compatible = run_wast_commands(
       parse(assertion),
       use_jit~,
       show_success=false,
-      stack_switching=true,
+      features~,
       wasmtime_validation=true,
     )
     assert_eq((compatible.passed, compatible.failed), (1, 0))
@@ -177,7 +179,7 @@ test "Wasmtime invalidity profile checks only the typed engine build restriction
         parse(source),
         use_jit~,
         show_success=false,
-        stack_switching=true,
+        features~,
         wasmtime_validation=true,
       )
       assert_eq((result.passed, result.failed), (0, 1))
@@ -186,7 +188,7 @@ test "Wasmtime invalidity profile checks only the typed engine build restriction
       parse("(thread $child " + assertion + ") (wait $child)"),
       use_jit~,
       show_success=false,
-      stack_switching=true,
+      features~,
       wasmtime_validation=true,
     )
     assert_eq((nested.passed, nested.failed), (1, 0))

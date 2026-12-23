@@ -61,7 +61,7 @@ pub fn register_owned_instance_funcrefs_for_jit(@jit.JITModule, @runtime.ModuleI
 
 pub fn run_wast_command(WastContext, @parser.WastCommand, Int32, @core.WastResult, Bool) -> Unit
 
-pub fn run_wast_commands(@parser.WastScript, use_jit~ : Bool, show_success~ : Bool, bulk_memory? : Bool, stack_switching? : Bool, features? : @validator.WasmFeatures, nan_canonicalization? : Bool, jit_compiler? : @execution.JITCompiler?, register_named_modules? : Bool, wasmtime_validation? : Bool) -> @core.WastResult
+pub fn run_wast_commands(@parser.WastScript, use_jit~ : Bool, show_success~ : Bool, features? : @validator.WasmFeatures, nan_canonicalization? : Bool, jit_compiler? : @execution.JITCompiler?, register_named_modules? : Bool, wasmtime_validation? : Bool) -> @core.WastResult
 
 pub fn values_match(@types.Value, @parser.WastValue, func_addrs? : ArrayView[Int32]) -> Bool
 
@@ -78,15 +78,13 @@ pub struct WastContext {
   jit_modules : Map[String, @execution.JITModuleContext]
   mut current_jit : @execution.JITModuleContext?
   use_jit : Bool
-  bulk_memory : Bool
-  stack_switching : Bool
   features : @validator.WasmFeatures
   register_named_modules : Bool
   jit_compiler : @execution.JITCompiler?
   wasi_ctx : @wasi.WasiContext
   // private fields
 }
-pub fn WastContext::WastContext(Bool, bulk_memory? : Bool, stack_switching? : Bool, features? : @validator.WasmFeatures, nan_canonicalization? : Bool, jit_compiler? : @execution.JITCompiler?, register_named_modules? : Bool, wasmtime_validation? : Bool) -> Self raise @runtime.RuntimeError
+pub fn WastContext::WastContext(Bool, features? : @validator.WasmFeatures, nan_canonicalization? : Bool, jit_compiler? : @execution.JITCompiler?, register_named_modules? : Bool, wasmtime_validation? : Bool) -> Self raise @runtime.RuntimeError
 pub fn WastContext::build_imports(Self) -> @runtime.Imports
 pub fn WastContext::close(Self) -> Unit
 

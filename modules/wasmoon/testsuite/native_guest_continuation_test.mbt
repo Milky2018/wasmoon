@@ -9,7 +9,10 @@ test "continuation root leases cannot release an exception arena" {
       #|  (func (export "make") (global.set $saved (cont.new $c (ref.func $body)))))
     ),
   )
-  @validator.validate_module(module_, stack_switching=true)
+  @validator.validate_module(
+    module_,
+    features=WasmFeatures(stack_switching=true),
+  )
   let store = @runtime.Store::with_c_heap()
   defer store.close()
   let instance = @executor.instantiate_module_with_imports(
@@ -55,7 +58,10 @@ test "native guest continuation binds retain GC arguments after suspension" {
     #|    (global.set $saved (cont.bind $k $c (local.get 0) (local.get $k))))
     #|  (func (export "finish") (result i32) (resume $c (global.get $saved))))
   let module_ = @wat.parse(source)
-  @validator.validate_module(module_, stack_switching=true)
+  @validator.validate_module(
+    module_,
+    features=WasmFeatures(stack_switching=true),
+  )
   let store = @runtime.Store::with_c_heap()
   let linker = @runtime.Linker::with_store(store)
   defer linker.close()
@@ -84,7 +90,10 @@ test "native guest continuation cancellation releases occupied child stacks" {
     #|  (func (export "run") (param (ref $s))
     #|    (resume $c (local.get 0) (cont.new $c (ref.func $body)))))
   let module_ = @wat.parse(source)
-  @validator.validate_module(module_, stack_switching=true)
+  @validator.validate_module(
+    module_,
+    features=WasmFeatures(stack_switching=true),
+  )
   let store = @runtime.Store::with_c_heap()
   defer store.close()
   let instance = @executor.instantiate_module_with_imports(

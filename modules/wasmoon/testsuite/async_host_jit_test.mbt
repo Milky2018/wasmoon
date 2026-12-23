@@ -13,7 +13,7 @@ fn prepare_async_jit_context(
     local_compile_mask~,
     nan_canonicalization=store.nan_canonicalization,
     enable_cancellation=cooperative,
-    stack_switching=true,
+    features=WasmFeatures(stack_switching=true),
   )
   let loaded = @wasmoon_jit.verify_compiled_jit_artifact(artifact)
   let jit_module = @jit.JITModule::load_with_import_resolver(
