@@ -48,7 +48,6 @@ fn gc_borrow_error(
         is Some(
           ArrayData(_)
           | ArrayElements(_)
-          | ArrayPayload(_)
           | StructData(_)
           | FieldData(_, _, _, _, _),
         ) &&
@@ -97,15 +96,6 @@ fn gc_borrow_error(
             aliases.get(argument.id) is Some(origin) &&
             shapes.get(origin) is Some(ArrayData(_)) else {
             return Some("instruction \{id}: element view lacks array metadata")
-          }
-        } else if projection is ArrayPayload(width) {
-          guard inst.args is [argument] &&
-            aliases.get(argument.id) is Some(origin) &&
-            shapes.get(origin) is Some(ArrayElements(source_width)) &&
-            width == source_width else {
-            return Some(
-              "instruction \{id}: array payload lacks its width proof",
-            )
           }
         } else if projection is ArrayLength {
           guard inst.args is [argument] &&
@@ -221,7 +211,7 @@ fn gc_borrow_error(
             Scalar(Copy | Convert(Bitcast) | IntCompare(_)) => true
             Ext(extension, _) =>
               match decode_projection(extension) {
-                Some(ArrayLength | ArrayElements(_) | ArrayPayload(_)) => true
+                Some(ArrayLength | ArrayElements(_)) => true
                 Some(FieldData(type_, _, _, _, _)) =>
                   shapes.get(origin) is Some(StructData(source_type)) &&
                   source_type == type_
@@ -267,8 +257,7 @@ fn gc_borrow_error(
 fn valid_borrow_access(inst : @milkir.Inst, shape : Projection) -> Bool {
   let (width, reference, writable) = match shape {
     FieldData(_, _, width, reference, read) => (width, reference == 1, !read)
-    ArrayData(width) | ArrayElements(width) | ArrayPayload(width) if width > 0 =>
-      (width, false, true)
+    ArrayData(width) | ArrayElements(width) if width > 0 => (width, false, true)
     _ => return false
   }
   if shape is FieldData(_, _, _, _, _) &&

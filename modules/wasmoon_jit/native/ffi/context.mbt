@@ -39,7 +39,6 @@ extern "c" fn bind_callable_view(
   locals : FixedArray[Int32],
   tags : FixedArray[Int32],
   functions : FixedArray[Int32],
-  snapshot_locals : Bool,
 ) -> Unit = "wasmoon_jit_bind_callable_registry"
 
 ///|
@@ -52,14 +51,7 @@ pub fn JITContext::bind_callable_registry(
   tags : FixedArray[Int32],
   functions~ : FixedArray[Int32] = [],
 ) -> Unit {
-  bind_callable_view(
-    self,
-    registry.native_view(),
-    locals,
-    tags,
-    functions,
-    false,
-  )
+  bind_callable_view(self, registry.native_view(), locals, tags, functions)
 }
 
 ///|
@@ -77,7 +69,6 @@ pub fn JITContext::bind_callable_registry_snapshot(
     FixedArray::makei(locals.length(), i => locals[i]),
     tags,
     functions,
-    true,
   )
 }
 

@@ -8,7 +8,7 @@ pub const WASMOON_JIT_ABI_VERSION : Int32 = 10
 /// Advance this value whenever compiler changes can alter emitted code while
 /// preserving the artifact format and JIT ABI. Persistent caches use it as part
 /// of their compatibility identity.
-pub const WASMOON_CODEGEN_REVISION : String = "direct-vcode-95"
+pub const WASMOON_CODEGEN_REVISION : String = "direct-vcode-96"
 
 ///|
 let native_codegen_revision : String = codegen_revision(
@@ -18,12 +18,7 @@ let native_codegen_revision : String = codegen_revision(
 ///|
 pub fn codegen_revision(layout_bytes : Bytes) -> String {
   let layout = @hex.encode(@sha256.sha256(layout_bytes))
-  let mode = if @context_layout.offset_references_enabled() {
-    "-offset-experiment-11"
-  } else {
-    ""
-  }
-  "\{WASMOON_CODEGEN_REVISION}-\{layout}\{mode}"
+  "\{WASMOON_CODEGEN_REVISION}-\{layout}"
 }
 
 ///|

@@ -72,18 +72,12 @@ pub(all) enum NativeLayoutField {
   CallableRegistry = 68
   RegistryParents = 69
   RegistryTypeCount = 70
-  HeapOffsetIds = 71
-  HeaderFlags = 72
-  HeaderReserved = 73
-  HeaderSize = 74
-  HeapOffsetViewIds = 75
-  OffsetStructBindings = 76
-  RegistryFunctionOrigin = 77
-  RegistryDirectSpan = 78
-  RegistryFunctionPositions = 79
-  RegistryFunctionPointers = 80
-  NovaCells = 81
-  NovaTargets = 82
+  RegistryFunctionOrigin = 71
+  RegistryDirectSpan = 72
+  RegistryFunctionPositions = 73
+  RegistryFunctionPointers = 74
+  NovaCells = 75
+  NovaTargets = 76
 }
 
 ///|
@@ -160,18 +154,12 @@ pub fn NativeLayoutField::offset(self : NativeLayoutField) -> Int32 {
     CallableRegistry => -80
     RegistryParents => 0
     RegistryTypeCount => 24
-    HeapOffsetIds => 1240
-    HeaderFlags => 1
-    HeaderReserved => 8
-    HeaderSize => 16
-    HeapOffsetViewIds => 1248
-    OffsetStructBindings => -256
     RegistryFunctionOrigin => 88
     RegistryDirectSpan => 104
     RegistryFunctionPositions => 96
     RegistryFunctionPointers => 40
-    NovaCells => -272
-    NovaTargets => -264
+    NovaCells => -264
+    NovaTargets => -256
   }
 }
 
@@ -180,10 +168,8 @@ pub fn NativeLayoutField::offset(self : NativeLayoutField) -> Int32 {
 pub(all) enum PollLayoutField {
   Execution = 0
   Controls = 1
-  Callback = 2
-  Budget = 3
-  FrameHead = 4
-  PollBudget = 5
+  FrameHead = 2
+  PollBudget = 3
 }
 
 ///|
@@ -191,8 +177,6 @@ pub fn PollLayoutField::offset(self : PollLayoutField) -> Int32 {
   match self {
     Execution => -232
     Controls => 64
-    Callback => 0
-    Budget => 16
     FrameHead => 104
     PollBudget => -248
   }
@@ -274,12 +258,6 @@ pub fn codegen_layout() -> Bytes {
     CallableRegistry,
     RegistryParents,
     RegistryTypeCount,
-    HeapOffsetIds,
-    HeaderFlags,
-    HeaderReserved,
-    HeaderSize,
-    HeapOffsetViewIds,
-    OffsetStructBindings,
     RegistryFunctionOrigin,
     RegistryDirectSpan,
     RegistryFunctionPositions,
@@ -290,8 +268,6 @@ pub fn codegen_layout() -> Bytes {
   let polls : Array[PollLayoutField] = [
     Execution,
     Controls,
-    Callback,
-    Budget,
     FrameHead,
     PollBudget,
   ]
@@ -307,10 +283,9 @@ pub fn codegen_layout() -> Bytes {
   for field in polls {
     word(field.offset())
   }
-  // GC binding size and fields, struct view stride, frame size and fields.
-  for value in [16, 0, 8, 32, 32, 0, 8, 16, 24, 28] {
+  // Struct view stride, frame size and fields.
+  for value in [32, 32, 0, 8, 16, 24, 28] {
     word(value)
   }
-  word(NativeLayoutField::OffsetStructBindings.offset())
   Bytes::from_array(bytes)
 }

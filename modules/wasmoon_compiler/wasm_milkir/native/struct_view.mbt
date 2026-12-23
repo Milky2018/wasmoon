@@ -9,8 +9,6 @@
 pub(all) struct StructViewLayout {
   type_ids_offset : Int32
   type_count_offset : Int32
-  allocation_control : Int32
-  control_enabled : Int32
   struct_views : Int32
   view_reference : Int32
   view_identity : Int32
@@ -108,17 +106,6 @@ fn checked_cached_struct_view(
       [Ptr64],
     )[0]
   view_guard_nonzero(context, heap, slow)
-  if !environment.ordinary_view_publication {
-    let control = heap_load(context, heap, layout.allocation_control, Ptr64)
-    view_guard_nonzero(context, control, slow)
-    view_guard_immediate(
-      context,
-      NotEqual,
-      heap_load(context, control, layout.control_enabled, I32),
-      0UL,
-      slow,
-    )
-  }
   let ref_pointer = context.emit(GcRefAddress, context.operands(), [Ptr64])[0]
   view_guard_nonzero(context, ref_pointer, slow)
   let word = context.emit(Convert(Bitcast(Ptr64, I64)), [ref_pointer], [I64])[0]

@@ -467,34 +467,6 @@ void ctx_set_globals_internal(jit_context_t *ctx, int64_t *globals) {
 
 // ============ GC Heap Support ============
 
-void ctx_clear_gc_offset_struct_bindings(jit_context_t *ctx) {
-    jit_runtime_state_t *state = ctx_runtime(ctx);
-    free(state->gc_offset_struct_bindings);
-    state->gc_offset_struct_bindings = NULL;
-}
-
-static void rebuild_gc_offset_struct_bindings(jit_context_t *ctx, GcHeap *heap) {
-    jit_runtime_state_t *state = ctx_runtime(ctx);
-    ctx_clear_gc_offset_struct_bindings(ctx);
-    if (!heap || !heap->offset_view_ids || !state->gc_offset_struct_bindings_enabled ||
-        !state->callable_local_types) return;
-
-    size_t count = state->callable_local_type_count;
-    gc_offset_struct_binding_t *bindings = NULL;
-    for (size_t i = 0; i < count; i++) {
-        int32_t identity = state->callable_local_types[i];
-        const GcTypeLayout *layout = gc_heap_layout(heap, identity);
-        if (!layout || layout->kind != GC_KIND_STRUCT) continue;
-        if (!bindings) {
-            bindings = wasmoon_native_calloc(count, sizeof(*bindings));
-            if (!bindings) return;
-        }
-        bindings[i].header = ((uint64_t)(identity + 1) << 32) | (uint32_t)layout->count;
-        bindings[i].prefix_shape = layout->prefix_shape;
-    }
-    state->gc_offset_struct_bindings = bindings;
-}
-
 void ctx_set_gc_heap_internal(jit_context_t *ctx, GcHeap *heap) {
     if (!ctx) return;
 
@@ -503,7 +475,6 @@ void ctx_set_gc_heap_internal(jit_context_t *ctx, GcHeap *heap) {
         if (heap) moonbit_incref(heap);
         GcHeap *old = ctx_gc_heap(ctx);
         ctx_set_gc_heap(ctx, heap);
-        rebuild_gc_offset_struct_bindings(ctx, heap);
         if (old) moonbit_decref(old);
     }
     if (heap) {
@@ -1064,12 +1035,6 @@ static const int32_t native_layout_fields[] = {
     (int32_t)offsetof(jit_runtime_state_t, callable_registry) - (int32_t)offsetof(jit_context_owner_t, abi),
     offsetof(jit_callable_registry_t, parents),
     offsetof(jit_callable_registry_t, type_count),
-    offsetof(GcHeap, offset_ids),
-    offsetof(GcHeader, flags),
-    offsetof(GcHeader, reserved),
-    sizeof(GcHeader),
-    offsetof(GcHeap, offset_view_ids),
-    (int32_t)offsetof(jit_runtime_state_t, gc_offset_struct_bindings) - (int32_t)offsetof(jit_context_owner_t, abi),
     offsetof(jit_callable_registry_t, function_origin),
     offsetof(jit_callable_registry_t, direct_span),
     offsetof(jit_callable_registry_t, function_positions),
@@ -1097,7 +1062,7 @@ MOONBIT_FFI_EXPORT int32_t wasmoon_jit_bind_nova(
 
 MOONBIT_FFI_EXPORT void wasmoon_jit_bind_callable_registry(
     void *managed_context, void *registry,
-    int32_t *local_types, int32_t *tags, int32_t *functions, int32_t snapshot_locals
+    int32_t *local_types, int32_t *tags, int32_t *functions
 ) {
     jit_context_t *ctx = (jit_context_t *)(uintptr_t)wasmoon_jit_context_ptr(managed_context);
     if (!ctx) return;
@@ -1124,8 +1089,6 @@ MOONBIT_FFI_EXPORT void wasmoon_jit_bind_callable_registry(
     state->callable_tag_count = tag_count;
     state->callable_functions = function_map;
     state->callable_function_count = function_count;
-    state->gc_offset_struct_bindings_enabled = snapshot_locals;
-    rebuild_gc_offset_struct_bindings(ctx, ctx_gc_heap(ctx));
 }
 
 // The MoonBit owner prepares typed arrays. Native helpers only retain/read them.
@@ -1185,8 +1148,6 @@ MOONBIT_FFI_EXPORT void wasmoon_jit_bind_gc_function_addresses(
 static const int32_t poll_layout_fields[] = {
     (int32_t)offsetof(jit_runtime_state_t, execution) - (int32_t)sizeof(jit_runtime_state_t),
     (int32_t)offsetof(jit_execution_state_t, poll_controls),
-    (int32_t)offsetof(jit_invocation_controls_t, cancellation_callback),
-    (int32_t)offsetof(jit_invocation_controls_t, scheduling_budget),
     (int32_t)offsetof(jit_execution_state_t, gc_function_frame_head),
     (int32_t)offsetof(jit_runtime_state_t, poll_budget) - (int32_t)sizeof(jit_runtime_state_t)
 };
@@ -1194,12 +1155,10 @@ static const int32_t poll_layout_fields[] = {
 // Supported JIT targets are little-endian. Tests compare these bytes with the portable compiler ABI.
 MOONBIT_FFI_EXPORT moonbit_bytes_t wasmoon_codegen_layout(void) {
     static const int32_t inline_layout[] = {
-        sizeof(gc_offset_struct_binding_t), offsetof(gc_offset_struct_binding_t, header),
-        offsetof(gc_offset_struct_binding_t, prefix_shape), sizeof(GcStructViewCache),
+        sizeof(GcStructViewCache),
         sizeof(wasmoon_gc_function_frame_t), offsetof(wasmoon_gc_function_frame_t, prev),
         offsetof(wasmoon_gc_function_frame_t, roots), offsetof(wasmoon_gc_function_frame_t, mask),
-        offsetof(wasmoon_gc_function_frame_t, slot_count), offsetof(wasmoon_gc_function_frame_t, reserved),
-        (int32_t)offsetof(jit_runtime_state_t, gc_offset_struct_bindings) - (int32_t)sizeof(jit_runtime_state_t)
+        offsetof(wasmoon_gc_function_frame_t, slot_count), offsetof(wasmoon_gc_function_frame_t, reserved)
     };
     size_t prefix = sizeof(native_layout_fields) + sizeof(poll_layout_fields);
     moonbit_bytes_t bytes = moonbit_make_bytes((int32_t)(prefix + sizeof(inline_layout)), 0);

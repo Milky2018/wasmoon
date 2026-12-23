@@ -24,7 +24,6 @@ import {
   "Milky2018/wasm_component/wit",
   "Milky2018/wasmoon/wit_binding",
   "moonbitlang/core/async",
-  "moonbitlang/core/env",
   "moonbitlang/core/async/fs",
 } for "test"
 

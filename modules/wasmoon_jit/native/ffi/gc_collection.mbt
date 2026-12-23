@@ -118,10 +118,7 @@ extern "c" fn CollectionRequest::reset_auxiliary_marks(
 ) -> Unit = "wasmoon_gc_collection_reset_auxiliary_marks"
 
 ///|
-extern "c" fn CollectionRequest::sweep(
-  self : CollectionRequest,
-  trim_tail : Bool,
-) -> Int32 = "wasmoon_gc_collection_sweep"
+extern "c" fn CollectionRequest::sweep(self : CollectionRequest) -> Int32 = "wasmoon_gc_collection_sweep"
 
 ///|
 extern "c" fn CollectionRequest::live_bytes(self : CollectionRequest) -> Int64 = "wasmoon_gc_collection_live_bytes"
@@ -242,7 +239,7 @@ fn trace_and_reclaim(
     request.rollback()
     1
   } else {
-    request.sweep(!use_nursery)
+    request.sweep()
   }
   // Publish only after successful reclamation, including rollback to zero.
   // The completion visitor must see the allowance for the new live set.
