@@ -249,18 +249,6 @@ pub fn IntComparison::not_equal(Self, Self) -> Bool
 pub fn IntComparison::to_repr(Self) -> @debug.Repr
 
 #derive(Eq, Hash, @debug.Debug)
-pub(all) enum IntOverflowOp {
-  Add(@native_types.Signedness)
-  Sub(@native_types.Signedness)
-  Mul(@native_types.Signedness)
-}
-pub fn IntOverflowOp::equal(Self, Self) -> Bool
-pub fn IntOverflowOp::hash(Self) -> Int32
-pub fn IntOverflowOp::hash_combine(Self, Hasher) -> Unit
-pub fn IntOverflowOp::not_equal(Self, Self) -> Bool
-pub fn IntOverflowOp::to_repr(Self) -> @debug.Repr
-
-#derive(Eq, Hash, @debug.Debug)
 pub(all) enum IntUnaryOp {
   Not
   Neg
@@ -300,14 +288,10 @@ pub(all) enum Operation {
   V128Const(UInt64, UInt64)
   NullPtr
   NullGcRef
-  CodeAddress(@native_types.CodeSymbol)
-  ExternalAddress(@native_types.ExternalSymbol)
-  DataAddress(@native_types.DataSymbol)
   EnvironmentField(@native_types.EnvironmentField, @native_types.EnvironmentFieldStability)
   StackAddress(@native_types.StackObject)
   Copy
   Select
-  SpectreGuard
   GcRefAddress
   GcRefFromBits
   PointerOffset
@@ -329,7 +313,6 @@ pub(all) enum Operation {
   IntHighMultiply(@native_types.Signedness)
   IntWideMultiply(@native_types.Signedness)
   IntAndNot
-  IntWithOverflow(IntOverflowOp)
   IntCompareSelect(IntComparison)
   IntCompareSelectImmediate(IntComparison, UInt64)
   IntBitTestSelect(Bool)
@@ -359,7 +342,6 @@ pub(all) enum Operation {
   VectorLoad(VectorLoadSpec)
   VectorStoreLane(VectorStoreLaneSpec)
   Call(@native_types.NativeCall)
-  Safepoint(@native_types.SafepointKind)
 }
 pub fn Operation::copy(Self) -> Self
 pub fn Operation::equal(Self, Self) -> Bool

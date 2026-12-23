@@ -331,7 +331,7 @@ fn BundleSpanRuns::merge_from(
 
 ///|
 fn try_merge_bundle_edge(
-  union_find : @unionfind.UnionFind,
+  union_find : UnionFind,
   by_id : FixedArray[LiveRange?],
   edge : (Int32, Int32),
   fixed_reg_cache : Array[PhysicalReg?],
@@ -410,7 +410,7 @@ fn build_production_bundle_plan_from_range_edges(
   verify~ : Bool = true,
 ) -> ProductionBundlePlan raise VerifyError {
   let count = ranges.length()
-  let union_find = @unionfind.UnionFind(count)
+  let union_find = UnionFind(count)
   if !edges.is_empty() {
     let by_id : FixedArray[LiveRange?] = FixedArray::make(count, None)
     for range in ranges.ranges {

@@ -416,7 +416,7 @@ MilkIR focuses on target-independent SSA construction, verification, control-flo
 | Compiler stage | Package |
 | --- | --- |
 | SSA construction, verification, CFGs, and optimization | `Milky2018/milkir` and `Milky2018/milkir/optimize` |
-| Direct native target lowering and end-to-end compilation | `Milky2018/milkir/native` and `Milky2018/milkir/backend` |
+| Direct native target lowering | `Milky2018/milkir/native` |
 | Target VCode instruction selection, register allocation, and unlinked code objects | `Milky2018/milkir/{vcode,vcode_regalloc,x64,aarch64,code_object}` |
 | Hardware ISA assemblers, ABI definitions, and relocation linkers | `Milky2018/aarch64_target` and `Milky2018/x64_target` |
 | Optional WebAssembly dialect and frontend | `Milky2018/wasmoon_compiler/wasm_milkir` |

@@ -72,6 +72,47 @@ pub fn[Inst, Buffer, Frame, E : Error] emit_incoming_values(
 }
 
 ///|
+/// Emit instruction-level allocation edits in their verified sequential order.
+/// Unlike block-edge transfers, `Before` and `After` edits are already
+/// linearized by the register allocator using `SpillEdit` scratch registers.
+pub fn[Inst, Buffer, Frame, E : Error] emit_instruction_edits(
+  function : Function[Inst],
+  edits : ArrayView[Edit],
+  buffer : Buffer,
+  frame : Frame,
+  slot_offset : (Frame, StackSlot) -> Int32?,
+  move_register : (Buffer, ValueType, PhysicalReg, PhysicalReg) -> Unit,
+  access_stack : (Buffer, Bool, ValueType, PhysicalReg, Int32) -> Unit raise E,
+  unresolved_stack_move : E,
+) -> Unit raise E {
+  for edit in edits {
+    match edit.kind {
+      Move(value~, from~, to~) =>
+        if from != to {
+          move_register(buffer, function.value_type(value).unwrap(), to, from)
+        }
+      Reload(value~, slot~, reg~) =>
+        access_stack(
+          buffer,
+          true,
+          function.value_type(value).unwrap(),
+          reg,
+          slot_offset(frame, slot).unwrap(),
+        )
+      Spill(value~, reg~, slot~) =>
+        access_stack(
+          buffer,
+          false,
+          function.value_type(value).unwrap(),
+          reg,
+          slot_offset(frame, slot).unwrap(),
+        )
+      EdgeMove(..) => raise unresolved_stack_move
+    }
+  }
+}
+
+///|
 /// Apply resolved physical moves using the target's register and frame
 /// instructions. Parallel moves reach this stage in dependency order.
 pub fn[Buffer, Frame, E : Error] emit_resolved_moves(

@@ -67,20 +67,6 @@ pub extend FloatTrapCondition with Debug::{to_repr}
 pub extend FloatTrapCondition with Eq::{not_equal, equal}
 
 ///|
-#derive(Eq, Debug)
-pub(all) enum SymbolicAddress {
-  Code(@native.CodeSymbol)
-  External(@native.ExternalSymbol)
-  Data(@native.DataSymbol)
-}
-
-///|
-pub extend SymbolicAddress with Debug::{to_repr}
-
-///|
-pub extend SymbolicAddress with Eq::{not_equal, equal}
-
-///|
 /// A function-local stack object before target frame placement.
 #derive(Eq, Debug)
 pub struct SizedStackObject {

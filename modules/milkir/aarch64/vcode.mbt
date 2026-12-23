@@ -57,9 +57,6 @@ pub type AArch64FloatCondition = @lowering.FloatComparison
 pub type AArch64FloatTrapCondition = @vcode.FloatTrapCondition
 
 ///|
-pub type AArch64Address = @vcode.SymbolicAddress
-
-///|
 #derive(Eq, Debug)
 pub(all) enum AArch64Conversion {
   WrapI64ToI32
@@ -89,13 +86,11 @@ pub(all) enum AArch64Inst {
   LoadConstant(GprWidth, UInt64)
   LoadVectorConstant(UInt64, UInt64)
   LoadNull(@native.ValueType)
-  LoadAddress(AArch64Address)
   StackAddress(AArch64StackObject)
   LoadFloatConstant(@native.ValueType, UInt64)
   Move(@native.ValueType)
   CarrierMove(@native.ValueType, @native.ValueType)
   Select(@native.ValueType)
-  SpectreGuard
   VectorSelect
   VectorSplat(@lowering.VectorLane)
   VectorExtractLane(@lowering.VectorLane, Int32, @native.Signedness?)
@@ -130,7 +125,6 @@ pub(all) enum AArch64Inst {
   IntExtractBits(GprWidth, Int32, Int32)
   PopulationCount(GprWidth)
   IntHighMultiply(GprWidth, @native.Signedness)
-  IntWithOverflow(GprWidth, @lowering.IntOverflowOp)
   IntRemainder(GprWidth, @native.Signedness)
   TrapIfZero(GprWidth)
   TrapIfSignedDivOverflow(GprWidth)
@@ -182,7 +176,6 @@ pub(all) enum AArch64Inst {
   AtomicRmw(@native.AccessWidth, @native.ValueType, @lowering.AtomicRmwOp)
   AtomicCompareExchange(@native.AccessWidth, @native.ValueType)
   AtomicFence
-  SafepointMarker
   PlatformCall(@native.ExternalSymbol, @native.Signature)
   // Rootless unary platform call that preserves live volatile registers locally.
   PreserveLiveCall(@native.ExternalSymbol)
@@ -323,7 +316,6 @@ fn verify_target_vcode(
         check.load_constant(integer_type(width), bits)
       LoadVectorConstant(_, _) => check.shape([], [V128])
       LoadNull(ty) => check.load_null(ty)
-      LoadAddress(_) => check.shape([], [Ptr64])
       StackAddress(object) => check.stack_address(object.is_valid())
       LoadFloatConstant(ty, bits) => check.load_float_constant(ty, bits)
       OutgoingReg(ty, reg) => check.outgoing_reg(ty, reg)
@@ -332,7 +324,6 @@ fn verify_target_vcode(
       Move(ty) => check.shape([ty], [ty])
       CarrierMove(from, to) => check.carrier_move(from, to)
       Select(ty) => check.scalar_select(ty)
-      SpectreGuard => check.shape([I32, Ptr64, Ptr64], [Ptr64])
       VectorSelect => check.shape([I32, V128, V128], [V128])
       VectorSplat(lane) => check.shape([lane.scalar_type()], [V128])
       VectorExtractLane(lane, index, extension) =>
@@ -449,11 +440,6 @@ fn verify_target_vcode(
         }
         check.shape([ty, ty], [ty])
       }
-      IntWithOverflow(width, _) =>
-        check.shape([integer_type(width), integer_type(width)], [
-          integer_type(width),
-          I32,
-        ])
       TrapIfZero(width) => check.trap_if_zero(integer_type(width))
       TrapIfSignedDivOverflow(width) =>
         check.trap_if_signed_div_overflow(integer_type(width))
@@ -598,7 +584,6 @@ fn verify_target_vcode(
       AtomicCompareExchange(width, ty) =>
         check.atomic_compare_exchange(width, ty, target="AArch64")
       AtomicFence => check.shape([], [])
-      SafepointMarker => check.safepoint_marker()
       PlatformCall(_, signature) | ReturnsTwicePlatformCall(_, signature) =>
         check.platform_call(
           signature, platform_call_layout, is_allocatable, platform_call_clobbers,

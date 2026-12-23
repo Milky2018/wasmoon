@@ -421,23 +421,6 @@ pub fn[Inst] TargetInstructionVerifier::reference_compare(
 }
 
 ///|
-pub fn[Inst] TargetInstructionVerifier::safepoint_marker(
-  self : TargetInstructionVerifier[Inst],
-) -> Unit raise TargetVCodeVerifyError {
-  if self.function
-    .instruction_annotations(self.instruction)
-    .unwrap()
-    .safepoint()
-    is None {
-    raise InvalidInstruction(
-      instruction=self.instruction,
-      message="safepoint marker requires safepoint metadata",
-    )
-  }
-  self.shape([], [])
-}
-
-///|
 pub fn[Inst] TargetInstructionVerifier::trap(
   self : TargetInstructionVerifier[Inst],
   reason : @native.TrapReason,

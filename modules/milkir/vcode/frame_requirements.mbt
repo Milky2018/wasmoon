@@ -173,32 +173,9 @@ pub fn[Inst] requires_emergency_move_area(
   int_scratch : PhysicalReg,
   fp_scratch : PhysicalReg,
 ) -> Bool raise MoveResolveError {
-  fn instruction_edits_require_emergency(
-    instruction : Instruction,
-    placement : PointPlacement,
-  ) -> Bool raise MoveResolveError {
-    let edits = allocation.edits_at(instruction, placement)
-    !edits.is_empty() &&
-    plan_parallel_moves(
-      parallel_moves_for_edits(function, edits),
-      int_scratch,
-      fp_scratch,
-    ).requires_emergency
-  }
+  ignore(is_abi_materialization)
   for block in function.layout() {
-    for instruction in function.block_body_view(block) {
-      if !is_abi_materialization(function.instructions[instruction.id].inst) {
-        if instruction_edits_require_emergency(instruction, Before) ||
-          instruction_edits_require_emergency(instruction, After) {
-          return true
-        }
-      }
-    }
     let terminator = function.block_terminator(block).unwrap()
-    if instruction_edits_require_emergency(terminator, Before) ||
-      instruction_edits_require_emergency(terminator, After) {
-      return true
-    }
     for successor_index in 0..<function.instruction_successor_count(terminator) {
       let edits = allocation.edge_edits_at(block, successor_index)
       if !edits.is_empty() &&
