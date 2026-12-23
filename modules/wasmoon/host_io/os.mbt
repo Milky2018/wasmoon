@@ -1,84 +1,171 @@
 ///|
-pub using @host_io {type NativeResolverHandle}
+/// Platform OS operations over the native host backend.
 
 ///|
-using @host_io {
-  c_open,
-  c_open_parent_beneath,
-  c_openat_beneath,
-  c_dup,
-  c_close,
-  c_read,
-  c_write,
-  c_pread,
-  c_pwrite,
-  c_lseek,
-  c_get_error_message,
-  c_get_errno,
-  c_set_errno_invalid_argument,
-  c_set_errno_illegal_byte_sequence,
-  c_isatty,
-  c_errno_to_wasi,
-  c_o_rdonly,
-  c_o_wronly,
-  c_o_rdwr,
-  c_o_creat,
-  c_o_trunc,
-  c_o_append,
-  c_o_excl,
-  c_o_nonblock,
-  c_o_directory,
-  c_o_nofollow,
-  c_mkdir,
-  c_mkdirat,
-  c_readdir_fd,
-  c_putchar,
-  c_fsync,
-  c_fdatasync,
-  c_unlinkat,
-  c_renameat,
-  c_fstat,
-  c_fstatat,
-  c_ftruncate,
-  c_futimens,
-  c_utimensat,
-  c_fcntl_setfl,
-  c_fcntl_getfl,
-  c_dup2,
-  c_symlinkat,
-  c_readlinkat,
-  c_linkat,
-  c_nanosleep,
-  c_clock_gettime_monotonic,
-  c_clock_gettime_realtime,
-  c_clock_getres_monotonic,
-  c_clock_getres_realtime,
-  c_poll,
-  c_socket_bytes_available,
-  c_socket_create,
-  c_socket_bind,
-  c_socket_connect,
-  c_socket_disconnect,
-  c_socket_recv_from,
-  c_socket_send_to,
-  c_socket_listen,
-  c_socket_error,
-  c_socket_address_get,
-  c_socket_option_get,
-  c_socket_option_set,
-  c_resolver_start,
-  c_resolver_next,
-  c_resolver_drop,
-  c_shutdown,
-  c_accept,
-  c_getrandom,
-  c_fstat_beneath,
-  c_utimens_beneath,
+/// WASI Error codes (errno)
+/// Reference: https://github.com/WebAssembly/WASI/blob/main/legacy/preview1/docs.md#-errno-variant
+pub(all) enum Errno {
+  Success // 0
+  TooBig // 1
+  Acces // 2
+  AddrInUse // 3
+  AddrNotAvail // 4
+  AfNoSupport // 5
+  Again // 6
+  Already // 7
+  Badf // 8
+  BadMsg // 9
+  Busy // 10
+  Canceled // 11
+  Child // 12
+  ConnAborted // 13
+  ConnRefused // 14
+  ConnReset // 15
+  Deadlk // 16
+  DestAddrReq // 17
+  Dom // 18
+  DQuot // 19
+  Exist // 20
+  Fault // 21
+  FBig // 22
+  HostUnreach // 23
+  IdRm // 24
+  IlSeq // 25
+  InProgress // 26
+  Intr // 27
+  Inval // 28
+  IO // 29
+  IsConn // 30
+  IsDir // 31
+  Loop // 32
+  MFile // 33
+  MLink // 34
+  MsgSize // 35
+  MultiHop // 36
+  NameTooLong // 37
+  NetDown // 38
+  NetReset // 39
+  NetUnreach // 40
+  NFile // 41
+  NoBufS // 42
+  NoDev // 43
+  NoEnt // 44
+  NoExec // 45
+  NoLck // 46
+  NoLink // 47
+  NoMem // 48
+  NoMsg // 49
+  NoProtoOpt // 50
+  NoSpc // 51
+  NoSys // 52
+  NotConn // 53
+  NotDir // 54
+  NotEmpty // 55
+  NotRecoverable // 56
+  NotSock // 57
+  NotSup // 58
+  NoTTY // 59
+  NxIO // 60
+  Overflow // 61
+  OwnerDead // 62
+  Perm // 63
+  Pipe // 64
+  Proto // 65
+  ProtoNoSupport // 66
+  Prototype // 67
+  Range // 68
+  ROFS // 69
+  SPipe // 70
+  SRch // 71
+  Stale // 72
+  TimedOut // 73
+  TxtBsy // 74
+  XDev // 75
+  NotCapable // 76
 }
 
 ///|
-/// WASI adapters over the shared native host backend.
-/// Guest memory and string conversion remain in this package.
+pub fn Errno::to_i32(self : Errno) -> Int32 {
+  match self {
+    Success => 0
+    TooBig => 1
+    Acces => 2
+    AddrInUse => 3
+    AddrNotAvail => 4
+    AfNoSupport => 5
+    Again => 6
+    Already => 7
+    Badf => 8
+    BadMsg => 9
+    Busy => 10
+    Canceled => 11
+    Child => 12
+    ConnAborted => 13
+    ConnRefused => 14
+    ConnReset => 15
+    Deadlk => 16
+    DestAddrReq => 17
+    Dom => 18
+    DQuot => 19
+    Exist => 20
+    Fault => 21
+    FBig => 22
+    HostUnreach => 23
+    IdRm => 24
+    IlSeq => 25
+    InProgress => 26
+    Intr => 27
+    Inval => 28
+    IO => 29
+    IsConn => 30
+    IsDir => 31
+    Loop => 32
+    MFile => 33
+    MLink => 34
+    MsgSize => 35
+    MultiHop => 36
+    NameTooLong => 37
+    NetDown => 38
+    NetReset => 39
+    NetUnreach => 40
+    NFile => 41
+    NoBufS => 42
+    NoDev => 43
+    NoEnt => 44
+    NoExec => 45
+    NoLck => 46
+    NoLink => 47
+    NoMem => 48
+    NoMsg => 49
+    NoProtoOpt => 50
+    NoSpc => 51
+    NoSys => 52
+    NotConn => 53
+    NotDir => 54
+    NotEmpty => 55
+    NotRecoverable => 56
+    NotSock => 57
+    NotSup => 58
+    NoTTY => 59
+    NxIO => 60
+    Overflow => 61
+    OwnerDead => 62
+    Perm => 63
+    Pipe => 64
+    Proto => 65
+    ProtoNoSupport => 66
+    Prototype => 67
+    Range => 68
+    ROFS => 69
+    SPipe => 70
+    SRch => 71
+    Stale => 72
+    TimedOut => 73
+    TxtBsy => 74
+    XDev => 75
+    NotCapable => 76
+  }
+}
 
 ///|
 /// File open flags
@@ -412,7 +499,7 @@ pub fn native_readdir_fd(fd : Int32) -> Array[(String, Int32)]? {
 
 ///|
 /// Convert a MoonBit string to a null-terminated C string (UTF-8)
-fn string_to_cstring(s : String) -> FixedArray[Byte]? {
+pub fn string_to_cstring(s : String) -> FixedArray[Byte]? {
   let encoded = @utf8.encode(s)
   for byte in encoded {
     if byte == b'\x00' {
@@ -651,7 +738,7 @@ pub fn native_readlinkat(
 
 ///|
 // WASI readlink returns bytes and may truncate inside a UTF-8 sequence.
-fn native_readlinkat_bytes(
+pub fn native_readlinkat_bytes(
   dirfd : Int32,
   path : String,
   bufsize : Int32,
@@ -762,7 +849,7 @@ pub fn native_poll(
 }
 
 ///|
-fn native_socket_bytes_available(fd : Int32) -> Int64? {
+pub fn native_socket_bytes_available(fd : Int32) -> Int64? {
   let available = c_socket_bytes_available(fd)
   if available < 0L {
     None

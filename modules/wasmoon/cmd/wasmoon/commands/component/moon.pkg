@@ -15,7 +15,7 @@ import {
 import {
   "moonbitlang/core/async",
   "Milky2018/wasm_component/text" @component_text,
-  "Milky2018/wasmoon/wasi",
+  "Milky2018/wasmoon/host_io",
   "Milky2018/wasmoon/host_io/test_support/fs" @test_fs,
 } for "wbtest"
 

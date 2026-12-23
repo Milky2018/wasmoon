@@ -43,7 +43,7 @@ fn secure_random_bytes(
   len : Int32,
 ) -> FixedArray[Byte] raise @runtime_impl.ComponentRuntimeError {
   let bytes = FixedArray::make(len, b'\x00')
-  if !@wasi.native_getrandom(bytes, len) {
+  if !@host_io.native_getrandom(bytes, len) {
     raise HostCallError("operating-system random provider failed")
   }
   bytes
@@ -204,7 +204,7 @@ fn add_wall_clock_interface(
   }
   builder.add_func("now", contract("now"), (args, _table) => {
     empty_args(args)
-    let now = @wasi.native_clock_gettime_realtime()
+    let now = @host_io.native_clock_gettime_realtime()
     if now < 0L {
       raise HostCallError("wall clock is unavailable")
     }
@@ -224,7 +224,7 @@ fn add_wall_clock_interface(
     _table,
   ) => {
     empty_args(args)
-    guard @wasi.native_clock_getres_realtime() is Some(resolution) else {
+    guard @host_io.native_clock_getres_realtime() is Some(resolution) else {
       raise HostCallError("wall clock resolution is unavailable")
     }
     if preview3 {

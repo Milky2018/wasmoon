@@ -282,18 +282,18 @@ async test "component command passes inherited stdin to Preview 3 streams" {
     error => return fail(error.to_string())
   }
   defer (@fs.remove(path) catch { _ => () })
-  guard @wasi.native_open(path, [ReadOnly], 0) is Some(input_fd) else {
+  guard @host_io.native_open(path, [ReadOnly], 0) is Some(input_fd) else {
     return fail("could not open inherited stdin fixture")
   }
-  defer @wasi.native_close(input_fd) |> ignore
-  guard @wasi.native_dup(0) is Some(saved_stdin) else {
+  defer @host_io.native_close(input_fd) |> ignore
+  guard @host_io.native_dup(0) is Some(saved_stdin) else {
     return fail("could not preserve stdin")
   }
-  defer @wasi.native_close(saved_stdin) |> ignore
-  guard @wasi.native_dup2(input_fd, 0) else {
+  defer @host_io.native_close(saved_stdin) |> ignore
+  guard @host_io.native_dup2(input_fd, 0) else {
     return fail("could not redirect stdin")
   }
-  defer @wasi.native_dup2(saved_stdin, 0) |> ignore
+  defer @host_io.native_dup2(saved_stdin, 0) |> ignore
   let evidence = component_jit_evidence_for_test()
   let status = run_wasi_component_command_with_evidence(
     "testsuite/fixtures/wasi-command-async-stdin.component.wasm",
@@ -319,12 +319,12 @@ async test "component command passes inherited stdin to Preview 3 streams" {
 
 ///|
 async test "component command returns Preview 3 stdin errors through the future" {
-  guard @wasi.native_dup(0) is Some(saved_stdin) else {
+  guard @host_io.native_dup(0) is Some(saved_stdin) else {
     return fail("could not preserve stdin")
   }
-  defer @wasi.native_close(saved_stdin) |> ignore
-  guard @wasi.native_close(0) else { return fail("could not close stdin") }
-  defer @wasi.native_dup2(saved_stdin, 0) |> ignore
+  defer @host_io.native_close(saved_stdin) |> ignore
+  guard @host_io.native_close(0) else { return fail("could not close stdin") }
+  defer @host_io.native_dup2(saved_stdin, 0) |> ignore
   let status = run_wasi_component_command(
     "testsuite/fixtures/wasi-command-async-stdin.component.wasm",
     [],

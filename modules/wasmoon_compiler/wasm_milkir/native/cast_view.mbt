@@ -36,7 +36,7 @@ fn adjacent_cast_views(
 /// On a miss the original cast executes here, so its trap retains its own
 /// source location. The following projection performs its own checked miss.
 fn lower_cast_with_view(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   environment : Environment,
   type_index : Int32,
   shape : UInt64,
@@ -70,7 +70,7 @@ fn lower_cast_with_view(
 
 ///|
 fn lower_cast_view_use(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   environment : Environment,
   type_index : Int32,
   shape : UInt64,

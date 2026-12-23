@@ -46,7 +46,7 @@ fn Preview3StdinSource::new(
   state : InputStreamState,
   fd : Int32,
 ) -> Preview3StdinSource raise @runtime_impl.ComponentRuntimeError {
-  let stat = @wasi.native_fstat(fd)
+  let stat = @host_io.native_fstat(fd)
   let invalid = stat is None
   let always_ready = match stat {
     Some(stat) => stat.filetype == 4
@@ -130,7 +130,7 @@ fn Preview3StdinSource::pump(
     capacity
   }
   let buffer = FixedArray::make(count, b'\x00')
-  match @wasi.native_read(self.fd, buffer, count) {
+  match @host_io.native_read(self.fd, buffer, count) {
     Some(0) => self.complete(Variant(0, None), true)
     Some(read) => {
       self.buffered.clear()
@@ -139,8 +139,8 @@ fn Preview3StdinSource::pump(
         self.buffered.push(buffer[i])
       }
       let reached_regular_file_end = self.always_ready &&
-        @wasi.native_fstat(self.fd) is Some(stat) &&
-        @wasi.native_tell(self.fd) is Some(position) &&
+        @host_io.native_fstat(self.fd) is Some(stat) &&
+        @host_io.native_tell(self.fd) is Some(position) &&
         position >= 0L &&
         stat.size <= position.reinterpret_as_uint64()
       if reached_regular_file_end {
@@ -150,7 +150,7 @@ fn Preview3StdinSource::pump(
       }
     }
     None =>
-      if @wasi.native_last_errno_to_wasi() == 6 {
+      if @host_io.native_last_errno_to_wasi() == 6 {
         self.operation.val = Some(self.ctx.register_async_fd(self.fd, 0x01))
       } else {
         self.complete(Variant(1, Some(U32(0))), true)
@@ -250,9 +250,9 @@ fn preview3_output_write_once(
     None => if (state.write)(bytes) { remaining } else { -1 }
     Some(fd) => {
       let buffer = FixedArray::makei(remaining, fn(i) { bytes[offset + i] })
-      match @wasi.native_write(fd, buffer, remaining) {
+      match @host_io.native_write(fd, buffer, remaining) {
         Some(written) => written
-        None => if @wasi.native_last_errno_to_wasi() == 6 { 0 } else { -1 }
+        None => if @host_io.native_last_errno_to_wasi() == 6 { 0 } else { -1 }
       }
     }
   }

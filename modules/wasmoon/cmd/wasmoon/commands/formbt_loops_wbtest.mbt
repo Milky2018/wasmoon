@@ -90,7 +90,7 @@ test "counted checks require the same unmodified bound and a zero-based unit ste
     let m = @core_wat.parse(wat)
     let ctx = @wasm_frontend.translation_context_from_module(
       m,
-      @wasmoon.wasm_frontend_embedding_environment(
+      @compiler.wasm_frontend_embedding_environment(
         context_shape=@wasmoon_jit.context_shape(m),
       ),
     )

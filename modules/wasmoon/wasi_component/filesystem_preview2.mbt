@@ -47,7 +47,10 @@ fn filesystem_error() -> @runtime_impl.ComponentValue {
   Variant(
     1,
     Some(
-      Variant(filesystem_error_index(@wasi.native_last_errno_to_wasi()), None),
+      Variant(
+        filesystem_error_index(@host_io.native_last_errno_to_wasi()),
+        None,
+      ),
     ),
   )
 }
@@ -163,7 +166,9 @@ fn datetime_value(timestamp : UInt64) -> @runtime_impl.ComponentValue {
 }
 
 ///|
-fn descriptor_stat_value(stat : @wasi.FileStat) -> @runtime_impl.ComponentValue {
+fn descriptor_stat_value(
+  stat : @host_io.FileStat,
+) -> @runtime_impl.ComponentValue {
   Tuple([
     Variant(native_file_type_to_component(stat.filetype), None),
     U64(stat.nlink.reinterpret_as_int64()),
@@ -182,9 +187,9 @@ fn new_descriptor_resource(
   fd : Int32,
   flags : Int32,
 ) -> @runtime_impl.ComponentValue raise @runtime_impl.ComponentRuntimeError {
-  match @wasi.native_fstat(fd) {
+  match @host_io.native_fstat(fd) {
     None => {
-      @wasi.native_close(fd) |> ignore
+      @host_io.native_close(fd) |> ignore
       filesystem_error()
     }
     Some(stat) => {
@@ -227,7 +232,7 @@ fn add_descriptor_stream_methods(
       if offset < 0L {
         return [filesystem_error_code(30)]
       }
-      match @wasi.native_dup(state.fd) {
+      match @host_io.native_dup(state.fd) {
         None => [filesystem_error()]
         Some(fd) => {
           let rep = host.ctx.insert_resource(
@@ -269,7 +274,7 @@ fn add_descriptor_stream_methods(
     if offset < 0L {
       return [filesystem_error_code(30)]
     }
-    match @wasi.native_dup(state.fd) {
+    match @host_io.native_dup(state.fd) {
       None => [filesystem_error()]
       Some(fd) => {
         let rep = host.ctx.insert_resource(
@@ -351,7 +356,7 @@ fn add_descriptor_basic_methods(
     (args, table) => {
       let state = state_for(args, table)
       [
-        if @wasi.native_fdatasync(state.fd) {
+        if @host_io.native_fdatasync(state.fd) {
           filesystem_ok_void()
         } else {
           filesystem_error()
@@ -390,7 +395,7 @@ fn add_descriptor_basic_methods(
         [filesystem_error_code(30)]
       } else {
         [
-          if @wasi.native_ftruncate(state.fd, size) {
+          if @host_io.native_ftruncate(state.fd, size) {
             filesystem_ok_void()
           } else {
             filesystem_error()
@@ -413,14 +418,14 @@ fn add_descriptor_basic_methods(
         return [filesystem_error_code(30)]
       }
       let buffer = FixedArray::make(length.to_int(), b'\x00')
-      match @wasi.native_pread(state.fd, buffer, buffer.length(), offset) {
+      match @host_io.native_pread(state.fd, buffer, buffer.length(), offset) {
         None => [filesystem_error()]
         Some(count) => {
           let values : Array[@runtime_impl.ComponentValue] = []
           for i in 0..<count {
             values.push(U8(buffer[i].to_int()))
           }
-          let eof = match @wasi.native_fstat(state.fd) {
+          let eof = match @host_io.native_fstat(state.fd) {
             Some(stat) =>
               offset.reinterpret_as_uint64() + count.to_uint64() >= stat.size
             None => count == 0
@@ -444,7 +449,7 @@ fn add_descriptor_basic_methods(
       }
       let bytes = component_list_to_bytes(args[1])
       let buffer = FixedArray::makei(bytes.length(), fn(i) { bytes[i] })
-      match @wasi.native_pwrite(state.fd, buffer, buffer.length(), offset) {
+      match @host_io.native_pwrite(state.fd, buffer, buffer.length(), offset) {
         Some(count) => [filesystem_ok(U64(count.to_int64()))]
         None => [filesystem_error()]
       }
@@ -455,7 +460,7 @@ fn add_descriptor_basic_methods(
     preview2_func(interface, "[method]descriptor.sync"),
     (args, table) => {
       [
-        if @wasi.native_fsync(state_for(args, table).fd) {
+        if @host_io.native_fsync(state_for(args, table).fd) {
           filesystem_ok_void()
         } else {
           filesystem_error()
@@ -467,7 +472,7 @@ fn add_descriptor_basic_methods(
     "[method]descriptor.stat",
     preview2_func(interface, "[method]descriptor.stat"),
     (args, table) => {
-      match @wasi.native_fstat(state_for(args, table).fd) {
+      match @host_io.native_fstat(state_for(args, table).fd) {
         Some(stat) => [filesystem_ok(descriptor_stat_value(stat))]
         None => [filesystem_error()]
       }
@@ -483,7 +488,7 @@ fn add_descriptor_basic_methods(
         resource_rep(table, resource_handle_arg(args, 1), descriptor_type),
       )
       let same = match
-        (@wasi.native_fstat(left.fd), @wasi.native_fstat(right.fd)) {
+        (@host_io.native_fstat(left.fd), @host_io.native_fstat(right.fd)) {
         (Some(a), Some(b)) => a.dev == b.dev && a.ino == b.ino
         _ => false
       }
@@ -491,7 +496,7 @@ fn add_descriptor_basic_methods(
     },
   )
   fn metadata_hash(state : DescriptorState) -> @runtime_impl.ComponentValue {
-    match @wasi.native_fstat(state.fd) {
+    match @host_io.native_fstat(state.fd) {
       None => filesystem_error()
       Some(stat) => {
         let lower = stat.dev ^ stat.ino ^ stat.size
@@ -548,7 +553,7 @@ fn descriptor_set_times(
       parse_new_timestamp(modification, 0x04, 0x08),
     ) {
     (Some((atim, access_flags)), Some((mtim, modification_flags))) =>
-      if @wasi.native_futimens(
+      if @host_io.native_futimens(
           state.fd,
           atim,
           mtim,
@@ -561,7 +566,7 @@ fn descriptor_set_times(
     // WIT already validates the timestamp shape; conversion overflow is numeric.
     _ =>
       filesystem_error_code(
-        filesystem_error_index(@wasi.Errno::Overflow.to_i32()),
+        filesystem_error_index(@host_io.Errno::Overflow.to_i32()),
       )
   }
 }
@@ -605,7 +610,7 @@ fn add_descriptor_path_methods(
         return [filesystem_error_code(31)]
       }
       let success = with_capability_parent(state, path, (fd, leaf) => {
-        @wasi.native_mkdirat(fd, leaf, 0o755)
+        @host_io.native_mkdirat(fd, leaf, 0o755)
       }).unwrap_or(false)
       [filesystem_void_result(success)]
     },
@@ -660,7 +665,7 @@ fn add_descriptor_path_methods(
         _ =>
           [
             filesystem_error_code(
-              filesystem_error_index(@wasi.Errno::Overflow.to_i32()),
+              filesystem_error_index(@host_io.Errno::Overflow.to_i32()),
             ),
           ]
       }
@@ -692,7 +697,7 @@ fn add_descriptor_path_methods(
         None => [filesystem_error_code(31)]
         Some((parent, leaf)) =>
           match
-            @wasi.native_openat_beneath(
+            @host_io.native_openat_beneath(
               state.fd,
               parent,
               leaf,
@@ -721,7 +726,7 @@ fn add_descriptor_path_methods(
         return [filesystem_error_code(31)]
       }
       let target = with_capability_parent(state, path, (fd, leaf) => {
-        @wasi.native_readlinkat(fd, leaf, 65536)
+        @host_io.native_readlinkat(fd, leaf, 65536)
       }).bind(value => value)
       match target {
         Some(target) if target.has_prefix("/") => [filesystem_error_code(31)]
@@ -744,7 +749,7 @@ fn add_descriptor_path_methods(
       return [filesystem_error_code(31)]
     }
     let success = with_capability_parent(state, path, (fd, leaf) => {
-      @wasi.native_unlinkat(fd, leaf, flags)
+      @host_io.native_unlinkat(fd, leaf, flags)
     }).unwrap_or(false)
     [filesystem_void_result(success)]
   }
@@ -752,7 +757,7 @@ fn add_descriptor_path_methods(
   builder.add_func(
     "[method]descriptor.remove-directory-at",
     preview2_func(interface, "[method]descriptor.remove-directory-at"),
-    (args, table) => unlink_at(args, table, @wasi.AT_REMOVEDIR),
+    (args, table) => unlink_at(args, table, @host_io.AT_REMOVEDIR),
   )
   builder.add_func(
     "[method]descriptor.unlink-file-at",
@@ -830,7 +835,7 @@ fn add_descriptor_path_methods(
         return [filesystem_error_code(31)]
       }
       let success = with_capability_parent(state, path, (fd, leaf) => {
-        @wasi.native_symlinkat(target, fd, leaf)
+        @host_io.native_symlinkat(target, fd, leaf)
       }).unwrap_or(false)
       [filesystem_void_result(success)]
     },
@@ -876,7 +881,7 @@ fn add_directory_stream_methods(
       if state.file_type != 3 {
         return [filesystem_error_code(24)]
       }
-      match @wasi.native_readdir_fd(state.fd) {
+      match @host_io.native_readdir_fd(state.fd) {
         None => [filesystem_error()]
         Some(native_entries) => {
           let entries : Array[DirectoryEntryState] = []
@@ -987,7 +992,7 @@ fn add_preview2_preopens(
         if preopen.closed.val {
           raise HostCallError("preopen '\{preopen.guest_path}' is closed")
         }
-        match @wasi.native_dup(preopen.fd) {
+        match @host_io.native_dup(preopen.fd) {
           None =>
             raise HostCallError(
               "cannot duplicate preopen '\{preopen.guest_path}'",

@@ -27,7 +27,7 @@ extern "c" fn high_fd(fd : Int32) -> Int32 = "wasmoon_test_high_fd"
 
 ///|
 test "poll reports per-descriptor readiness, timeout and pipe hangup" {
-  let null = @wasi.native_open_read(@test_fs.null_device()).unwrap()
+  let null = @host_io.native_open_read(@test_fs.null_device()).unwrap()
   defer @host_io.c_close(null) |> ignore
   let pipe : FixedArray[Int32] = [0, 0]
   assert_eq(@reactor.c_test_pipe(pipe), 0)

@@ -3,7 +3,7 @@
 /// effectful boundary even when its countdown avoids the runtime call. The
 /// slow call uses the ordinary precise-root and conservative reentry contract.
 fn lower_safepoint_poll(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   environment : Environment,
 ) -> Unit {
   if environment.poll_budget_offset is Some(offset) {
@@ -16,7 +16,7 @@ fn lower_safepoint_poll(
 
 ///|
 fn load_poll_budget_address(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   vmctx : @lowering.Value,
   offset : Int32,
 ) -> @lowering.Value {
@@ -43,7 +43,7 @@ fn load_poll_budget_address(
 
 ///|
 fn lower_bound_poll(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   environment : Environment,
   offset : Int32,
 ) -> Unit {
@@ -89,7 +89,7 @@ fn lower_bound_poll(
 
 ///|
 fn emit_slow_poll(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   environment : Environment,
   vmctx : @lowering.Value,
 ) -> Unit {

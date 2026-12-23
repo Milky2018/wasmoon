@@ -12,7 +12,7 @@ pub(all) struct ArrayViewLayout {
 
 ///|
 fn inline_cached_array_projection(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   environment : Environment,
   layout : ArrayViewLayout,
 ) -> Unit {
@@ -63,7 +63,7 @@ fn inline_cached_array_projection(
 
 ///|
 fn emit_array_data(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   environment : Environment,
   heap : @lowering.Value,
 ) -> @lowering.Value {

@@ -1,14 +1,14 @@
 ///|
 /// Type indices always travel with their defining component environment.
 #derive(Debug)
-struct CanonicalPayloadType {
+priv struct CanonicalPayloadType {
   ty : ValType?
   types : Array[TypeDef?]
 }
 
 ///|
 #derive(Debug)
-struct CanonicalPayload {
+priv struct CanonicalPayload {
   payload_type : CanonicalPayloadType
   values : Array[ComponentValue]
 }

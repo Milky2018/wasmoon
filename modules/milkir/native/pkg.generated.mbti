@@ -3,7 +3,6 @@ package "Milky2018/milkir/native"
 
 import {
   "Milky2018/milkir",
-  "Milky2018/milkir/native/adapter",
   "Milky2018/milkir/native_lowering",
   "Milky2018/milkir/native_types",
   "moonbitlang/core/debug",
@@ -14,7 +13,7 @@ pub fn function_signature(@milkir.Function, environment_parameters? : Array[(Int
 
 pub fn lower_core_to_sink(@milkir.Function, @native_lowering.TargetSink, call_abi? : @native_lowering.CallAbiElaboration, verify_input? : Bool, on_event? : (NativeLowerEvent) -> Unit) -> Unit raise NativeLowerError
 
-pub fn lower_dialect_to_sink(@milkir.Function, String, (@milkir.ExtensionInstView) -> String?, (@milkir.GlobalValueData) -> String?, Array[(Int32, @native_types.ValueType)], (@adapter.InstructionContext, @milkir.ExtOp) -> String?, (@milkir.ContextField) -> @native_types.EnvironmentField?, @native_lowering.TargetSink, call_abi? : @native_lowering.CallAbiElaboration, verify_input? : Bool, prefer_scoped_root_site? : (@milkir.ExtOp) -> Bool, root_free_extension? : (@milkir.ExtOp) -> Bool, on_event? : (NativeLowerEvent) -> Unit) -> Unit raise NativeLowerError
+pub fn lower_dialect_to_sink(@milkir.Function, String, (@milkir.ExtensionInstView) -> String?, (@milkir.GlobalValueData) -> String?, Array[(Int32, @native_types.ValueType)], (InstructionContext, @milkir.ExtOp) -> String?, (@milkir.ContextField) -> @native_types.EnvironmentField?, @native_lowering.TargetSink, call_abi? : @native_lowering.CallAbiElaboration, verify_input? : Bool, prefer_scoped_root_site? : (@milkir.ExtOp) -> Bool, root_free_extension? : (@milkir.ExtOp) -> Bool, on_event? : (NativeLowerEvent) -> Unit) -> Unit raise NativeLowerError
 
 // Errors
 #derive(Eq, @debug.Debug)
@@ -34,6 +33,41 @@ pub fn NativeLowerError::to_string(Self) -> String
 pub impl Show for NativeLowerError
 
 // Types and methods
+type InstructionContext
+pub fn InstructionContext::InstructionContext(@native_lowering.DirectBuilder, Array[@native_lowering.Value], Array[@native_types.ValueType], Array[@native_types.ValueType], Array[@native_types.ValueType], Array[@native_lowering.Value], @native_types.SourceLocation?, Array[@native_lowering.Value], (Array[@native_lowering.Value]) -> Unit, instruction_id? : Int32) -> Self
+pub fn InstructionContext::block_parameters(Self, @native_lowering.Block) -> Array[@native_lowering.Value]
+pub fn InstructionContext::branch(Self, @native_lowering.Value, @native_lowering.Block, Array[@native_lowering.Value], @native_lowering.Block, Array[@native_lowering.Value]) -> Unit
+pub fn InstructionContext::branch_bound_counter(Self, @native_lowering.Value, Int32, @native_lowering.Block, @native_lowering.Block) -> Unit
+pub fn InstructionContext::branch_int_compare(Self, @native_lowering.IntComparison, @native_lowering.Value, @native_lowering.Value, @native_lowering.Block, Array[@native_lowering.Value], @native_lowering.Block, Array[@native_lowering.Value]) -> Unit
+pub fn InstructionContext::branch_int_compare_immediate(Self, @native_lowering.IntComparison, @native_lowering.Value, UInt64, @native_lowering.Block, Array[@native_lowering.Value], @native_lowering.Block, Array[@native_lowering.Value]) -> Unit
+pub fn InstructionContext::create_block(Self, Array[@native_types.ValueType]) -> @native_lowering.Block
+pub fn InstructionContext::create_stack_object(Self, Int32, Int32) -> @native_types.StackObject
+pub fn InstructionContext::emit(Self, @native_lowering.Operation, Array[@native_lowering.Value], Array[@native_types.ValueType]) -> Array[@native_lowering.Value]
+pub fn InstructionContext::emit_call(Self, @native_types.NativeCall, Array[@native_lowering.Value], Array[@native_types.ValueType]) -> Array[@native_lowering.Value]
+pub fn InstructionContext::emit_call_without_roots(Self, @native_types.NativeCall, Array[@native_lowering.Value], Array[@native_types.ValueType]) -> Array[@native_lowering.Value]
+pub fn InstructionContext::emit_value(Self, @native_lowering.Operation, ArrayView[@native_lowering.Value], @native_types.ValueType) -> @native_lowering.Value
+pub fn InstructionContext::environment(Self) -> Array[@native_lowering.Value]
+pub fn InstructionContext::finish_call(Self, @native_types.NativeCall, Array[@native_lowering.Value]) -> Unit
+pub fn InstructionContext::finish_call_without_roots(Self, @native_types.NativeCall, Array[@native_lowering.Value]) -> Unit
+pub fn InstructionContext::finish_operation(Self, @native_lowering.Operation, Array[@native_lowering.Value]) -> Unit
+pub fn InstructionContext::finish_void(Self) -> Unit
+pub fn InstructionContext::forward_results(Self, Array[@native_lowering.Value]) -> Unit
+pub fn InstructionContext::function_result_types(Self) -> Array[@native_types.ValueType]
+pub fn InstructionContext::instruction_id(Self) -> Int32
+pub fn InstructionContext::jump(Self, @native_lowering.Block, Array[@native_lowering.Value]) -> Unit
+pub fn InstructionContext::noreturn_call(Self, @native_types.NativeCall, Array[@native_lowering.Value]) -> Unit
+pub fn InstructionContext::operand_types(Self) -> Array[@native_types.ValueType]
+pub fn InstructionContext::operands(Self) -> Array[@native_lowering.Value]
+pub fn InstructionContext::result_types(Self) -> Array[@native_types.ValueType]
+pub fn InstructionContext::results(Self) -> Array[@native_lowering.Value]
+pub fn InstructionContext::set_trap_terminator(Self, @native_types.TrapReason) -> Unit
+pub fn InstructionContext::source(Self) -> @native_types.SourceLocation?
+pub fn InstructionContext::status(Self) -> String?
+pub fn InstructionContext::switch_to_block(Self, @native_lowering.Block) -> Unit
+pub fn InstructionContext::tail_call(Self, @native_types.NativeCall, Array[@native_lowering.Value]) -> Unit
+pub fn InstructionContext::terminates_block(Self) -> Bool
+pub fn InstructionContext::trap(Self, @native_types.TrapReason) -> Unit
+
 #derive(Eq, @debug.Debug)
 pub(all) enum NativeLowerEvent {
   PreparationStarted(name~ : String)

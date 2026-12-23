@@ -126,8 +126,7 @@ fn core_valtype_size(vt : @types.ValueType) -> Int32 {
 }
 
 ///|
-#derive(Debug)
-struct FlatStorageField {
+priv struct FlatStorageField {
   vt : @types.ValueType
   size : Int32
   align : Int32

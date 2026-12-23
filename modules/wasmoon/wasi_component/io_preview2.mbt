@@ -181,7 +181,7 @@ fn read_input_stream(
     }
     Some(fd) => {
       let timeout = if blocking { -1 } else { 0 }
-      guard @wasi.native_poll([fd], [0x01], timeout) is Some(poll_result) else {
+      guard @host_io.native_poll([fd], [0x01], timeout) is Some(poll_result) else {
         state.closed.val = true
         return err_last_operation_failed(
           host, table, "input readiness poll failed",
@@ -194,14 +194,14 @@ fn read_input_stream(
       let buffer = FixedArray::make(count, b'\x00')
       let read_result = match state.file_position {
         Some(position) =>
-          match @wasi.native_pread(fd, buffer, count, position.val) {
+          match @host_io.native_pread(fd, buffer, count, position.val) {
             Some(read) => {
               position.val = position.val + read.to_int64()
               Some(read)
             }
             None => None
           }
-        None => @wasi.native_read(fd, buffer, count)
+        None => @host_io.native_read(fd, buffer, count)
       }
       match read_result {
         Some(read) if read > 0 => {
@@ -301,12 +301,12 @@ fn native_output_write_once(
   let remaining = bytes.length() - offset
   let buffer = FixedArray::makei(remaining, fn(i) { bytes[offset + i] })
   let write_result = if state.append {
-    match @wasi.native_fstat(fd) {
+    match @host_io.native_fstat(fd) {
       Some(stat) =>
         if stat.size > 0x7fffffffffffffffUL {
           None
         } else {
-          @wasi.native_pwrite(
+          @host_io.native_pwrite(
             fd,
             buffer,
             remaining,
@@ -318,19 +318,19 @@ fn native_output_write_once(
   } else {
     match state.file_position {
       Some(position) =>
-        match @wasi.native_pwrite(fd, buffer, remaining, position.val) {
+        match @host_io.native_pwrite(fd, buffer, remaining, position.val) {
           Some(written) => {
             position.val = position.val + written.to_int64()
             Some(written)
           }
           None => None
         }
-      None => @wasi.native_write(fd, buffer, remaining)
+      None => @host_io.native_write(fd, buffer, remaining)
     }
   }
   match write_result {
     Some(written) if written > 0 => Written(written)
-    None if @wasi.native_last_errno_to_wasi() == 6 => WouldBlock
+    None if @host_io.native_last_errno_to_wasi() == 6 => WouldBlock
     _ => WriteFailed
   }
 }
@@ -345,7 +345,7 @@ fn drain_output_stream(
     state,
     blocking,
     fn() {
-      match @wasi.native_poll([fd], [0x04], -1) {
+      match @host_io.native_poll([fd], [0x04], -1) {
         Some(result) => result.ready_count > 0
         None => false
       }
@@ -441,7 +441,7 @@ fn write_output_stream(
 fn poll_source_ready(ctx : WasiComponentCtx, source : PollSource) -> Bool {
   match source {
     Deadline(deadline) => {
-      let now = @wasi.native_clock_gettime_monotonic()
+      let now = @host_io.native_clock_gettime_monotonic()
       now >= 0L && now >= deadline
     }
     Input(rep) =>
@@ -452,7 +452,7 @@ fn poll_source_ready(ctx : WasiComponentCtx, source : PollSource) -> Bool {
           } else {
             match state.native_fd {
               Some(fd) =>
-                match @wasi.native_poll([fd], [0x01], 0) {
+                match @host_io.native_poll([fd], [0x01], 0) {
                   Some(result) => result.ready_count > 0
                   None => true
                 }
@@ -479,7 +479,7 @@ fn poll_source_ready(ctx : WasiComponentCtx, source : PollSource) -> Bool {
         _ => true
       }
     Socket(fd, events) | OwnedSocket(fd, events) =>
-      match @wasi.native_poll([fd], [events], 0) {
+      match @host_io.native_poll([fd], [events], 0) {
         Some(result) => result.ready_count > 0
         None => true
       }
@@ -496,12 +496,12 @@ fn block_poll_source(
   }
   match source {
     Deadline(deadline) => {
-      let now = @wasi.native_clock_gettime_monotonic()
+      let now = @host_io.native_clock_gettime_monotonic()
       if now < 0L {
         raise HostCallError("monotonic clock is unavailable")
       }
       if deadline > now {
-        @wasi.native_nanosleep(deadline - now) |> ignore
+        @host_io.native_nanosleep(deadline - now) |> ignore
       }
     }
     Input(rep) =>
@@ -509,7 +509,7 @@ fn block_poll_source(
         Some(InputStream(state)) =>
           match state.native_fd {
             Some(fd) =>
-              if @wasi.native_poll([fd], [0x01], -1) is None {
+              if @host_io.native_poll([fd], [0x01], -1) is None {
                 raise HostCallError("input readiness poll failed")
               }
             None => ()
@@ -523,14 +523,14 @@ fn block_poll_source(
             guard state.native_fd is Some(fd) else {
               raise HostCallError("pending output stream has no descriptor")
             }
-            if @wasi.native_poll([fd], [0x04], -1) is None {
+            if @host_io.native_poll([fd], [0x04], -1) is None {
               raise HostCallError("output readiness poll failed")
             }
           }
         _ => ()
       }
     Socket(fd, events) | OwnedSocket(fd, events) =>
-      if @wasi.native_poll([fd], [events], -1) is None {
+      if @host_io.native_poll([fd], [events], -1) is None {
         raise HostCallError("socket readiness poll failed")
       }
   }
@@ -599,19 +599,19 @@ fn block_poll_sources(
       }
     }
   }
-  let now = @wasi.native_clock_gettime_monotonic()
+  let now = @host_io.native_clock_gettime_monotonic()
   if now < 0L {
     raise HostCallError("monotonic clock is unavailable")
   }
   let timeout = poll_timeout_ms(nearest_deadline, now)
   if fds.length() > 0 {
-    if @wasi.native_poll(fds, events, timeout) is None {
+    if @host_io.native_poll(fds, events, timeout) is None {
       raise HostCallError("poll failed")
     }
   } else {
     match nearest_deadline {
       Some(deadline) if deadline > now =>
-        @wasi.native_nanosleep(deadline - now) |> ignore
+        @host_io.native_nanosleep(deadline - now) |> ignore
       _ => ()
     }
   }
@@ -657,7 +657,7 @@ fn add_preview2_monotonic_clock(
   host.prepare_preview2_interface(builder, interface)
   builder.add_func("now", preview2_func(interface, "now"), (args, _table) => {
     empty_args(args)
-    let now = @wasi.native_clock_gettime_monotonic()
+    let now = @host_io.native_clock_gettime_monotonic()
     if now < 0L {
       raise HostCallError("monotonic clock is unavailable")
     }
@@ -668,7 +668,7 @@ fn add_preview2_monotonic_clock(
     _table,
   ) => {
     empty_args(args)
-    guard @wasi.native_clock_getres_monotonic() is Some(resolution) else {
+    guard @host_io.native_clock_getres_monotonic() is Some(resolution) else {
       raise HostCallError("monotonic clock resolution is unavailable")
     }
     [U64(resolution)]
@@ -701,7 +701,7 @@ fn add_preview2_monotonic_clock(
     preview2_func(interface, "subscribe-duration"),
     (args, table) => {
       let duration = monotonic_instant_arg(args, 0)
-      let now = @wasi.native_clock_gettime_monotonic()
+      let now = @host_io.native_clock_gettime_monotonic()
       if now < 0L {
         raise HostCallError("monotonic clock is unavailable")
       }

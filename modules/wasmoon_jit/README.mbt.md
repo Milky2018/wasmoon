@@ -22,32 +22,16 @@ single active initializer at a known offset and no guest writes to that
 table. A constant slot can then call a local function of the exact expected
 type directly. For `table.copy`, only the destination is written.
 
-### Migration from legacy planning APIs
-
-The unused `CompilationMode`, `CompilationRequest`, `CompilationQueue`,
-`TieredConfig`, `CompilationDecision`, `CompilationStrategy`, `Profiler`,
-`CallCounter`, `HotThreshold`, `FunctionTemperature`, and `get_temperature`
-APIs have been removed. Callers migrating from older releases must replace these
-source-level APIs. Repository consumer inspection cannot rule out external
-callers.
-
-These APIs maintained standalone decisions and queues; the runtime never
-consumed them to implement lazy or tiered compilation. The root reexports
-`NativeCompiler` and `NovaCompiler`. The runtime installs [Nova](../../docs/nova.md)
-entries per instance and retains their target and budget arrays in VMContext.
-Core `wasmoon run` defaults to `--engine tiered` and also supports
-`--engine eager`, `--engine nova` and `--engine interp`. The independent call-counting prototype was also unused;
-`Milky2018/wasmoon_compiler/perf` remains the metrics API used by compilation.
+The root reexports `NativeCompiler` and `NovaCompiler`. The runtime installs
+[Nova](../../docs/nova.md) entries per instance and retains their target and
+budget arrays in VMContext. Core `wasmoon run` defaults to `--engine tiered`
+and also supports `--engine eager`, `--engine nova` and `--engine interp`.
+`Milky2018/wasmoon_compiler/perf` provides the metrics API used by compilation.
 
 `load_artifact` keeps loading separate from installation: it performs bounded
 decoding, exact manifest and CPU-feature compatibility checks, symbolic target
 validation, and code-object verification without resolving an address or
 allocating executable memory.
-
-The unused `make_cstring` and string-based `wasm_trap_payload` helpers are
-retired. Runtime strings use the UTF-8 codec, and native trap emission uses typed
-trap reasons. The unused WASI `native_read_to_memory` byte-at-a-time fallback is
-also retired; active WASI reads use checked guest-memory ranges and buffered IO.
 
 ## Example: plan MilkIR through the Wasmoon JIT pipeline
 
@@ -94,27 +78,9 @@ bindings valid. Each instance installs its generated host import trampolines
 together in one executable mapping. Direct native imports use their supplied
 addresses.
 
-`plan_hostcall_import_trampoline_layout` now takes only parameter and result
-types and describes the values buffer. Its unused register-limit parameters,
-`int_overflow_count`, and `float_overflow_types` fields have been removed;
-physical register placement belongs to the internal call planner.
-
-The legacy `Array[Int32]` trampoline helpers (`HostcallImportTrampolineCode`,
-`build_entry_trampoline_for_target`, `build_hostcall_import_trampoline_for_target`,
-and `JitCodeInstaller::install_trampoline`), `entry_trampoline_value_type_code`,
-`entry_trampoline_type_codes`, `entry_trampoline_signature_hash`,
-negative-pointer import lookup helpers (`get_import_trampoline`,
-`is_jit_supported_module`, `resolve_import_function_ptr`,
-`classify_import_function_ptr`, and `resolve_import_function`), thread-local
-hostcall slot getters and frameless registration (`get_hostcall_func_addr`,
-`hostcall_value_slot_read`, `hostcall_value_slot_write`,
-`get_hostcall_num_arg_slots`, `get_hostcall_num_result_slots`, and
-`NativeJITContext::set_hostcall_callback`), `Milky2018/wasmoon_jit/native/ffi`
-exports `c_jit_get_hostcall_func_idx`, `c_jit_get_hostcall_values_ptr`,
-`c_jit_get_hostcall_num_args`, `c_jit_get_hostcall_num_results`,
-`c_jit_read_i64`, and `c_jit_write_i64`, and the deprecated
-`alloc_wasm_stack` / `has_wasm_stack` aliases have been retired. Use
-`build_entry_trampoline_bytes`, `build_hostcall_import_bytes`,
+`plan_hostcall_import_trampoline_layout` takes parameter and result types and
+describes the values buffer; physical register placement belongs to the internal
+call planner. Use `build_entry_trampoline_bytes`, `build_hostcall_import_bytes`,
 `JitCodeInstaller::install_trampoline_bytes`, `EntryTrampolineCache`, typed
 `ImportFunctionResolution` resolvers, `HostcallFrame` via
 `set_hostcall_frame_callback`, `native_value_slot_read` /
@@ -271,19 +237,7 @@ A zero-length operation succeeds at any in-bounds position, including the end
 of a live zero-byte allocation. It never dereferences a pointer. Empty handles
 and positions past the end are rejected even for zero-length operations.
 The descriptor argument retains the allocation throughout each operation.
-
-The unused raw-address memory_read and memory_init APIs have been removed.
-Use memory_descriptor_read and memory_descriptor_write_bytes instead.
-alloc_memory/free_memory remain low-level unmanaged allocation operations for
-native ABI fixtures; callers must track ownership, capacity and alias lifetime.
-They are not substitutes for checked linear-memory access.
-
-The legacy `JitIntegrationPlan`, `JitCodeObject`, `GcSafepoint`, integration
-planners, and the one-shot `plan_wasm_body_aarch64_code_object` and
-`plan_wasm_body_x64_code_object` adapters have been removed. Use `NativeCompiler::compile_core` for platform-entry code objects,
-or `NativeCompiler::compile_wasm_body_artifact_function` for Wasm artifacts;
-the target link plans and artifact installer retain full symbolic metadata.
-
-The unused `decode_i31`, `is_i31`, and `take_pending_trap_message` convenience
-helpers are also retired. Store-aware value decoding and structured trap
-handling remain part of the runtime entry-call path.
+`alloc_memory` / `free_memory` remain low-level unmanaged allocation operations
+for native ABI fixtures; callers must track ownership, capacity and alias
+lifetime, and use `memory_descriptor_read` / `memory_descriptor_write_bytes` for
+checked linear-memory access.

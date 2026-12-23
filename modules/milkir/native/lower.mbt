@@ -29,7 +29,7 @@ priv struct DialectLowering {
   prefer_scoped_root_site : (@milkir.ExtOp) -> Bool
   root_free_extension : (@milkir.ExtOp) -> Bool
   environment_parameters : Array[(Int32, @native_types.ValueType)]
-  lower : (@adapter.InstructionContext, @milkir.ExtOp) -> String?
+  lower : (InstructionContext, @milkir.ExtOp) -> String?
   resolve_context_field : (@milkir.ContextField) -> @native_types.EnvironmentField?
 }
 
@@ -1096,7 +1096,7 @@ fn lower_dialect_instruction(
       values[result.id] = Some(results[index])
     }
   }
-  let context = @adapter.InstructionContext(
+  let context = InstructionContext(
     builder,
     demand_values(builder, values, value_types, facts, instruction.args),
     instruction.args.map(operand => value_types[operand.id].unwrap()),
@@ -2141,7 +2141,7 @@ pub fn lower_dialect_to_sink(
   validator : (@milkir.ExtensionInstView) -> String?,
   global_value_validator : (@milkir.GlobalValueData) -> String?,
   environment_parameters : Array[(Int32, @native_types.ValueType)],
-  lower : (@adapter.InstructionContext, @milkir.ExtOp) -> String?,
+  lower : (InstructionContext, @milkir.ExtOp) -> String?,
   resolve_context_field : (@milkir.ContextField) -> @native_types.EnvironmentField?,
   sink : @lowering.TargetSink,
   call_abi? : @lowering.CallAbiElaboration,

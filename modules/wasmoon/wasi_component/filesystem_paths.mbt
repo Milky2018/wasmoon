@@ -23,8 +23,8 @@ fn capability_parent_and_leaf(path : String) -> (String, String)? {
 fn descriptor_open_flags(
   requested_flags : Int32,
   flags : Int32,
-) -> Array[@wasi.OpenFlags] {
-  let access : @wasi.OpenFlags = if (requested_flags & descriptor_write) == 0 {
+) -> Array[@host_io.OpenFlags] {
+  let access : @host_io.OpenFlags = if (requested_flags & descriptor_write) == 0 {
     ReadOnly
   } else if (requested_flags & descriptor_read) == 0 {
     WriteOnly
@@ -56,12 +56,12 @@ fn open_capability_parent(
     None => None
     Some((parent, leaf)) =>
       if leaf == "." || leaf == ".." || leaf == "./" || leaf == "../" {
-        match @wasi.native_open_parent_beneath(state.fd, path) {
+        match @host_io.native_open_parent_beneath(state.fd, path) {
           Some(fd) => Some((fd, "."))
           None => None
         }
       } else {
-        match @wasi.native_open_parent_beneath(state.fd, parent) {
+        match @host_io.native_open_parent_beneath(state.fd, parent) {
           Some(parent_fd) => Some((parent_fd, leaf))
           None => None
         }
@@ -74,22 +74,22 @@ fn stat_capability_path(
   state : DescriptorState,
   path : String,
   follow_final : Bool,
-) -> @wasi.FileStat? {
+) -> @host_io.FileStat? {
   match capability_parent_and_leaf(path) {
     None => None
     Some((parent, leaf)) =>
       if leaf == "." || leaf == ".." || leaf == "./" || leaf == "../" {
-        match @wasi.native_open_parent_beneath(state.fd, path) {
+        match @host_io.native_open_parent_beneath(state.fd, path) {
           None => None
           Some(fd) => {
-            let stat = @wasi.native_fstat(fd)
-            @wasi.native_close(fd) |> ignore
+            let stat = @host_io.native_fstat(fd)
+            @host_io.native_close(fd) |> ignore
             stat
           }
         }
       } else if follow_final || path.has_suffix("/") {
         match
-          @wasi.native_openat_beneath(
+          @host_io.native_openat_beneath(
             state.fd,
             parent,
             leaf,
@@ -99,21 +99,21 @@ fn stat_capability_path(
           ) {
           None => None
           Some(fd) => {
-            let stat = @wasi.native_fstat(fd)
-            @wasi.native_close(fd) |> ignore
+            let stat = @host_io.native_fstat(fd)
+            @host_io.native_close(fd) |> ignore
             stat
           }
         }
       } else {
-        match @wasi.native_open_parent_beneath(state.fd, parent) {
+        match @host_io.native_open_parent_beneath(state.fd, parent) {
           None => None
           Some(parent_fd) => {
-            let stat = @wasi.native_fstatat(
+            let stat = @host_io.native_fstatat(
               parent_fd,
               leaf,
-              @wasi.AT_SYMLINK_NOFOLLOW,
+              @host_io.AT_SYMLINK_NOFOLLOW,
             )
-            @wasi.native_close(parent_fd) |> ignore
+            @host_io.native_close(parent_fd) |> ignore
             stat
           }
         }
@@ -131,7 +131,7 @@ fn[T] with_capability_parent(
     return None
   }
   let result = operation(fd, leaf)
-  @wasi.native_close(fd) |> ignore
+  @host_io.native_close(fd) |> ignore
   Some(result)
 }
 
@@ -146,22 +146,29 @@ fn set_capability_path_times(
 ) -> Bool {
   if follow {
     guard capability_parent_and_leaf(path) is Some((parent, leaf)) &&
-      @wasi.native_openat_beneath(state.fd, parent, leaf, [ReadOnly], 0, true)
+      @host_io.native_openat_beneath(
+        state.fd,
+        parent,
+        leaf,
+        [ReadOnly],
+        0,
+        true,
+      )
       is Some(fd) else {
       return false
     }
-    let result = @wasi.native_futimens(fd, atim, mtim, flags)
-    @wasi.native_close(fd) |> ignore
+    let result = @host_io.native_futimens(fd, atim, mtim, flags)
+    @host_io.native_close(fd) |> ignore
     result
   } else {
     with_capability_parent(state, path, (fd, leaf) => {
-      @wasi.native_utimensat(
+      @host_io.native_utimensat(
         fd,
         leaf,
         atim,
         mtim,
         flags,
-        @wasi.AT_SYMLINK_NOFOLLOW,
+        @host_io.AT_SYMLINK_NOFOLLOW,
       )
     }).unwrap_or(false)
   }
@@ -186,22 +193,24 @@ fn operate_on_capability_pair(
   let success = match (old_parent, new_parent) {
     (Some((old_fd, old_leaf)), Some((new_fd, new_leaf))) =>
       match operation {
-        Link => @wasi.native_linkat(old_fd, old_leaf, new_fd, new_leaf, 0)
-        Rename => @wasi.native_renameat(old_fd, old_leaf, new_fd, new_leaf)
+        Link => @host_io.native_linkat(old_fd, old_leaf, new_fd, new_leaf, 0)
+        Rename => @host_io.native_renameat(old_fd, old_leaf, new_fd, new_leaf)
       }
     _ => false
   }
   if old_parent is Some((old_fd, _)) {
-    @wasi.native_close(old_fd) |> ignore
+    @host_io.native_close(old_fd) |> ignore
   }
   if new_parent is Some((new_fd, _)) {
-    @wasi.native_close(new_fd) |> ignore
+    @host_io.native_close(new_fd) |> ignore
   }
   success
 }
 
 ///|
-fn metadata_hash_value(stat : @wasi.FileStat) -> @runtime_impl.ComponentValue {
+fn metadata_hash_value(
+  stat : @host_io.FileStat,
+) -> @runtime_impl.ComponentValue {
   Tuple([
     U64((stat.dev ^ stat.ino ^ stat.size).reinterpret_as_int64()),
     U64((stat.mtim ^ stat.ctim ^ stat.nlink).reinterpret_as_int64()),

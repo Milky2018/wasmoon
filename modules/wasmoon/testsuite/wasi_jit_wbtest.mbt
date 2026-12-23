@@ -234,7 +234,7 @@ fn run_wasi_interp_quiet(
     let wasi_ctx = wasi_builder.build()
     defer {
       for _, file in wasi_ctx.open_files {
-        @wasi.native_close(file.native_fd) |> ignore
+        @host_io.native_close(file.native_fd) |> ignore
       }
       wasi_ctx.open_files.clear()
     }
@@ -304,7 +304,7 @@ fn run_wasi_jit_quiet(
     let wasi_ctx = wasi_builder.build()
     defer {
       for _, file in wasi_ctx.open_files {
-        @wasi.native_close(file.native_fd) |> ignore
+        @host_io.native_close(file.native_fd) |> ignore
       }
       wasi_ctx.open_files.clear()
     }
@@ -3156,21 +3156,21 @@ test "wasi jit: sock_send nonzero siflags still returns ENOTSOCK (57)" {
 ///|
 test "wasi imports preserve readlink and symlink semantics in both engines" {
   let root = @test_fs.temp_dir() +
-    "/wasmoon-wasi-import-paths-\{@wasi.native_clock_gettime_monotonic()}"
-  guard @wasi.native_mkdir(root, 0o700) else {
+    "/wasmoon-wasi-import-paths-\{@host_io.native_clock_gettime_monotonic()}"
+  guard @host_io.native_mkdir(root, 0o700) else {
     fail("could not create fixture")
   }
-  defer @wasi.native_unlinkat(0, root, @wasi.AT_REMOVEDIR) |> ignore
-  guard @wasi.native_open(root + "/file", [WriteOnly, Create], 0o600)
+  defer @host_io.native_unlinkat(0, root, @host_io.AT_REMOVEDIR) |> ignore
+  guard @host_io.native_open(root + "/file", [WriteOnly, Create], 0o600)
     is Some(fd) else {
     fail("could not create file")
   }
-  @wasi.native_close(fd) |> ignore
-  defer @wasi.native_unlinkat(0, root + "/file", 0) |> ignore
-  guard @wasi.native_mkdir(root + "/directory", 0o700) else {
+  @host_io.native_close(fd) |> ignore
+  defer @host_io.native_unlinkat(0, root + "/file", 0) |> ignore
+  guard @host_io.native_mkdir(root + "/directory", 0o700) else {
     fail("could not create directory")
   }
-  defer @wasi.native_unlinkat(0, root + "/directory", @wasi.AT_REMOVEDIR)
+  defer @host_io.native_unlinkat(0, root + "/directory", @host_io.AT_REMOVEDIR)
     |> ignore
   fn check_readlink_case(
     path : String,
@@ -3251,10 +3251,10 @@ test "wasi imports preserve readlink and symlink semantics in both engines" {
     inspect(values_array_equal(jit, [I32(errno)]), content="true")
   }
   guard @test_fs.host_symlinks_available() else { return }
-  guard @wasi.native_symlinkat("file", 0, root + "/link") else {
+  guard @host_io.native_symlinkat("file", 0, root + "/link") else {
     fail("could not create link")
   }
-  defer @wasi.native_unlinkat(0, root + "/link", 0) |> ignore
+  defer @host_io.native_unlinkat(0, root + "/link", 0) |> ignore
   for
     case in [
       ("link", 0, 0, 0, 33),
@@ -3307,35 +3307,35 @@ test "WASI comparisons release Store and JIT table owners" {
 ///|
 fn prepare_p1_socket_pair(ctx : @wasi.WasiContext, stream : Bool) -> Unit raise {
   let kind = if stream { 1 } else { 2 }
-  let left = @wasi.native_socket_create(4, kind).unwrap()
+  let left = @host_io.native_socket_create(4, kind).unwrap()
   inspect(ctx.take_socket(left).unwrap(), content="3")
-  let right = @wasi.native_socket_create(4, kind).unwrap()
+  let right = @host_io.native_socket_create(4, kind).unwrap()
   inspect(ctx.take_socket(right).unwrap(), content="4")
-  let address : @wasi.NativeSocketAddress = {
+  let address : @host_io.NativeSocketAddress = {
     family: 4,
     address: [b'\x7f', b'\x00', b'\x00', b'\x01'],
     port: 0,
     scope_id: 0,
   }
-  assert_true(@wasi.native_socket_bind(left, address))
-  assert_true(@wasi.native_socket_bind(right, address))
+  assert_true(@host_io.native_socket_bind(left, address))
+  assert_true(@host_io.native_socket_bind(right, address))
   inspect(@wasi.fd_fdstat_set_flags_impl(ctx, 3, 0), content="0")
   inspect(@wasi.fd_fdstat_set_flags_impl(ctx, 4, 0), content="0")
   if stream {
-    assert_true(@wasi.native_socket_listen(left, 1))
+    assert_true(@host_io.native_socket_listen(left, 1))
   }
   inspect(
-    @wasi.native_socket_connect(
+    @host_io.native_socket_connect(
       right,
-      @wasi.native_socket_address(left, false).unwrap(),
+      @host_io.native_socket_address(left, false).unwrap(),
     ),
     content="0",
   )
   if !stream {
     inspect(
-      @wasi.native_socket_connect(
+      @host_io.native_socket_connect(
         left,
-        @wasi.native_socket_address(right, false).unwrap(),
+        @host_io.native_socket_address(right, false).unwrap(),
       ),
       content="0",
     )

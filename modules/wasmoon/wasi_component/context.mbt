@@ -212,7 +212,7 @@ pub fn WasiComponentCtxBuilder::preopened_directory(
   if guest_path == "" {
     raise HostCallError("preopen guest path must not be empty")
   }
-  match @wasi.native_open(host_path, [ReadOnly, Directory], 0) {
+  match @host_io.native_open(host_path, [ReadOnly, Directory], 0) {
     Some(fd) => {
       self.preopens.push({
         fd,
@@ -228,7 +228,7 @@ pub fn WasiComponentCtxBuilder::preopened_directory(
     }
     None =>
       raise HostCallError(
-        "cannot preopen '\{host_path}': \{@wasi.native_get_error_message()}",
+        "cannot preopen '\{host_path}': \{@host_io.native_get_error_message()}",
       )
   }
 }
@@ -249,16 +249,16 @@ pub fn WasiComponentCtxBuilder::build(
   let stderr_rep = 3
   let network_rep = 4
   let stdin_fd = if self.inherit_stdin {
-    Some(@wasi.native_dup(0).unwrap_or(-1))
+    Some(@host_io.native_dup(0).unwrap_or(-1))
   } else {
     None
   }
   let stdout_fd = match self.stdout_fd {
-    Some(fd) => Some(@wasi.native_dup(fd).unwrap_or(-1))
+    Some(fd) => Some(@host_io.native_dup(fd).unwrap_or(-1))
     None => None
   }
   let stderr_fd = match self.stderr_fd {
-    Some(fd) => Some(@wasi.native_dup(fd).unwrap_or(-1))
+    Some(fd) => Some(@host_io.native_dup(fd).unwrap_or(-1))
     None => None
   }
   let native_reactor = Some(@async_native.NativeReactor::try_new()) catch {
@@ -413,7 +413,7 @@ fn WasiComponentCtx::close_resources(self : WasiComponentCtx) -> Unit {
   for preopen in self.preopens {
     if !preopen.closed.val {
       preopen.closed.val = true
-      @wasi.native_close(preopen.fd) |> ignore
+      @host_io.native_close(preopen.fd) |> ignore
     }
   }
 }
@@ -508,7 +508,7 @@ priv struct UdpSocketState {
   family : Int32
   phase : Ref[UdpSocketPhase]
   generation : Ref[Int32]
-  remote : Ref[@wasi.NativeSocketAddress?]
+  remote : Ref[@host_io.NativeSocketAddress?]
   policy : Ref[WasiNetworkPolicy]
   closed : Ref[Bool]
 }
@@ -527,14 +527,14 @@ priv struct OutgoingDatagramStreamState {
   family : Int32
   generation : Ref[Int32]
   expected_generation : Int32
-  remote : @wasi.NativeSocketAddress?
+  remote : @host_io.NativeSocketAddress?
   permit : Ref[Int64]
   closed : Ref[Bool]
 }
 
 ///|
 priv struct ResolveAddressStreamState {
-  resolver : @wasi.NativeResolverHandle
+  resolver : @host_io.NativeResolverHandle
   poll_fd : Int32
   policy : WasiNetworkPolicy
   closed : Ref[Bool]
@@ -667,7 +667,7 @@ fn WasiComponentCtx::drop_resource(
         state.closed.val = true
         if state.owns_fd {
           match state.native_fd {
-            Some(fd) => @wasi.native_close(fd) |> ignore
+            Some(fd) => @host_io.native_close(fd) |> ignore
             None => ()
           }
         }
@@ -678,7 +678,7 @@ fn WasiComponentCtx::drop_resource(
         state.pending.val = None
         if state.owns_fd {
           match state.native_fd {
-            Some(fd) => @wasi.native_close(fd) |> ignore
+            Some(fd) => @host_io.native_close(fd) |> ignore
             None => ()
           }
         }
@@ -686,37 +686,37 @@ fn WasiComponentCtx::drop_resource(
     Descriptor(state) =>
       if !state.closed.val {
         state.closed.val = true
-        @wasi.native_close(state.fd) |> ignore
+        @host_io.native_close(state.fd) |> ignore
       }
     TcpSocket(state) =>
       if !state.closed.val {
         state.closed.val = true
         state.phase.val = Closed
-        @wasi.native_close(state.fd) |> ignore
+        @host_io.native_close(state.fd) |> ignore
       }
     UdpSocket(state) =>
       if !state.closed.val {
         state.closed.val = true
         state.phase.val = UdpClosed
         state.generation.val = state.generation.val + 1
-        @wasi.native_close(state.fd) |> ignore
+        @host_io.native_close(state.fd) |> ignore
       }
     IncomingDatagramStream(state) =>
       if !state.closed.val {
         state.closed.val = true
-        @wasi.native_close(state.fd) |> ignore
+        @host_io.native_close(state.fd) |> ignore
       }
     OutgoingDatagramStream(state) =>
       if !state.closed.val {
         state.closed.val = true
-        @wasi.native_close(state.fd) |> ignore
+        @host_io.native_close(state.fd) |> ignore
       }
     ResolveAddressStream(state) =>
       if !state.closed.val {
         state.closed.val = true
-        @wasi.native_resolver_drop(state.resolver)
+        @host_io.native_resolver_drop(state.resolver)
       }
-    Pollable(OwnedSocket(fd, _events)) => @wasi.native_close(fd) |> ignore
+    Pollable(OwnedSocket(fd, _events)) => @host_io.native_close(fd) |> ignore
     _ => ()
   }
 }
@@ -732,7 +732,7 @@ fn WasiComponentCtx::register_deadline(
   guard self.native_reactor is Some(reactor) else {
     raise HostCallError("native async reactor is unavailable")
   }
-  let now = @wasi.native_clock_gettime_monotonic()
+  let now = @host_io.native_clock_gettime_monotonic()
   if now < 0L {
     raise HostCallError("monotonic clock is unavailable")
   }

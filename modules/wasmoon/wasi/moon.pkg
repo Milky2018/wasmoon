@@ -10,14 +10,6 @@ import {
 import {
   "Milky2018/wasmoon/host_io/test_support/fs" @test_fs,
   "moonbitlang/core/debug",
-} for "test"
-
-import {
-  "Milky2018/wasmoon/host_io/test_support/fs" @test_fs,
 } for "wbtest"
-
-options(
-  targets: { "ffi_native.mbt": [ "native" ] },
-)
 
 supported_targets = "+native"

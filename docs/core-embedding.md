@@ -136,8 +136,78 @@ thread before Store teardown. Context close does not close the Store.
 The [component facade](../modules/wasmoon/component/README.mbt.md#execution-policy)
 owns its calls and cancels them on close.
 
-[Cancellation and timeouts](native_call_export_api.md) are cooperative.
+[Cancellation and timeouts](#controlled-calls-and-cancellation) are cooperative.
 They cannot interrupt a blocking host callback or undo side effects.
+
+## Strict import diagnostics
+
+`Milky2018/wasmoon/executor` provides non-throwing import verification alongside
+`instantiate_module_with_imports`:
+
+- `validate_imports_with_diagnostics(store, module, imports) -> ImportDiagnosticsResult raise RuntimeError`
+- `instantiate_module_with_import_diagnostics(store, module, imports) -> InstantiateWithImportDiagnosticsResult`
+
+`ImportDiagnosticsResult` carries `ok : Bool` and `diagnostics : Array[ImportDiagnostic]`,
+where each `ImportDiagnostic` records `import_index`, `module_name`, `name`,
+`kind` (`MissingImport`, `ImportKindMismatch`, `ImportTypeMismatch`),
+`expected`, `actual`, and `message`. `instantiate_module_with_import_diagnostics`
+returns `Ok(instance)`, `ImportError(diagnostics)`, or
+`RuntimeFailure(runtime_error)` (for Store mismatch, resource admission,
+validation, or start-function failures).
+
+## Controlled calls and cancellation
+
+`executor.call_exported_func_with_options(store, instance, name, args, options?)`
+returns `CallExportResult` (`Ok(Array[Value])` or `Err(CallExportFailure)` with
+`kind : CallExportFailureKind`, `message`, and `runtime_error`), separating
+guest traps (`Trap`) from host errors (`HostInvocation`), `Cancelled`,
+`TimedOut`, `InvalidOption`, and `UnsupportedOption`.
+
+`CallExportOptions` accepts `cancel : (() -> Bool)?` and `timeout_ms : Int?`
+(`fuel` and `budget` return `UnsupportedOption`; use
+[resource budgets](resource-budgets.md) instead). `cancel` and monotonic
+`timeout_ms` deadlines are checked before entry and cooperatively at Wasm
+function entries and loop headers (`0` times out before guest execution;
+negative values return `InvalidOption`).
+
+For native execution, compile with `compile_module(..., enable_cancellation=true)`
+and invoke `JITModule::call_with_context_controlled(..., cancel=..., timeout_ms=...)`,
+which returns `JITCallResult` (`Completed`, `Cancelled`, `Failed(JITTrap)`,
+`UnsupportedCancellation`, `TimedOut`, or `InvalidTimeout`). Requesting
+cancellation or a timeout on an uninstrumented artifact returns
+`UnsupportedCancellation` before machine code runs. A `JITModule` supports one
+active invocation at a time and must not be re-entered from its cancellation
+callback.
+
+For suspendable interpreter calls (`call_func_by_index_resumable`), `Store::close`
+cancels all registered `ExecutionContinuation` handles and releases captured
+frames and GC roots. Resuming detaches the old registration before execution;
+reusing a consumed or cancelled continuation reports
+`ContinuationAlreadyConsumed`.
+
+## Compile progress and artifact caching
+
+Pass `on_progress` to `Milky2018/wasmoon_compiler.compile_module` (re-exported
+by `Milky2018/wasmoon_jit`) to observe deterministic `CompileProgress` events
+(`Parse`, `Verify`, `Translate`, `Optimize`, `Lower`, `Regalloc`, `Codegen`,
+`Link`, `Done`, `Failed`) with `func_idx`, `func_name`, `total_funcs`,
+`compiled_funcs`, `elapsed_us`, and failure `message`. Omitting `on_progress`
+skips timing and event allocation.
+
+To reuse compiled artifacts across processes in a
+[trusted cache directory](../modules/wasmoon_jit/README.mbt.md#persisted-artifacts),
+parse a `ValidatedJITInput` and call `load_or_compile`:
+
+```mbt
+let input = @wasmoon_jit.ValidatedJITInput::parse(bytes)
+let loaded = input.load_or_compile(cache_dir=cache_dir, formbt~)
+let module_ = @jit.JITModule::load_with_import_resolver(
+  loaded,
+  signatures,
+  @core_jit.jit_import_resolver(instance, store),
+)
+defer module_.close()
+```
 
 ## Defined failures
 
@@ -168,15 +238,6 @@ Stores. Adopt ordinary resources in one Store; use `alloc_shared_mem` explicitly
 for shared memory. Create one native Component session per Store.
 
 See the [executable embedding example](../modules/wasmoon/executor/README.mbt.md).
-
-As of `0.25.0`, the legacy negative-pointer native import shims
-(`JITModule::load_artifact_with_imports` and `build_external_imports_for_jit`),
-frameless `JITModule::set_hostcall_callback`, deprecated `alloc_wasm_stack` /
-`has_wasm_stack` aliases, and unused WAST `builtin_jit_modules`,
-`WastContext.overridden_builtin_modules`, and `WastEngine::registered` tracking
-have been retired. Use `JITModule::load_with_import_resolver` with
-`jit_import_resolver`, `JITModule::set_hostcall_frame_callback`, and
-`configure_native_fiber_stack_size` / `has_configured_native_fiber_stack_size`.
 
 ## Resource policy
 
@@ -215,6 +276,14 @@ remain bounds on diagnostic completeness.
 
 Retaining `JITModule.register_dwarf()` enables the same installed-range lookup
 for debugger/backtrace names. It does not establish or authorize stack bounds.
+
+`JITModule::get_last_trap_report() -> TrapReport?` returns the structured
+diagnostic captured on the most recent trapping call (cleared on a succeeding
+call), including `trap_kind`, `message`, signal/register context (`signal`,
+`signal_name`, `pc`, `link_register`, `fp`, `frame_return_address`,
+`fault_addr`, `trap_immediate`), `wasm_func_idx`, `wasm_func_name`,
+`wasm_offset`, `native_offset`, `wasm_frames : Array[WasmTrapFrame]`, and optional
+`dump` contents when debug data is enabled.
 
 ## Explicit exceptions from host callbacks
 

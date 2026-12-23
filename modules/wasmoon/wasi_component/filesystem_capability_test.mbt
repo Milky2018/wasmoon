@@ -1,12 +1,12 @@
 ///|
 fn create_capability_file(path : String) -> Bool {
-  guard @wasi.native_open(path, [WriteOnly, Create, Truncate], 0o600)
+  guard @host_io.native_open(path, [WriteOnly, Create, Truncate], 0o600)
     is Some(fd) else {
     return false
   }
-  defer @wasi.native_close(fd) |> ignore
+  defer @host_io.native_close(fd) |> ignore
   let contents = FixedArray::makei(1, fn(_) { b'x' })
-  @wasi.native_write(fd, contents, contents.length()) is Some(1)
+  @host_io.native_write(fd, contents, contents.length()) is Some(1)
 }
 
 ///|
@@ -20,7 +20,7 @@ fn remove_capability_fixture(root : String, outside : String) -> Unit {
       root + "/not-dir",
       root + "/root-only",
     ] {
-    @wasi.native_unlinkat(0, path, 0) |> ignore
+    @host_io.native_unlinkat(0, path, 0) |> ignore
   }
   for
     path in [
@@ -30,18 +30,18 @@ fn remove_capability_fixture(root : String, outside : String) -> Unit {
       outside + "/deep",
       outside,
     ] {
-    @wasi.native_unlinkat(0, path, @wasi.AT_REMOVEDIR) |> ignore
+    @host_io.native_unlinkat(0, path, @host_io.AT_REMOVEDIR) |> ignore
   }
 }
 
 ///|
 fn create_capability_fixture(root : String, outside : String) -> Bool {
   remove_capability_fixture(root, outside)
-  @wasi.native_mkdir(root, 0o700) &&
-  @wasi.native_mkdir(root + "/inside", 0o700) &&
-  @wasi.native_mkdir(root + "/inside/deep", 0o700) &&
-  @wasi.native_mkdir(outside, 0o700) &&
-  @wasi.native_mkdir(outside + "/deep", 0o700) &&
+  @host_io.native_mkdir(root, 0o700) &&
+  @host_io.native_mkdir(root + "/inside", 0o700) &&
+  @host_io.native_mkdir(root + "/inside/deep", 0o700) &&
+  @host_io.native_mkdir(outside, 0o700) &&
+  @host_io.native_mkdir(outside + "/deep", 0o700) &&
   create_capability_file(root + "/root-only") &&
   create_capability_file(root + "/not-dir") &&
   create_capability_file(root + "/inside/nested-only")
@@ -53,9 +53,9 @@ fn create_capability_symlinks(
   outside : String,
   reentry_target : String,
 ) -> Bool {
-  @wasi.native_symlinkat("inside/deep", 0, root + "/link") &&
-  @wasi.native_symlinkat(outside + "/deep", 0, root + "/escape") &&
-  @wasi.native_symlinkat(reentry_target, 0, root + "/reenter")
+  @host_io.native_symlinkat("inside/deep", 0, root + "/link") &&
+  @host_io.native_symlinkat(outside + "/deep", 0, root + "/escape") &&
+  @host_io.native_symlinkat(reentry_target, 0, root + "/reenter")
 }
 
 ///|
@@ -328,7 +328,7 @@ test "Preview 3 capability paths resolve each filesystem step" {
     [Variant(1, Some(Variant(13, None)))],
   )
   assert_eq(
-    @wasi.native_readlinkat(0, root + "/link", 128),
+    @host_io.native_readlinkat(0, root + "/link", 128),
     Some("inside/deep"),
   )
   guard filesystem.call_exported_func("[method]descriptor.open-at", [
@@ -374,15 +374,15 @@ test "Preview 3 capability paths resolve each filesystem step" {
 ///|
 fn remove_utf8_filesystem_fixture(root : String) -> Unit {
   for name in ["中文.txt", "e\u{0301}.txt", "😀.txt"] {
-    @wasi.native_unlinkat(0, root + "/" + name, 0) |> ignore
+    @host_io.native_unlinkat(0, root + "/" + name, 0) |> ignore
   }
-  @wasi.native_unlinkat(0, root, @wasi.AT_REMOVEDIR) |> ignore
+  @host_io.native_unlinkat(0, root, @host_io.AT_REMOVEDIR) |> ignore
 }
 
 ///|
 fn create_utf8_filesystem_fixture(root : String) -> Bool {
   remove_utf8_filesystem_fixture(root)
-  if !@wasi.native_mkdir(root, 0o700) {
+  if !@host_io.native_mkdir(root, 0o700) {
     return false
   }
   for name in ["中文.txt", "e\u{0301}.txt", "😀.txt"] {
@@ -493,12 +493,12 @@ test "Preview 3 filesystem paths preserve UTF-8 names" {
 test "upstream timestamp overflow is an error for descriptor and path setters" {
   for version in ["0.2.11", "0.3.0"] {
     let root = @test_fs.temp_dir() + "/wasmoon-timestamp-overflow-" + version
-    @wasi.native_unlinkat(0, root + "/file", 0) |> ignore
-    @wasi.native_unlinkat(0, root, @wasi.AT_REMOVEDIR) |> ignore
-    assert_true(@wasi.native_mkdir(root, 0o700))
-    defer @wasi.native_unlinkat(0, root, @wasi.AT_REMOVEDIR) |> ignore
+    @host_io.native_unlinkat(0, root + "/file", 0) |> ignore
+    @host_io.native_unlinkat(0, root, @host_io.AT_REMOVEDIR) |> ignore
+    assert_true(@host_io.native_mkdir(root, 0o700))
+    defer @host_io.native_unlinkat(0, root, @host_io.AT_REMOVEDIR) |> ignore
     assert_true(create_capability_file(root + "/file"))
-    defer @wasi.native_unlinkat(0, root + "/file", 0) |> ignore
+    defer @host_io.native_unlinkat(0, root + "/file", 0) |> ignore
     let linker = @runtime_impl.ComponentLinker()
     let ctx = @wasi_component.WasiComponentCtxBuilder()
       .preopened_directory(root, "/sandbox", false)

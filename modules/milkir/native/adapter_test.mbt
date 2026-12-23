@@ -1,6 +1,6 @@
 ///|
 fn test_builder(
-  parameter_types : Array[@native.ValueType],
+  parameter_types : Array[@native_types.ValueType],
   call_abi? : @lowering.CallAbiElaboration,
 ) -> @lowering.DirectBuilder {
   let next = Ref(parameter_types.length())
@@ -36,7 +36,7 @@ fn test_builder(
 test "adapter completion keeps the first result contract and invokes its callback once" {
   let builder = test_builder([])
   let completed = Ref(0)
-  let context = @adapter.InstructionContext(
+  let context = @native.InstructionContext(
     builder,
     [],
     [],
@@ -62,14 +62,14 @@ test "adapter completion keeps the first result contract and invokes its callbac
 
 ///|
 test "adapter calls preserve deferred hidden-safepoint ABI errors at builder finish" {
-  let symbol = @native.ExternalSymbol("runtime.allocate")
+  let symbol = @native_types.ExternalSymbol("runtime.allocate")
   let builder = test_builder(
     [I32],
     call_abi=CallAbiElaboration(hidden_safepoints=[
       HiddenSafepointAbi(symbol, I32ConstantOperand(0)),
     ]),
   )
-  let context = @adapter.InstructionContext(
+  let context = @native.InstructionContext(
     builder,
     [],
     [],
@@ -80,7 +80,7 @@ test "adapter calls preserve deferred hidden-safepoint ABI errors at builder fin
     [],
     fn(_) { () },
   )
-  let call = @native.NativeCall(
+  let call = @native_types.NativeCall(
     External(symbol),
     Signature([I32], []),
     Platform,

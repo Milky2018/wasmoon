@@ -31,7 +31,7 @@ fn struct_allocation_layout(
 /// successful reservation and initialized header/payload this expansion emits
 /// only stores: no helper, root update, poll or reentrant edge is admitted.
 fn lower_fast_struct(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   environment : Environment,
   validation : @wasm_milkir.WasmValidationContext,
   type_index : Int32,

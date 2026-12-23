@@ -3,12 +3,6 @@
 /// These are the host functions that implement the wasi_snapshot_preview1 interface
 
 ///|
-/// Error type for WASI process exit
-pub(all) suberror WasiExit {
-  WasiExit(Int32)
-}
-
-///|
 fn check_mem_range(mem : @runtime.Memory, ptr : Int32, len : Int32) -> Bool {
   if len < 0 {
     return false
@@ -186,7 +180,7 @@ fn first_non_empty_iov(
 /// - nwritten: Pointer to store number of bytes written
 ///
 /// Returns: errno
-pub fn fd_write(
+fn fd_write(
   ctx : WasiContext,
   mem : @runtime.Memory,
   fd : Int32,
@@ -307,7 +301,7 @@ pub fn fd_write(
 /// - nread: Pointer to store number of bytes read
 ///
 /// Returns: errno
-pub fn fd_read(
+fn fd_read(
   ctx : WasiContext,
   mem : @runtime.Memory,
   fd : Int32,
@@ -416,7 +410,7 @@ pub fn fd_read(
 /// - argv_buf_size: Pointer to store total size of argument strings
 ///
 /// Returns: errno
-pub fn args_sizes_get(
+fn args_sizes_get(
   ctx : WasiContext,
   mem : @runtime.Memory,
   argc_ptr : Int32,
@@ -433,7 +427,7 @@ pub fn args_sizes_get(
 /// - argv_buf: Pointer to buffer for argument strings
 ///
 /// Returns: errno
-pub fn args_get(
+fn args_get(
   ctx : WasiContext,
   mem : @runtime.Memory,
   argv_ptr : Int32,
@@ -450,7 +444,7 @@ pub fn args_get(
 /// - environ_buf_size: Pointer to store total size of environment strings
 ///
 /// Returns: errno
-pub fn environ_sizes_get(
+fn environ_sizes_get(
   ctx : WasiContext,
   mem : @runtime.Memory,
   environc_ptr : Int32,
@@ -467,25 +461,13 @@ pub fn environ_sizes_get(
 /// - environ_buf: Pointer to buffer for environment strings
 ///
 /// Returns: errno
-pub fn environ_get(
+fn environ_get(
   ctx : WasiContext,
   mem : @runtime.Memory,
   environ_ptr : Int32,
   environ_buf_ptr : Int32,
 ) -> Int32 {
   write_string_table(mem, ctx.env, environ_ptr, environ_buf_ptr)
-}
-
-///|
-/// proc_exit - Terminate the process
-///
-/// Params:
-/// - exit_code: Exit code
-///
-/// This function does not return - it raises WasiExit
-pub fn proc_exit(ctx : WasiContext, exit_code : Int32) -> Unit raise WasiExit {
-  ctx.exit_code = Some(exit_code)
-  raise WasiExit(exit_code)
 }
 
 ///|
@@ -497,7 +479,7 @@ pub fn proc_exit(ctx : WasiContext, exit_code : Int32) -> Unit raise WasiExit {
 /// - time: Pointer to store timestamp (nanoseconds)
 ///
 /// Returns: errno
-pub fn clock_time_get(
+fn clock_time_get(
   mem : @runtime.Memory,
   clock_id : Int32,
   _precision : Int64,
@@ -528,7 +510,7 @@ pub fn clock_time_get(
 /// fd_prestat_get - Get prestat information for a preopened file descriptor
 ///
 /// Returns: errno
-pub fn fd_prestat_get(
+fn fd_prestat_get(
   ctx : WasiContext,
   mem : @runtime.Memory,
   fd : Int32,
@@ -563,7 +545,7 @@ pub fn fd_prestat_get(
 /// fd_prestat_dir_name - Get the directory name of a preopened directory
 ///
 /// Returns: errno
-pub fn fd_prestat_dir_name(
+fn fd_prestat_dir_name(
   ctx : WasiContext,
   mem : @runtime.Memory,
   fd : Int32,
@@ -600,7 +582,7 @@ pub fn fd_prestat_dir_name(
 /// fd_close - Close a file descriptor
 ///
 /// Returns: errno
-pub fn fd_close(ctx : WasiContext, fd : Int32) -> Int32 {
+fn fd_close(ctx : WasiContext, fd : Int32) -> Int32 {
   if is_stdio_descriptor(ctx, fd) {
     if close_stdio_fd(ctx, fd) {
       return Errno::Success.to_i32()
@@ -619,11 +601,7 @@ pub fn fd_close(ctx : WasiContext, fd : Int32) -> Int32 {
 /// random_get - Generate random bytes using system entropy
 ///
 /// Returns: errno
-pub fn random_get(
-  mem : @runtime.Memory,
-  buf_ptr : Int32,
-  buf_len : Int32,
-) -> Int32 {
+fn random_get(mem : @runtime.Memory, buf_ptr : Int32, buf_len : Int32) -> Int32 {
   if buf_len <= 0 {
     return Errno::Success.to_i32()
   }
@@ -659,7 +637,7 @@ pub fn random_get(
 /// - opened_fd: Pointer to store opened fd
 ///
 /// Returns: errno
-pub fn path_open(
+fn path_open(
   ctx : WasiContext,
   mem : @runtime.Memory,
   dir_fd : Int32,
@@ -855,7 +833,7 @@ pub fn path_open(
 /// - newoffset: Pointer to store new offset
 ///
 /// Returns: errno
-pub fn fd_seek(
+fn fd_seek(
   ctx : WasiContext,
   mem : @runtime.Memory,
   fd : Int32,
@@ -919,7 +897,7 @@ pub fn fd_seek(
 /// - offset: Pointer to store offset
 ///
 /// Returns: errno
-pub fn fd_tell(
+fn fd_tell(
   ctx : WasiContext,
   mem : @runtime.Memory,
   fd : Int32,
@@ -961,7 +939,7 @@ pub fn fd_tell(
 /// - nread: Pointer to store bytes read
 ///
 /// Returns: errno
-pub fn fd_pread(
+fn fd_pread(
   ctx : WasiContext,
   mem : @runtime.Memory,
   fd : Int32,
@@ -1040,7 +1018,7 @@ pub fn fd_pread(
 /// - nwritten: Pointer to store bytes written
 ///
 /// Returns: errno
-pub fn fd_pwrite(
+fn fd_pwrite(
   ctx : WasiContext,
   mem : @runtime.Memory,
   fd : Int32,
@@ -1196,7 +1174,7 @@ fn fd_rights_for_preopen_directory_inheriting() -> Int64 {
 /// - fs_flags: u16 (2 bytes, offset 2)
 /// - fs_rights_base: u64 (8 bytes, offset 8)
 /// - fs_rights_inheriting: u64 (8 bytes, offset 16)
-pub fn fd_fdstat_get(
+fn fd_fdstat_get(
   ctx : WasiContext,
   mem : @runtime.Memory,
   fd : Int32,
@@ -1271,7 +1249,7 @@ pub fn fd_fdstat_get(
 /// - resolution_ptr: Pointer to store resolution (nanoseconds)
 ///
 /// Returns: errno
-pub fn clock_res_get(
+fn clock_res_get(
   mem : @runtime.Memory,
   clock_id : Int32,
   resolution_ptr : Int32,
@@ -1316,7 +1294,7 @@ pub fn clock_res_get(
 /// sched_yield - Yield the processor
 ///
 /// Returns: errno
-pub fn sched_yield() -> Int32 {
+fn sched_yield() -> Int32 {
   if c_yield() == 0 {
     0
   } else {
@@ -1333,7 +1311,7 @@ pub fn sched_yield() -> Int32 {
 /// - path_len: Path length
 ///
 /// Returns: errno
-pub fn path_create_directory(
+fn path_create_directory(
   ctx : WasiContext,
   mem : @runtime.Memory,
   dir_fd : Int32,
@@ -1368,7 +1346,7 @@ pub fn path_create_directory(
 /// - bufused_ptr: Pointer to store bytes used
 ///
 /// Returns: errno
-pub fn fd_readdir(
+fn fd_readdir(
   ctx : WasiContext,
   mem : @runtime.Memory,
   fd : Int32,
@@ -1727,7 +1705,7 @@ fn socket_with_base_rights(
 
 ///|
 /// fd_sync - Synchronize file to disk
-pub fn fd_sync_impl(ctx : WasiContext, fd : Int32) -> Int32 {
+fn fd_sync_impl(ctx : WasiContext, fd : Int32) -> Int32 {
   let native_fd = regular_file_native_fd_with_rights(ctx, fd, right_fd_sync) catch {
     WasiError(errno) => return errno.to_i32()
   }
@@ -1740,7 +1718,7 @@ pub fn fd_sync_impl(ctx : WasiContext, fd : Int32) -> Int32 {
 
 ///|
 /// fd_datasync - Synchronize file data to disk
-pub fn fd_datasync_impl(ctx : WasiContext, fd : Int32) -> Int32 {
+fn fd_datasync_impl(ctx : WasiContext, fd : Int32) -> Int32 {
   let native_fd = regular_file_native_fd_with_rights(ctx, fd, right_fd_datasync) catch {
     WasiError(errno) => return errno.to_i32()
   }
@@ -1753,7 +1731,7 @@ pub fn fd_datasync_impl(ctx : WasiContext, fd : Int32) -> Int32 {
 
 ///|
 /// path_unlink_file - Delete a file
-pub fn path_unlink_file_impl(
+fn path_unlink_file_impl(
   ctx : WasiContext,
   mem : @runtime.Memory,
   dir_fd : Int32,
@@ -1779,7 +1757,7 @@ pub fn path_unlink_file_impl(
 
 ///|
 /// path_remove_directory - Delete a directory
-pub fn path_remove_directory_impl(
+fn path_remove_directory_impl(
   ctx : WasiContext,
   mem : @runtime.Memory,
   dir_fd : Int32,
@@ -1792,7 +1770,7 @@ pub fn path_remove_directory_impl(
       ctx, dir_fd, right_path_remove_directory,
     )
     with_capability_parent(directory, path, fn(parent, leaf) {
-      if native_unlinkat(parent, leaf, AT_REMOVEDIR) {
+      if native_unlinkat(parent, leaf, @host_io.AT_REMOVEDIR) {
         Errno::Success.to_i32()
       } else {
         native_last_errno_to_wasi()
@@ -1805,7 +1783,7 @@ pub fn path_remove_directory_impl(
 
 ///|
 /// path_rename - Rename a file or directory
-pub fn path_rename_impl(
+fn path_rename_impl(
   ctx : WasiContext,
   mem : @runtime.Memory,
   old_fd : Int32,
@@ -1844,7 +1822,7 @@ pub fn path_rename_impl(
 
 ///|
 /// fd_filestat_get - Get file statistics via file descriptor
-pub fn fd_filestat_get_impl(
+fn fd_filestat_get_impl(
   ctx : WasiContext,
   mem : @runtime.Memory,
   fd : Int32,
@@ -1941,7 +1919,7 @@ fn write_filestat(
 
 ///|
 /// path_filestat_get - Get file statistics via path
-pub fn path_filestat_get_impl(
+fn path_filestat_get_impl(
   ctx : WasiContext,
   mem : @runtime.Memory,
   dir_fd : Int32,
@@ -1996,7 +1974,7 @@ pub fn path_filestat_get_impl(
 
 ///|
 /// fd_filestat_set_size - Set file size (truncate)
-pub fn fd_filestat_set_size_impl(
+fn fd_filestat_set_size_impl(
   ctx : WasiContext,
   fd : Int32,
   size : Int64,
@@ -2030,7 +2008,7 @@ fn validate_fst_flags_for_set_times(fst_flags : Int32) -> Int32 {
 
 ///|
 /// fd_filestat_set_times - Set file times via fd
-pub fn fd_filestat_set_times_impl(
+fn fd_filestat_set_times_impl(
   ctx : WasiContext,
   fd : Int32,
   atim : Int64,
@@ -2055,7 +2033,7 @@ pub fn fd_filestat_set_times_impl(
 
 ///|
 /// path_filestat_set_times - Set file times via path
-pub fn path_filestat_set_times_impl(
+fn path_filestat_set_times_impl(
   ctx : WasiContext,
   mem : @runtime.Memory,
   dir_fd : Int32,
@@ -2111,7 +2089,7 @@ pub fn path_filestat_set_times_impl(
 
 ///|
 /// fd_advise - Advise on file access patterns (no-op)
-pub fn fd_advise_impl(
+fn fd_advise_impl(
   ctx : WasiContext,
   fd : Int32,
   _offset : Int64,
@@ -2129,7 +2107,7 @@ pub fn fd_advise_impl(
 
 ///|
 /// fd_allocate - Allocate space for file
-pub fn fd_allocate_impl(
+fn fd_allocate_impl(
   ctx : WasiContext,
   fd : Int32,
   offset : Int64,
@@ -2201,7 +2179,7 @@ pub fn fd_fdstat_set_flags_impl(
 
 ///|
 /// fd_fdstat_set_rights - Irrevocably reduce descriptor rights
-pub fn fd_fdstat_set_rights_impl(
+fn fd_fdstat_set_rights_impl(
   ctx : WasiContext,
   fd : Int32,
   fs_rights_base : Int64,
@@ -2278,7 +2256,7 @@ fn renumber_preopen_entries(
 
 ///|
 /// fd_renumber - Renumber file descriptor
-pub fn fd_renumber_impl(ctx : WasiContext, from : Int32, to : Int32) -> Int32 {
+fn fd_renumber_impl(ctx : WasiContext, from : Int32, to : Int32) -> Int32 {
   if !ctx.is_valid_fd(from) || !ctx.is_valid_fd(to) {
     return Errno::Badf.to_i32()
   }
@@ -2331,7 +2309,7 @@ pub fn fd_renumber_impl(ctx : WasiContext, from : Int32, to : Int32) -> Int32 {
 
 ///|
 /// path_symlink - Create symbolic link
-pub fn path_symlink_impl(
+fn path_symlink_impl(
   ctx : WasiContext,
   mem : @runtime.Memory,
   old_path_ptr : Int32,
@@ -2361,7 +2339,7 @@ pub fn path_symlink_impl(
 
 ///|
 /// path_readlink - Read symbolic link
-pub fn path_readlink_impl(
+fn path_readlink_impl(
   ctx : WasiContext,
   mem : @runtime.Memory,
   dir_fd : Int32,
@@ -2399,7 +2377,7 @@ pub fn path_readlink_impl(
 
 ///|
 /// path_link - Create hard link
-pub fn path_link_impl(
+fn path_link_impl(
   ctx : WasiContext,
   mem : @runtime.Memory,
   old_fd : Int32,
@@ -2446,7 +2424,7 @@ pub fn path_link_impl(
 
 ///|
 /// sock_recv - Receive data from socket
-pub fn sock_recv_impl(
+fn sock_recv_impl(
   ctx : WasiContext,
   mem : @runtime.Memory,
   fd : Int32,
@@ -2483,7 +2461,7 @@ pub fn sock_recv_impl(
 
 ///|
 /// sock_send - Send data to socket
-pub fn sock_send_impl(
+fn sock_send_impl(
   ctx : WasiContext,
   mem : @runtime.Memory,
   fd : Int32,
@@ -2526,7 +2504,7 @@ pub fn sock_send_impl(
 
 ///|
 /// sock_shutdown - Shutdown socket
-pub fn sock_shutdown_impl(ctx : WasiContext, fd : Int32, how : Int32) -> Int32 {
+fn sock_shutdown_impl(ctx : WasiContext, fd : Int32, how : Int32) -> Int32 {
   let sdflags_check = validate_sock_shutdown_sdflags(how)
   if sdflags_check != Errno::Success.to_i32() {
     return sdflags_check
@@ -2549,7 +2527,7 @@ pub fn sock_shutdown_impl(ctx : WasiContext, fd : Int32, how : Int32) -> Int32 {
 
 ///|
 /// sock_accept - Accept a connection on a socket
-pub fn sock_accept_impl(
+fn sock_accept_impl(
   ctx : WasiContext,
   mem : @runtime.Memory,
   fd : Int32,
@@ -2610,7 +2588,7 @@ pub fn sock_accept_impl(
 
 ///|
 /// proc_raise - Send a signal to the process
-pub fn proc_raise_impl(
+fn proc_raise_impl(
   signal : Int32,
   handler~ : ((Int32) -> Int32)? = None,
 ) -> Int32 {

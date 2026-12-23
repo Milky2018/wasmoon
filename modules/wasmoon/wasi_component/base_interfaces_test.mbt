@@ -138,18 +138,18 @@ test "Preview 3 stdio uses canonical byte streams and result futures" {
 test "Preview 3 filesystem reuses capability roots and canonical byte streams" {
   let host_file = @test_fs.temp_dir() +
     "/wasmoon-component-preview3-filesystem-test.txt"
-  @wasi.native_unlinkat(0, host_file, 0) |> ignore
-  guard @wasi.native_open(host_file, [WriteOnly, Create, Truncate], 0o600)
+  @host_io.native_unlinkat(0, host_file, 0) |> ignore
+  guard @host_io.native_open(host_file, [WriteOnly, Create, Truncate], 0o600)
     is Some(fd) else {
     fail("could not create Preview 3 filesystem fixture")
   }
   let contents = FixedArray::makei(4, fn(i) { b"data"[i] })
-  guard @wasi.native_write(fd, contents, contents.length()) is Some(4) else {
-    @wasi.native_close(fd) |> ignore
+  guard @host_io.native_write(fd, contents, contents.length()) is Some(4) else {
+    @host_io.native_close(fd) |> ignore
     fail("could not write Preview 3 filesystem fixture")
   }
-  @wasi.native_close(fd) |> ignore
-  defer @wasi.native_unlinkat(0, host_file, 0) |> ignore
+  @host_io.native_close(fd) |> ignore
+  defer @host_io.native_unlinkat(0, host_file, 0) |> ignore
 
   let linker = @runtime_impl.ComponentLinker()
   let ctx = @wasi_component.WasiComponentCtxBuilder()
@@ -373,18 +373,18 @@ test "Preview 2 blocking writes reject payloads over 4096 bytes" {
 ///|
 test "Preview 2 filesystem remains rooted at configured preopens" {
   let host_file = @test_fs.temp_dir() + "/wasmoon-component-filesystem-test.txt"
-  @wasi.native_unlinkat(0, host_file, 0) |> ignore
-  guard @wasi.native_open(host_file, [WriteOnly, Create, Truncate], 0o600)
+  @host_io.native_unlinkat(0, host_file, 0) |> ignore
+  guard @host_io.native_open(host_file, [WriteOnly, Create, Truncate], 0o600)
     is Some(fd) else {
     fail("could not create filesystem fixture")
   }
   let contents = FixedArray::makei(4, fn(i) { b"data"[i] })
-  guard @wasi.native_write(fd, contents, contents.length()) is Some(4) else {
-    @wasi.native_close(fd) |> ignore
+  guard @host_io.native_write(fd, contents, contents.length()) is Some(4) else {
+    @host_io.native_close(fd) |> ignore
     fail("could not write filesystem fixture")
   }
-  @wasi.native_close(fd) |> ignore
-  defer @wasi.native_unlinkat(0, host_file, 0) |> ignore
+  @host_io.native_close(fd) |> ignore
+  defer @host_io.native_unlinkat(0, host_file, 0) |> ignore
 
   let linker = @runtime_impl.ComponentLinker()
   let ctx = @wasi_component.WasiComponentCtxBuilder()
@@ -474,18 +474,18 @@ test "Preview 2 filesystem remains rooted at configured preopens" {
 test "Preview 2 filesystem rejects intermediate symlink escape" {
   guard @test_fs.host_symlinks_available() else { return }
   let root = @test_fs.temp_dir() + "/wasmoon-component-filesystem-root"
-  @wasi.native_unlinkat(0, root + "/escape", 0) |> ignore
-  @wasi.native_unlinkat(0, root, @wasi.AT_REMOVEDIR) |> ignore
-  guard @wasi.native_mkdir(root, 0o700) else {
+  @host_io.native_unlinkat(0, root + "/escape", 0) |> ignore
+  @host_io.native_unlinkat(0, root, @host_io.AT_REMOVEDIR) |> ignore
+  guard @host_io.native_mkdir(root, 0o700) else {
     fail("could not create capability root")
   }
-  guard @wasi.native_symlinkat("/etc", 0, root + "/escape") else {
-    @wasi.native_unlinkat(0, root, @wasi.AT_REMOVEDIR) |> ignore
+  guard @host_io.native_symlinkat("/etc", 0, root + "/escape") else {
+    @host_io.native_unlinkat(0, root, @host_io.AT_REMOVEDIR) |> ignore
     fail("could not create escape symlink")
   }
   defer {
-    @wasi.native_unlinkat(0, root + "/escape", 0) |> ignore
-    @wasi.native_unlinkat(0, root, @wasi.AT_REMOVEDIR) |> ignore
+    @host_io.native_unlinkat(0, root + "/escape", 0) |> ignore
+    @host_io.native_unlinkat(0, root, @host_io.AT_REMOVEDIR) |> ignore
   }
 
   let linker = @runtime_impl.ComponentLinker()

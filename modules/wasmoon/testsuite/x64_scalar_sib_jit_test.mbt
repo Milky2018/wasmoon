@@ -126,7 +126,7 @@ fn x64_selection(
     fail("export not found: \{export_name}")
   }
   let local_idx = func_idx - @types.count_func_imports(mod_.imports)
-  let env = @wasmoon.wasm_frontend_embedding_environment()
+  let env = @wasmoon_compiler.wasm_frontend_embedding_environment()
   let tctx = @wasm_frontend.translation_context_from_module(mod_, env)
   let vctx = @wasm_frontend.wasm_validation_context(tctx)
   let milk = @wasm_frontend.translate_function(

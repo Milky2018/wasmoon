@@ -1,6 +1,6 @@
 ///|
 fn inline_struct_admission(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   environment : Environment,
   layout : InlineHeapLayout,
   type_index : Int32,
@@ -121,7 +121,7 @@ pub(all) struct InlineHeapLayout {
 
 ///|
 fn heap_load(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   base : @lowering.Value,
   offset : Int32,
   type_ : @native_types.ValueType,
@@ -148,7 +148,7 @@ fn heap_load(
 
 ///|
 fn heap_store(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   base : @lowering.Value,
   offset : Int32,
   value : @lowering.Value,
@@ -176,7 +176,7 @@ fn heap_store(
 
 ///|
 fn heap_add(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   value : @lowering.Value,
   amount : Int32,
   type_ : @native_types.ValueType,
@@ -190,7 +190,7 @@ fn heap_add(
 
 ///|
 fn heap_index(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   base : @lowering.Value,
   index : @lowering.Value,
   shift : Int32,
@@ -201,7 +201,7 @@ fn heap_index(
 
 ///|
 fn heap_index_wide(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   base : @lowering.Value,
   wide : @lowering.Value,
   shift : Int32,
@@ -216,7 +216,7 @@ fn heap_index_wide(
 /// identity. Every refusal branches to the unchanged collecting allocator.
 /// Publication has no calls, safepoints, atomics or quota policy duplication.
 fn inline_struct_reservation(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   environment : Environment,
   layout : InlineHeapLayout,
   type_index : Int32,

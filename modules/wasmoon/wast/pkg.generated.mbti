@@ -4,32 +4,31 @@ package "Milky2018/wasmoon/wast"
 import {
   "Milky2018/wasm_core/types",
   "Milky2018/wasm_core/validator",
-  "Milky2018/wasm_core/wat/parser",
+  "Milky2018/wasm_core/wat",
   "Milky2018/wasmoon/jit/execution",
   "Milky2018/wasmoon/runtime",
   "Milky2018/wasmoon/wasi",
   "Milky2018/wasmoon/wast/core",
-  "Milky2018/wasmoon/wast/core/assertions",
 }
 
 // Values
-pub fn classify_runtime_failure(@runtime.RuntimeError) -> @assertions.WastRunnerError
+pub fn classify_runtime_failure(@runtime.RuntimeError) -> @core.WastRunnerError
 
 pub fn create_spectest_module(@runtime.Store) -> @runtime.ModuleInstance raise @runtime.RuntimeError
 
-pub fn invoke_action(WastContext, @parser.WastAction) -> Array[@types.Value] raise @assertions.WastRunnerError
+pub fn invoke_action(WastContext, @wat.WastAction) -> Array[@types.Value] raise @core.WastRunnerError
 
-pub fn parse(String) -> @parser.WastScript raise @parser.WatError
+pub fn parse(String) -> @wat.WastScript raise @wat.WatError
 
-pub fn run_wast_command(WastContext, @parser.WastCommand, Int32, @core.WastResult, Bool) -> Unit
+pub fn run_wast_command(WastContext, @wat.WastCommand, Int32, @core.WastResult, Bool) -> Unit
 
-pub fn run_wast_commands(@parser.WastScript, use_jit~ : Bool, show_success~ : Bool, features? : @validator.WasmFeatures, nan_canonicalization? : Bool, jit_compiler? : @execution.JITCompiler?, register_named_modules? : Bool, wasmtime_validation? : Bool) -> @core.WastResult
+pub fn run_wast_commands(@wat.WastScript, use_jit~ : Bool, show_success~ : Bool, features? : @validator.WasmFeatures, nan_canonicalization? : Bool, jit_compiler? : @execution.JITCompiler?, register_named_modules? : Bool, wasmtime_validation? : Bool) -> @core.WastResult
 
-pub fn values_match(@types.Value, @parser.WastValue, func_addrs? : ArrayView[Int32]) -> Bool
+pub fn values_match(@types.Value, @wat.WastValue, func_addrs? : ArrayView[Int32]) -> Bool
 
 pub fn wast_trap_message_matches(String, String) -> Bool
 
-pub fn wast_value_to_runtime(@parser.WastValue, func_addrs? : ArrayView[Int32]) -> @types.Value raise @assertions.WastRunnerError
+pub fn wast_value_to_runtime(@wat.WastValue, func_addrs? : ArrayView[Int32]) -> @types.Value raise @core.WastRunnerError
 
 // Errors
 
@@ -51,20 +50,20 @@ pub fn WastContext::build_imports(Self) -> @runtime.Imports
 pub fn WastContext::close(Self) -> Unit
 
 // Type aliases
-pub using @parser {type WastAction}
+pub using @wat {type WastAction}
 
-pub using @parser {type WastCommand}
+pub using @wat {type WastCommand}
 
-pub using @parser {type WastModuleSource}
+pub using @wat {type WastModuleSource}
 
 pub using @core {type WastResult}
 
-pub using @assertions {type WastRunnerError}
+pub using @core {type WastRunnerError}
 
-pub using @parser {type WastScript}
+pub using @wat {type WastScript}
 
-pub using @parser {type WastValue}
+pub using @wat {type WastValue}
 
-pub using @parser {type WatError}
+pub using @wat {type WatError}
 
 // Traits

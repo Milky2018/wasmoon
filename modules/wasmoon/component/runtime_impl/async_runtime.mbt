@@ -228,8 +228,7 @@ fn waitable_set_has_event(async_state : AsyncState, ws_key : Int64) -> Bool {
 }
 
 ///|
-#derive(Debug)
-struct DecodedCallbackCode {
+priv struct DecodedCallbackCode {
   tag : Int32
   payload : Int32
 }

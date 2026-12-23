@@ -2,6 +2,10 @@
 package "Milky2018/wasmoon/host_io"
 
 // Values
+pub const AT_REMOVEDIR : Int32 = 0x200
+
+pub const AT_SYMLINK_NOFOLLOW : Int32 = 0x100
+
 pub fn c_accept(Int32) -> Int32
 
 pub fn c_allocate(Int32, Int64, Int64) -> Int32
@@ -190,14 +194,289 @@ pub fn claim_exclusive_input(Int32) -> Int32
 
 pub fn is_windows() -> Bool
 
+pub fn native_accept(Int32) -> Int32
+
+pub fn native_clock_getres_monotonic() -> Int64?
+
+pub fn native_clock_getres_realtime() -> Int64?
+
+pub fn native_clock_gettime_monotonic() -> Int64
+
+pub fn native_clock_gettime_realtime() -> Int64
+
+pub fn native_close(Int32) -> Bool
+
+pub fn native_dup(Int32) -> Int32?
+
+pub fn native_dup2(Int32, Int32) -> Bool
+
+pub fn native_errno_to_wasi(Int32) -> Int32
+
+pub fn native_fcntl_getfl(Int32) -> Int32?
+
+pub fn native_fcntl_setfl(Int32, Int32) -> Bool
+
+pub fn native_fdatasync(Int32) -> Bool
+
+pub fn native_fstat(Int32) -> FileStat?
+
+pub fn native_fstat_beneath(Int32, String, Int32) -> FileStat?
+
+pub fn native_fstatat(Int32, String, Int32) -> FileStat?
+
+pub fn native_fsync(Int32) -> Bool
+
+pub fn native_ftruncate(Int32, Int64) -> Bool
+
+pub fn native_futimens(Int32, Int64, Int64, Int32) -> Bool
+
+pub fn native_get_errno() -> Int32
+
+pub fn native_get_error_message() -> String
+
+pub fn native_getrandom(FixedArray[Byte], Int32) -> Bool
+
+pub fn native_isatty(Int32) -> Bool
+
+pub fn native_last_errno_to_wasi() -> Int32
+
+pub fn native_linkat(Int32, String, Int32, String, Int32) -> Bool
+
+pub fn native_mkdir(String, Int32) -> Bool
+
+pub fn native_mkdirat(Int32, String, Int32) -> Bool
+
+pub fn native_nanosleep(Int64) -> Bool
+
+pub fn native_o_append() -> Int32
+
+pub fn native_o_nonblock() -> Int32
+
+pub fn native_o_rdonly() -> Int32
+
+pub fn native_open(String, Array[OpenFlags], Int32) -> Int32?
+
+pub fn native_open_parent_beneath(Int32, String) -> Int32?
+
+pub fn native_open_read(String) -> Int32?
+
+pub fn native_openat_beneath(Int32, String, String, Array[OpenFlags], Int32, Bool) -> Int32?
+
+pub fn native_poll(Array[Int32], Array[Int32], Int32) -> PollResult?
+
+pub fn native_pread(Int32, FixedArray[Byte], Int32, Int64) -> Int32?
+
+pub fn native_pwrite(Int32, FixedArray[Byte], Int32, Int64) -> Int32?
+
+pub fn native_read(Int32, FixedArray[Byte], Int32) -> Int32?
+
+pub fn native_readdir_fd(Int32) -> Array[(String, Int32)]?
+
+pub fn native_readlinkat(Int32, String, Int32) -> String?
+
+pub fn native_readlinkat_bytes(Int32, String, Int32) -> Bytes?
+
+pub fn native_renameat(Int32, String, Int32, String) -> Bool
+
+pub fn native_resolver_drop(NativeResolverHandle) -> Unit
+
+pub fn native_resolver_next(NativeResolverHandle) -> NativeResolverNext
+
+pub fn native_resolver_start(String) -> NativeResolver?
+
+pub fn native_seek(Int32, Int64, Whence) -> Int64?
+
+pub fn native_shutdown(Int32, Int32) -> Bool
+
+pub fn native_socket_address(Int32, Bool) -> NativeSocketAddress?
+
+pub fn native_socket_bind(Int32, NativeSocketAddress) -> Bool
+
+pub fn native_socket_bytes_available(Int32) -> Int64?
+
+pub fn native_socket_connect(Int32, NativeSocketAddress) -> Int32
+
+pub fn native_socket_create(Int32, Int32) -> Int32?
+
+pub fn native_socket_disconnect(Int32) -> Bool
+
+pub fn native_socket_error(Int32) -> Int32?
+
+pub fn native_socket_listen(Int32, Int32) -> Bool
+
+pub fn native_socket_option_get(Int32, Int32, Int32) -> Int32?
+
+pub fn native_socket_option_set(Int32, Int32, Int32, Int32) -> Bool
+
+pub fn native_socket_recv_from(Int32, Int32) -> NativeSocketDatagram?
+
+pub fn native_socket_send_to(Int32, FixedArray[Byte], NativeSocketAddress?) -> Int64
+
+pub fn native_symlinkat(String, Int32, String) -> Bool
+
+pub fn native_tell(Int32) -> Int64?
+
+pub fn native_unlinkat(Int32, String, Int32) -> Bool
+
+pub fn native_utimens_beneath(Int32, String, Bool, Int64, Int64, Int32) -> Bool
+
+pub fn native_utimensat(Int32, String, Int64, Int64, Int32, Int32) -> Bool
+
+pub fn native_write(Int32, FixedArray[Byte], Int32) -> Int32?
+
+pub fn putchar(Int32) -> Unit
+
 pub fn release_exclusive_input(Int32) -> Unit
+
+pub fn string_to_cstring(String) -> FixedArray[Byte]?
 
 // Errors
 
 // Types and methods
+pub(all) enum Errno {
+  Success
+  TooBig
+  Acces
+  AddrInUse
+  AddrNotAvail
+  AfNoSupport
+  Again
+  Already
+  Badf
+  BadMsg
+  Busy
+  Canceled
+  Child
+  ConnAborted
+  ConnRefused
+  ConnReset
+  Deadlk
+  DestAddrReq
+  Dom
+  DQuot
+  Exist
+  Fault
+  FBig
+  HostUnreach
+  IdRm
+  IlSeq
+  InProgress
+  Intr
+  Inval
+  IO
+  IsConn
+  IsDir
+  Loop
+  MFile
+  MLink
+  MsgSize
+  MultiHop
+  NameTooLong
+  NetDown
+  NetReset
+  NetUnreach
+  NFile
+  NoBufS
+  NoDev
+  NoEnt
+  NoExec
+  NoLck
+  NoLink
+  NoMem
+  NoMsg
+  NoProtoOpt
+  NoSpc
+  NoSys
+  NotConn
+  NotDir
+  NotEmpty
+  NotRecoverable
+  NotSock
+  NotSup
+  NoTTY
+  NxIO
+  Overflow
+  OwnerDead
+  Perm
+  Pipe
+  Proto
+  ProtoNoSupport
+  Prototype
+  Range
+  ROFS
+  SPipe
+  SRch
+  Stale
+  TimedOut
+  TxtBsy
+  XDev
+  NotCapable
+}
+pub fn Errno::to_i32(Self) -> Int32
+
+pub(all) struct FileStat {
+  dev : UInt64
+  ino : UInt64
+  filetype : Int32
+  nlink : UInt64
+  size : UInt64
+  atim : UInt64
+  mtim : UInt64
+  ctim : UInt64
+}
+
 pub type NativeReactorObject
 
+pub(all) struct NativeResolver {
+  handle : NativeResolverHandle
+  poll_fd : Int32
+}
+
 pub type NativeResolverHandle
+
+pub(all) enum NativeResolverNext {
+  Address(NativeSocketAddress)
+  Pending
+  Finished
+  NameUnresolvable
+  TemporaryFailure
+  PermanentFailure
+}
+
+pub(all) struct NativeSocketAddress {
+  family : Int32
+  address : FixedArray[Byte]
+  port : Int32
+  scope_id : Int32
+}
+
+pub(all) struct NativeSocketDatagram {
+  data : Bytes
+  address : NativeSocketAddress
+}
+
+pub(all) enum OpenFlags {
+  ReadOnly
+  WriteOnly
+  ReadWrite
+  Create
+  Truncate
+  Append
+  Exclusive
+  Directory
+  NoFollow
+}
+
+pub(all) struct PollResult {
+  ready_count : Int32
+  revents : Array[Int32]
+}
+
+pub(all) enum Whence {
+  Set
+  Cur
+  End
+}
 
 // Type aliases
 

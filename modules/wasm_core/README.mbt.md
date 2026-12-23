@@ -7,7 +7,6 @@ frontends, runtimes, and tests.
 
 ## Packages
 
-- `Milky2018/wasm_core`: small construction helpers and facade APIs.
 - `Milky2018/wasm_core/encoder`: standard WebAssembly binary encoding for the
   shared module model.
 - `Milky2018/wasm_core/parser`: target-portable WebAssembly binary parsing into
@@ -21,14 +20,13 @@ frontends, runtimes, and tests.
 
 ## Example: build a small core module model
 
-The root package is a small facade for constructing common WebAssembly module
-shapes. Use `Milky2018/wasm_core/types` when you need the full specification
-data model.
+Use `Milky2018/wasm_core/types` to construct and inspect specification module
+shapes directly.
 
 ```moonbit check
 ///|
 test "build a module with one exported function" {
-  let mod_ = @wasm_core.simple_module([I32], [I64], [I64Const(7L)], "answer")
+  let mod_ = @types.Module::simple([I32], [I64], [I64Const(7L)], "answer")
   inspect(mod_.funcs.length(), content="1")
   inspect(mod_.exports.length(), content="1")
   debug_inspect(
@@ -66,16 +64,15 @@ owner and remain available on every MoonBit target.
 
 ## Example: model GC proposal types
 
-The `types` package contains the richer specification model. Root-level helper
-functions are intentionally thin; use `SubType`, `FuncType`, `StructType`, and
-`ArrayType` directly for validation or frontend tests.
+Use `SubType`, `FuncType`, `StructType`, and `ArrayType` from
+`Milky2018/wasm_core/types` directly for validation or frontend tests.
 
 ```moonbit check
 ///|
 test "construct function subtypes for a module type section" {
-  let unary = @wasm_core.func_subtype([I32], [I32])
-  let binary = @wasm_core.func_subtype([I32, I32], [I32])
-  let mod_ = @wasm_core.empty_module()
+  let unary = @types.SubType::func([I32], [I32])
+  let binary = @types.SubType::func([I32, I32], [I32])
+  let mod_ = @types.Module()
   mod_.types.push(unary)
   mod_.types.push(binary)
   inspect(mod_.is_func_type(0), content="true")

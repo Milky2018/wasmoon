@@ -31,7 +31,7 @@ test "mixed stack reference tail calls cross compile on both native targets" {
       let compiler = @wasmoon_jit.NativeCompiler(target, context_shape=shape)
       let context = @wasm_frontend.translation_context_from_module(
         module_,
-        @wasmoon.wasm_frontend_embedding_environment(context_shape=shape),
+        @compiler.wasm_frontend_embedding_environment(context_shape=shape),
       )
       let validation = @wasm_frontend.wasm_validation_context(context)
       for i, code in module_.codes {

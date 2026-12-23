@@ -1,6 +1,6 @@
 ///|
 priv struct ComponentSocketAddress {
-  native : @wasi.NativeSocketAddress
+  native : @host_io.NativeSocketAddress
   loopback : Bool
 }
 
@@ -46,12 +46,12 @@ fn socket_error_index(preview1_errno : Int32) -> Int32 {
 
 ///|
 fn socket_last_error() -> @runtime_impl.ComponentValue {
-  socket_error_code(socket_error_index(@wasi.native_last_errno_to_wasi()))
+  socket_error_code(socket_error_index(@host_io.native_last_errno_to_wasi()))
 }
 
 ///|
 fn socket_native_error(errno : Int32) -> @runtime_impl.ComponentValue {
-  socket_error_code(socket_error_index(@wasi.native_errno_to_wasi(errno)))
+  socket_error_code(socket_error_index(@host_io.native_errno_to_wasi(errno)))
 }
 
 ///|
@@ -157,7 +157,7 @@ fn decode_socket_address(
 
 ///|
 fn encode_socket_address(
-  address : @wasi.NativeSocketAddress,
+  address : @host_io.NativeSocketAddress,
 ) -> @runtime_impl.ComponentValue {
   if address.family == 4 {
     Variant(
@@ -272,7 +272,7 @@ fn tcp_streams(
   table : @runtime_impl.ResourceTable,
   fd : Int32,
 ) -> (Int32, Int32)? raise @runtime_impl.ComponentRuntimeError {
-  match (@wasi.native_dup(fd), @wasi.native_dup(fd)) {
+  match (@host_io.native_dup(fd), @host_io.native_dup(fd)) {
     (Some(input_fd), Some(output_fd)) => {
       let input_rep = host.ctx.insert_resource(
         InputStream({
@@ -315,11 +315,11 @@ fn tcp_streams(
       )
     }
     (Some(input_fd), None) => {
-      @wasi.native_close(input_fd) |> ignore
+      @host_io.native_close(input_fd) |> ignore
       None
     }
     (None, Some(output_fd)) => {
-      @wasi.native_close(output_fd) |> ignore
+      @host_io.native_close(output_fd) |> ignore
       None
     }
     _ => None
@@ -384,7 +384,7 @@ fn add_preview2_tcp_create(
     preview2_func(interface, "create-tcp-socket"),
     (args, table) => {
       let family = socket_family_arg(args, 0)
-      match @wasi.native_socket_create(family, 1) {
+      match @host_io.native_socket_create(family, 1) {
         Some(fd) =>
           [
             socket_ok(
@@ -453,8 +453,8 @@ fn add_tcp_state_methods(
       if !network_allows(policy, address) {
         return [socket_error_code(1)]
       }
-      @wasi.native_socket_option_set(state.fd, state.family, 7, 1) |> ignore
-      if @wasi.native_socket_bind(state.fd, address.native) {
+      @host_io.native_socket_option_set(state.fd, state.family, 7, 1) |> ignore
+      if @host_io.native_socket_bind(state.fd, address.native) {
         state.phase.val = BindStarted
         [socket_ok_void()]
       } else {
@@ -493,14 +493,14 @@ fn add_tcp_state_methods(
       if !network_allows(policy, address) {
         return [socket_error_code(1)]
       }
-      let result = @wasi.native_socket_connect(state.fd, address.native)
+      let result = @host_io.native_socket_connect(state.fd, address.native)
       if result == 0 || result == 1 {
         state.phase.val = ConnectStarted
         [socket_ok_void()]
       } else {
         state.phase.val = Closed
         state.closed.val = true
-        @wasi.native_close(state.fd) |> ignore
+        @host_io.native_close(state.fd) |> ignore
         [socket_last_error()]
       }
     },
@@ -513,10 +513,10 @@ fn add_tcp_state_methods(
       if state.phase.val != ConnectStarted {
         return [socket_error_code(7)]
       }
-      match @wasi.native_poll([state.fd], [0x04], 0) {
+      match @host_io.native_poll([state.fd], [0x04], 0) {
         Some(result) if result.ready_count == 0 => [socket_error_code(8)]
         Some(_) =>
-          match @wasi.native_socket_error(state.fd) {
+          match @host_io.native_socket_error(state.fd) {
             Some(0) =>
               match tcp_streams(host, table, state.fd) {
                 Some((input, output)) => {
@@ -528,7 +528,7 @@ fn add_tcp_state_methods(
             Some(error) => {
               state.phase.val = Closed
               state.closed.val = true
-              @wasi.native_close(state.fd) |> ignore
+              @host_io.native_close(state.fd) |> ignore
               [socket_native_error(error)]
             }
             None => [socket_last_error()]
@@ -545,7 +545,7 @@ fn add_tcp_state_methods(
       if state.phase.val != Bound {
         return [socket_error_code(9)]
       }
-      if @wasi.native_socket_listen(state.fd, state.backlog.val) {
+      if @host_io.native_socket_listen(state.fd, state.backlog.val) {
         state.phase.val = ListenStarted
         [socket_ok_void()]
       } else {
@@ -574,7 +574,7 @@ fn add_tcp_state_methods(
       if state.phase.val != Listening {
         return [socket_error_code(9)]
       }
-      let fd = @wasi.native_accept(state.fd)
+      let fd = @host_io.native_accept(state.fd)
       if fd < 0 {
         return [socket_last_error()]
       }
@@ -590,7 +590,7 @@ fn add_tcp_state_methods(
           [socket_ok(Tuple([U32(socket), U32(input), U32(output)]))]
         }
         None => {
-          @wasi.native_close(fd) |> ignore
+          @host_io.native_close(fd) |> ignore
           [socket_error_code(4)]
         }
       }
@@ -610,7 +610,7 @@ fn add_tcp_address_methods(
     peer : Bool,
   ) -> Array[@runtime_impl.ComponentValue] raise @runtime_impl.ComponentRuntimeError {
     let state = tcp_socket_state(host, table, args, 0)
-    match @wasi.native_socket_address(state.fd, peer) {
+    match @host_io.native_socket_address(state.fd, peer) {
       Some(address) => [socket_ok(encode_socket_address(address))]
       None => [socket_last_error()]
     }
@@ -675,7 +675,7 @@ fn socket_option_result(
   option : Int32,
   transform : (Int32) -> @runtime_impl.ComponentValue,
 ) -> @runtime_impl.ComponentValue {
-  match @wasi.native_socket_option_get(state.fd, state.family, option) {
+  match @host_io.native_socket_option_get(state.fd, state.family, option) {
     Some(value) => socket_ok(transform(value))
     None => socket_last_error()
   }
@@ -687,7 +687,7 @@ fn set_socket_option_result(
   option : Int32,
   value : Int32,
 ) -> @runtime_impl.ComponentValue {
-  if @wasi.native_socket_option_set(state.fd, state.family, option, value) {
+  if @host_io.native_socket_option_set(state.fd, state.family, option, value) {
     socket_ok_void()
   } else {
     socket_last_error()
@@ -927,7 +927,7 @@ fn add_tcp_poll_shutdown_methods(
         _ => return [socket_error_code(3)]
       }
       [
-        if @wasi.native_shutdown(state.fd, how) {
+        if @host_io.native_shutdown(state.fd, how) {
           socket_ok_void()
         } else {
           socket_last_error()

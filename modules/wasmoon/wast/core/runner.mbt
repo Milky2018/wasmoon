@@ -174,7 +174,7 @@ pub fn[E : WastEngine] execute_command(
       }
     }
     AssertMalformed(source, msg) => {
-      let parsed = try @assertions.parse_module_source(source) catch {
+      let parsed = try parse_module_source(source) catch {
         _ => false
       } noraise {
         _ => true
@@ -272,7 +272,7 @@ fn[E : WastEngine] try_instantiate_source(
   track_unsupported : Bool,
 ) -> Bool raise WastRunnerError {
   // Parse and validation failures cannot satisfy an instantiation assertion.
-  let module_ = @assertions.parse_module_source(source)
+  let module_ = parse_module_source(source)
   engine.validate(module_) catch {
     error => raise RuntimeError("module validation failed: \{error}")
   }
@@ -361,13 +361,13 @@ pub fn finish_action(
   show_success : Bool,
   outcome : Result[Array[@types.Value], WastRunnerError],
 ) -> Unit {
-  let description = @assertions.format_action(action)
+  let description = format_action(action)
   let return_failure = match (command, outcome) {
     (AssertReturn(_, expected), Ok(values)) =>
       check_assert_return(modules, action, expected, values)
     _ => None
   }
-  let (label, failure) = @assertions.check_action_outcome(
+  let (label, failure) = check_action_outcome(
     command, action, outcome, return_failure,
   )
   match failure {

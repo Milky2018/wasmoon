@@ -447,7 +447,7 @@ fn write_poll_event(
 /// All guest subscriptions are decoded and validated before waiting or writing
 /// output. This keeps fast paths from accepting a wider ABI than the general
 /// path and makes overlapping input/output buffers safe.
-pub fn poll_oneoff_impl(
+fn poll_oneoff_impl(
   ctx : WasiContext,
   mem : @runtime.Memory,
   in_ptr : Int32,

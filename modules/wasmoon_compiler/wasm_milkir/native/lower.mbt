@@ -85,7 +85,7 @@ pub fn Environment::Environment(
 
 ///|
 fn direct_call_contract(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   function_index : Int32,
   environment : Environment,
   result_types : Array[@native_types.ValueType],
@@ -139,7 +139,7 @@ fn direct_call_contract(
 
 ///|
 fn lower_direct_call(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   function_index : Int32,
   environment : Environment,
   noncollecting~ : Bool,
@@ -158,7 +158,7 @@ fn lower_direct_call(
 
 ///|
 fn lower_direct_tail_call(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   function_index : Int32,
   environment : Environment,
 ) -> Unit {
@@ -173,7 +173,7 @@ fn lower_direct_tail_call(
 
 ///|
 fn untag_callable_reference(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   reference : @lowering.Value,
   environment : Environment,
 ) -> @lowering.Value {
@@ -199,7 +199,7 @@ fn untag_callable_reference(
 
 ///|
 fn indirect_reference_call_contract(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   result_types : Array[@native_types.ValueType],
   environment : Environment,
 ) -> (@native_types.NativeCall, Array[@lowering.Value]) {
@@ -229,7 +229,7 @@ fn indirect_reference_call_contract(
 
 ///|
 fn lower_call_ref(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   environment : Environment,
 ) -> Unit {
   let (call, operands) = indirect_reference_call_contract(
@@ -242,7 +242,7 @@ fn lower_call_ref(
 
 ///|
 fn lower_tail_call_ref(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   environment : Environment,
 ) -> Unit {
   let (call, operands) = indirect_reference_call_contract(
@@ -254,7 +254,7 @@ fn lower_tail_call_ref(
 }
 
 ///|
-fn lower_i31_new(context : @adapter.InstructionContext) -> Unit {
+fn lower_i31_new(context : @milkir_native.InstructionContext) -> Unit {
   let source = context.operands()[0]
   let extended = context.emit(Convert(I64ExtendI32(Unsigned)), [source], [I64])[0]
   let shifted = context.emit(IntShiftImmediate(ShiftLeft, 1), [extended], [I64])[0]
@@ -263,7 +263,10 @@ fn lower_i31_new(context : @adapter.InstructionContext) -> Unit {
 }
 
 ///|
-fn lower_i31_get(context : @adapter.InstructionContext, signed : Bool) -> Unit {
+fn lower_i31_get(
+  context : @milkir_native.InstructionContext,
+  signed : Bool,
+) -> Unit {
   let source = context.operands()[0]
   let address = context.emit(GcRefAddress, [source], [Ptr64])[0]
   let bits = context.emit(Convert(Bitcast(Ptr64, I64)), [address], [I64])[0]
@@ -298,7 +301,7 @@ fn lower_i31_get(context : @adapter.InstructionContext, signed : Bool) -> Unit {
 
 ///|
 fn lower_get_function_reference(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   function_index : Int32,
   environment : Environment,
 ) -> Unit {
@@ -323,7 +326,7 @@ fn lower_get_function_reference(
 
 ///|
 fn lower_indirect_call(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   type_index : Int32,
   table_index : Int32,
   environment : Environment,
@@ -372,7 +375,7 @@ fn lower_indirect_call(
 
 ///|
 fn finish_runtime_call(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   environment : Environment,
   helper : @wasm_milkir.WasmRuntimeHelper,
   operands : Array[@lowering.Value],
@@ -395,7 +398,7 @@ fn finish_runtime_call(
 
 ///|
 fn i32_immediate(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   value : Int32,
 ) -> @lowering.Value {
   context.emit_value(I32Const(value.reinterpret_as_uint()), [], I32)
@@ -403,7 +406,7 @@ fn i32_immediate(
 
 ///|
 fn bool_immediate(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   value : Bool,
 ) -> @lowering.Value {
   i32_immediate(context, if value { 1 } else { 0 })
@@ -411,7 +414,7 @@ fn bool_immediate(
 
 ///|
 fn lower_ref_test(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   environment : Environment,
   type_index : Int32,
   nullable : Bool,
@@ -438,7 +441,7 @@ fn lower_ref_test(
 
 ///|
 fn lower_ref_cast(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   environment : Environment,
   type_index : Int32,
   nullable : Bool,
@@ -450,7 +453,7 @@ fn lower_ref_cast(
 
 ///|
 fn emit_ref_cast(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   environment : Environment,
   type_index : Int32,
   nullable : Bool,
@@ -480,7 +483,7 @@ fn emit_ref_cast(
 
 ///|
 fn lower_array_len(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   environment : Environment,
 ) -> Unit {
   finish_runtime_call(
@@ -506,7 +509,7 @@ fn is_runtime_word_type(ty : @native_types.ValueType) -> Bool {
 
 ///|
 fn encode_runtime_word(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   value : @lowering.Value,
   ty : @native_types.ValueType,
 ) -> @lowering.Value {
@@ -529,7 +532,7 @@ fn encode_runtime_word(
 
 ///|
 fn finish_runtime_word(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   word : @lowering.Value,
 ) -> Unit {
   match context.result_types()[0] {
@@ -552,7 +555,7 @@ fn finish_runtime_word(
 /// The v128 paths need this: the helper moves the vector through scratch
 /// memory, so the lowering has to keep going afterwards to load or store it.
 fn emit_runtime_void_call(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   environment : Environment,
   helper : @wasm_milkir.WasmRuntimeHelper,
   operands : Array[@lowering.Value],
@@ -580,7 +583,7 @@ fn emit_runtime_void_call(
 
 ///|
 fn emit_runtime_word_call(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   environment : Environment,
   helper : @wasm_milkir.WasmRuntimeHelper,
   operands : Array[@lowering.Value],
@@ -610,7 +613,7 @@ fn emit_runtime_word_call(
 
 ///|
 fn lower_aggregate_get(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   environment : Environment,
   helper : @wasm_milkir.WasmRuntimeHelper,
   type_index : Int32,
@@ -669,7 +672,7 @@ fn v128_helper(
 
 ///|
 fn finish_packed_runtime_word(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   word : @lowering.Value,
   byte_width : Int32,
   signed : Bool,
@@ -694,7 +697,7 @@ fn finish_packed_runtime_word(
 
 ///|
 fn lower_packed_aggregate_get(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   environment : Environment,
   helper : @wasm_milkir.WasmRuntimeHelper,
   type_index : Int32,
@@ -724,7 +727,7 @@ fn lower_packed_aggregate_get(
 
 ///|
 fn lower_aggregate_set(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   environment : Environment,
   helper : @wasm_milkir.WasmRuntimeHelper,
   type_index : Int32,
@@ -779,7 +782,7 @@ fn lower_aggregate_set(
 
 ///|
 fn lower_array_fill(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   environment : Environment,
 ) -> String? {
   let source_operands = context.operands()
@@ -813,7 +816,7 @@ fn lower_array_fill(
 
 ///|
 fn lower_array_copy(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   environment : Environment,
 ) -> Unit {
   finish_runtime_call(
@@ -834,7 +837,7 @@ fn lower_array_copy(
 
 ///|
 fn emit_gc_allocation(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   environment : Environment,
   helper : @wasm_milkir.WasmRuntimeHelper,
   operands : Array[@lowering.Value],
@@ -860,7 +863,7 @@ fn emit_gc_allocation(
 
 ///|
 fn lower_array_new(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   environment : Environment,
   type_index : Int32,
   use_default : Bool,
@@ -959,7 +962,7 @@ fn lower_array_new(
 
 ///|
 fn lower_struct_new_default(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   environment : Environment,
   type_index : Int32,
 ) -> Unit {
@@ -979,7 +982,7 @@ fn lower_struct_new_default(
 
 ///|
 fn lower_array_segment_new(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   environment : Environment,
   helper : @wasm_milkir.WasmRuntimeHelper,
   type_index : Int32,
@@ -1001,7 +1004,7 @@ fn lower_array_segment_new(
 
 ///|
 fn lower_array_segment_init(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   environment : Environment,
   helper : @wasm_milkir.WasmRuntimeHelper,
   type_index : Int32,
@@ -1034,7 +1037,9 @@ fn lower_array_segment_init(
 /// GC ABI as, so vectors are passed and returned by address instead. That
 /// keeps calls to plain word arguments and needs no 128-bit return
 /// convention, which neither target's call lowering has.
-fn emit_slot_scratch(context : @adapter.InstructionContext) -> @lowering.Value {
+fn emit_slot_scratch(
+  context : @milkir_native.InstructionContext,
+) -> @lowering.Value {
   let object = context.create_stack_object(GC_SLOT_BYTES, GC_SLOT_BYTES)
   context.emit(StackAddress(object), [], [Ptr64])[0]
 }
@@ -1042,7 +1047,7 @@ fn emit_slot_scratch(context : @adapter.InstructionContext) -> @lowering.Value {
 ///|
 /// Store a v128 into a scratch slot and hand back the slot's address.
 fn emit_v128_to_scratch(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   value : @lowering.Value,
 ) -> @lowering.Value {
   let address = emit_slot_scratch(context)
@@ -1052,7 +1057,7 @@ fn emit_v128_to_scratch(
 
 ///|
 fn store_v128(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   address : @lowering.Value,
   offset : Int32,
   value : @lowering.Value,
@@ -1067,7 +1072,7 @@ fn store_v128(
 
 ///|
 fn load_v128(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   address : @lowering.Value,
 ) -> @lowering.Value {
   context.emit(Load(LoadSpec(W128, None, V128, 0UL, Little, None)), [address], [
@@ -1081,7 +1086,7 @@ fn load_v128(
 /// `emit_runtime_word_buffer` below packs one word per value and is what the
 /// non-v128 paths use; this matches the C `GcSlot` layout instead.
 fn emit_slot_buffer(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   values : Array[@lowering.Value],
   types : Array[@native_types.ValueType],
 ) -> @lowering.Value {
@@ -1126,7 +1131,7 @@ fn emit_slot_buffer(
 /// declared types and advances by two only where the tag says v128. Both
 /// sides derive the layout from that one signature.
 fn emit_payload_word_buffer(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   values : Array[@lowering.Value],
   types : Array[@native_types.ValueType],
 ) -> (@lowering.Value, Int32) {
@@ -1172,7 +1177,7 @@ fn emit_payload_word_buffer(
 
 ///|
 fn emit_runtime_word_buffer(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   values : Array[@lowering.Value],
   types : Array[@native_types.ValueType],
 ) -> @lowering.Value {
@@ -1195,7 +1200,7 @@ fn emit_runtime_word_buffer(
 
 ///|
 fn emit_fixed_allocation(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   environment : Environment,
   helper : @wasm_milkir.WasmRuntimeHelper,
   type_index : Int32,
@@ -1238,7 +1243,7 @@ fn emit_fixed_allocation(
 
 ///|
 fn lower_fixed_allocation(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   environment : Environment,
   helper : @wasm_milkir.WasmRuntimeHelper,
   type_index : Int32,
@@ -1264,7 +1269,7 @@ fn wide_allocation_helper(
 
 ///|
 fn lower_spill_locals(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   environment : Environment,
 ) -> String? {
   let types = context.operand_types()
@@ -1314,7 +1319,7 @@ fn lower_spill_locals(
 
 ///|
 fn finish_noreturn_runtime_call(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   environment : Environment,
   helper : @wasm_milkir.WasmRuntimeHelper,
   operands : Array[@lowering.Value],
@@ -1339,7 +1344,7 @@ fn finish_noreturn_runtime_call(
 
 ///|
 fn lower_throw(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   environment : Environment,
   tag_index : Int32,
 ) -> String? {
@@ -1375,7 +1380,7 @@ fn lower_throw(
 
 ///|
 fn lower_throw_ref(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   environment : Environment,
 ) -> Unit {
   let operands = context.environment()
@@ -1391,7 +1396,7 @@ fn lower_throw_ref(
 
 ///|
 fn lower_delegate(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   environment : Environment,
   depth : Int32,
 ) -> Unit {
@@ -1408,7 +1413,7 @@ fn lower_delegate(
 
 ///|
 fn lower_exception_query(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   environment : Environment,
   helper : @wasm_milkir.WasmRuntimeHelper,
   immediate : Int32?,
@@ -1439,7 +1444,7 @@ fn lower_exception_query(
 
 ///|
 fn lower_try_table_end(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   environment : Environment,
   handler_id : Int32,
 ) -> Unit {
@@ -1465,7 +1470,7 @@ fn lower_try_table_end(
 
 ///|
 fn lower_try_table_begin(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   environment : Environment,
   handler_id : Int32,
 ) -> Unit {
@@ -1506,7 +1511,7 @@ fn lower_try_table_begin(
 
 ///|
 fn lower_extension(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   extension : @milkir.ExtOp,
   environment : Environment,
   validation_context : @wasm_milkir.WasmValidationContext,
@@ -2005,7 +2010,7 @@ pub fn lower_to_sink(
   }
   let pending_view : Ref[(Int32, @lowering.Value)?] = Ref(None)
   fn lower(
-    context : @adapter.InstructionContext,
+    context : @milkir_native.InstructionContext,
     extension : @milkir.ExtOp,
   ) -> String? {
     if decode_cached_poll(extension) is Some(poll) {
@@ -2084,7 +2089,7 @@ pub fn lower_to_sink(
 
 ///|
 fn explicit_heap_helper(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   environment : Environment,
   helper : @wasm_milkir.WasmRuntimeHelper,
   operands : Array[@lowering.Value],

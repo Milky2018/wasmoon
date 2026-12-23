@@ -2,7 +2,7 @@
 test "Preview 3 timers become ready through the native reactor" {
   let ctx = WasiComponentCtxBuilder().build()
   defer ctx.close()
-  let now = @wasi.native_clock_gettime_monotonic()
+  let now = @host_io.native_clock_gettime_monotonic()
   if now < 0L {
     return fail("monotonic clock is unavailable")
   }
@@ -33,7 +33,7 @@ test "Preview 3 timers become ready through the native reactor" {
 test "Preview 3 cancellation releases runtime and native registrations" {
   let ctx = WasiComponentCtxBuilder().build()
   defer ctx.close()
-  let now = @wasi.native_clock_gettime_monotonic()
+  let now = @host_io.native_clock_gettime_monotonic()
   if now < 0L {
     return fail("monotonic clock is unavailable")
   }
@@ -55,7 +55,7 @@ test "Preview 3 cancellation releases runtime and native registrations" {
 test "Preview 3 repeated cancellation leaves no host operations" {
   let ctx = WasiComponentCtxBuilder().build()
   defer ctx.close()
-  let now = @wasi.native_clock_gettime_monotonic()
+  let now = @host_io.native_clock_gettime_monotonic()
   if now < 0L {
     return fail("monotonic clock is unavailable")
   }
@@ -71,9 +71,9 @@ test "Preview 3 repeated cancellation leaves no host operations" {
 
 ///|
 fn test_descriptor_is_open(fd : Int32) -> Bool {
-  match @wasi.native_dup(fd) {
+  match @host_io.native_dup(fd) {
     Some(duplicate) => {
-      @wasi.native_close(duplicate) |> ignore
+      @host_io.native_close(duplicate) |> ignore
       true
     }
     None => false
@@ -136,7 +136,7 @@ test "dropping one inherited stdio handle preserves its peer" {
 ///|
 test "WASI component close cancels pending native registrations" {
   let ctx = WasiComponentCtxBuilder().build()
-  let now = @wasi.native_clock_gettime_monotonic()
+  let now = @host_io.native_clock_gettime_monotonic()
   if now < 0L {
     ctx.close()
     return fail("monotonic clock is unavailable")
@@ -158,7 +158,7 @@ test "WASI component close sweeps resources and preopen roots" {
   let ctx = WasiComponentCtxBuilder()
     .preopened_directory(@test_fs.temp_dir(), "/sandbox", false)
     .build()
-  guard @wasi.native_open(@test_fs.null_device(), [ReadOnly], 0) is Some(fd) else {
+  guard @host_io.native_open(@test_fs.null_device(), [ReadOnly], 0) is Some(fd) else {
     ctx.close()
     return fail("could not open lifecycle test descriptor")
   }
