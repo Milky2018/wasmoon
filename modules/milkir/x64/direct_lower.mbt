@@ -1059,9 +1059,6 @@ fn lower_direct_operation(
     V128Const(low, high) => Some(LoadVectorConstant(low, high))
     NullPtr => Some(LoadNull(Ptr64))
     NullGcRef => Some(LoadNull(GcRef64))
-    CodeAddress(symbol) => Some(LoadAddress(Code(symbol)))
-    ExternalAddress(symbol) => Some(LoadAddress(External(symbol)))
-    DataAddress(symbol) => Some(LoadAddress(Data(symbol)))
     StackAddress(object) => Some(StackAddress(stack_object(object)))
     F32Const(bits) => Some(LoadFloatConstant(F32, bits.to_uint64()))
     F64Const(bits) => Some(LoadFloatConstant(F64, bits))
@@ -1070,7 +1067,6 @@ fn lower_direct_operation(
     GcRefFromBits => Some(CarrierMove(I64, GcRef64))
     Select if result_types.get(0) is Some(V128) => Some(VectorSelect)
     Select if result_types.get(0) is Some(ty) => Some(Select(ty))
-    SpectreGuard => Some(SpectreGuard)
     Vector(Splat(lane)) => Some(VectorSplat(lane))
     Vector(ExtractLane(lane, index, extension)) =>
       Some(VectorExtractLane(lane, index, extension))
@@ -1244,11 +1240,6 @@ fn lower_direct_operation(
         Some(width) => Some(IntWideMultiply(width, signedness))
         None => None
       }
-    IntWithOverflow(operation) =>
-      match optional_gpr_width(result_types.get(0)) {
-        Some(width) => Some(IntWithOverflow(width, operation))
-        None => None
-      }
     FloatUnary(unary) =>
       match result_types.get(0) {
         Some(F32) => Some(FloatUnary(F32, unary))
@@ -1322,7 +1313,6 @@ fn lower_direct_operation(
     AtomicCompareExchange(spec) if spec.endianness == Little =>
       Some(AtomicCompareExchange(spec.width, spec.value_type))
     AtomicFence => Some(AtomicFence)
-    Safepoint(_) => Some(SafepointMarker)
     _ => None
   }
   let selected = match selected {
@@ -1347,11 +1337,6 @@ fn lower_direct_operation(
       [
         @vcode.Input::fixed(selected_operands[0], accumulator),
         @vcode.Input::any(selected_operands[1]),
-      ]
-    IntWithOverflow(_, Mul(_)) =>
-      [
-        @vcode.Input::fixed(selected_operands[0], accumulator),
-        @vcode.Input::fixed(selected_operands[1], temp_reg),
       ]
     AtomicCompareExchange(_, _) =>
       [
@@ -1384,11 +1369,6 @@ fn lower_direct_operation(
       [
         @vcode.Output::fixed(result_types[0], accumulator),
         @vcode.Output::fixed(result_types[1], high),
-      ]
-    IntWithOverflow(_, Mul(_)) =>
-      [
-        @vcode.Output::fixed(result_types[0], accumulator),
-        @vcode.Output::any(result_types[1]),
       ]
     AtomicRmw(_, _, Add | Sub | Exchange) =>
       [@vcode.Output::any(result_types[0])]

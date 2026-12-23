@@ -4,20 +4,20 @@
 
 ///|
 /// Union-Find data structure for grouping LiveRanges into Bundles
-struct UnionFind {
+priv struct UnionFind {
   parent : Array[Int32] // Parent pointer (or self if root)
 }
 
 ///|
 /// Create a new UnionFind with n elements (0..n-1)
-pub fn UnionFind::UnionFind(n : Int32) -> UnionFind {
+fn UnionFind::UnionFind(n : Int32) -> UnionFind {
   { parent: Array::makei(n, i => i), }
 }
 
 ///|
 /// Find the root of the set containing x
 /// Directional linking with path compression takes O(log n) amortized time per operation.
-pub fn UnionFind::find(self : UnionFind, x : Int32) -> Int32 {
+fn UnionFind::find(self : UnionFind, x : Int32) -> Int32 {
   let mut root = x
   while self.parent[root] != root {
     root = self.parent[root]
@@ -34,11 +34,7 @@ pub fn UnionFind::find(self : UnionFind, x : Int32) -> Int32 {
 ///|
 /// Union the set containing `from` into the set containing `to`.
 /// Returns true if a union was performed (sets were different).
-pub fn UnionFind::union_into(
-  self : UnionFind,
-  from : Int32,
-  to : Int32,
-) -> Bool {
+fn UnionFind::union_into(self : UnionFind, from : Int32, to : Int32) -> Bool {
   let from_root = self.find(from)
   let to_root = self.find(to)
   if from_root == to_root {

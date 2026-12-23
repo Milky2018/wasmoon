@@ -1607,83 +1607,6 @@ fn emit_int_compare_immediate(
 }
 
 ///|
-fn emit_int_with_overflow(
-  buffer : CodeBuffer,
-  width : GprWidth,
-  operation : @lowering.IntOverflowOp,
-  left : @vcode.PhysicalReg,
-  right : @vcode.PhysicalReg,
-  result : @vcode.PhysicalReg,
-  overflow : @vcode.PhysicalReg,
-) -> Unit {
-  match operation {
-    Add(signedness) => {
-      let working = if result == right && result != left {
-        @vcode.PhysicalReg(10, Int)
-      } else {
-        result
-      }
-      emit_move(buffer, integer_type(width), working, left)
-      if width == W32 {
-        buffer.encoder.x86_emit_gpr(Add, R32, working.id, right.id)
-      } else {
-        buffer.encoder.x86_emit_gpr(Add, R64, working.id, right.id)
-      }
-      buffer.encoder.x86_emit_setcc_r8(
-        if signedness == Signed {
-          RawVs
-        } else {
-          RawLo
-        },
-        overflow.id,
-      )
-      buffer.encoder.x86_emit_movzx_r32_r8(overflow.id, overflow.id)
-      emit_move(buffer, integer_type(width), result, working)
-    }
-    Sub(signedness) => {
-      let working = if result == right && result != left {
-        @vcode.PhysicalReg(10, Int)
-      } else {
-        result
-      }
-      emit_move(buffer, integer_type(width), working, left)
-      if width == W32 {
-        buffer.encoder.x86_emit_gpr(Sub, R32, working.id, right.id)
-      } else {
-        buffer.encoder.x86_emit_gpr(Sub, R64, working.id, right.id)
-      }
-      buffer.encoder.x86_emit_setcc_r8(
-        if signedness == Signed {
-          RawVs
-        } else {
-          RawLo
-        },
-        overflow.id,
-      )
-      buffer.encoder.x86_emit_movzx_r32_r8(overflow.id, overflow.id)
-      emit_move(buffer, integer_type(width), result, working)
-    }
-    Mul(signedness) => {
-      ignore(left)
-      if width == W32 {
-        if signedness == Signed {
-          buffer.encoder.x86_emit_imul1_r32(right.id)
-        } else {
-          buffer.encoder.x86_emit_mul_r32(right.id)
-        }
-      } else if signedness == Signed {
-        buffer.encoder.x86_emit_imul1_r64(right.id)
-      } else {
-        buffer.encoder.x86_emit_mul_r64(right.id)
-      }
-      buffer.encoder.x86_emit_setcc_r8(RawVs, overflow.id)
-      buffer.encoder.x86_emit_movzx_r32_r8(overflow.id, overflow.id)
-      ignore(result)
-    }
-  }
-}
-
-///|
 fn emit_vector_constant(
   buffer : CodeBuffer,
   destination : @vcode.PhysicalReg,
@@ -1826,23 +1749,6 @@ fn emit_vector_select(
   destination : @vcode.PhysicalReg,
 ) -> Unit raise X64EmitError {
   emit_xmm_select(buffer, V128, condition, when_true, when_false, destination)
-}
-
-///|
-fn emit_spectre_guard(
-  buffer : CodeBuffer,
-  condition : @vcode.PhysicalReg,
-  true_address : @vcode.PhysicalReg,
-  false_address : @vcode.PhysicalReg,
-  destination : @vcode.PhysicalReg,
-) -> Unit {
-  buffer.encoder.x86_emit_gpr(Test, R32, condition.id, condition.id)
-  if destination == true_address {
-    buffer.encoder.x86_emit_cmovcc_rr(RawEq, destination.id, false_address.id)
-  } else {
-    emit_move(buffer, Ptr64, destination, false_address)
-    buffer.encoder.x86_emit_cmovcc_rr(RawNe, destination.id, true_address.id)
-  }
 }
 
 ///|
@@ -4457,17 +4363,20 @@ fn[Inst] emit_edits_at(
   instruction : @vcode.Instruction,
   placement : @vcode.PointPlacement,
 ) -> Unit raise X64EmitError {
-  if allocation.edits_at(instruction, placement).is_empty() {
+  let edits = allocation.edits_at(instruction, placement)
+  if edits.is_empty() {
     return
   }
-  let resolved = @vcode.plan_parallel_moves(
-    @vcode.allocation_edit_moves(function, allocation, instruction, placement),
-    int_transfer_scratch(),
-    fp_transfer_scratch(),
-  ) catch {
-    error => raise InvalidParallelMove(cause=error)
-  }
-  emit_resolved_moves(buffer, frame, resolved)
+  @vcode.emit_instruction_edits(
+    function,
+    edits,
+    buffer,
+    frame,
+    X64Frame::slot_offset,
+    emit_move,
+    emit_stack_access,
+    UnresolvedStackMove,
+  )
 }
 
 ///|
@@ -4786,16 +4695,6 @@ fn emit_instruction(
     LoadVectorConstant(low, high) =>
       emit_vector_constant(buffer, reg(0), low, high)
     LoadNull(_) => emit_constant(buffer, W64, reg(0), 0UL)
-    LoadAddress(address) => {
-      let target : @code_object.RelocationTarget = match address {
-        Code(symbol) => Code(symbol)
-        External(symbol) => External(symbol)
-        Data(symbol) => Data(symbol)
-      }
-      let immediate_offset = buffer.position() + 2
-      buffer.encoder.x86_emit_mov_imm64(reg(0).id, 0L)
-      buffer.relocations.push(Relocation(immediate_offset, Absolute64, target))
-    }
     StackAddress(object) =>
       match frame.stack_object_offset(object) {
         Some(offset) => emit_stack_address(buffer, reg(0), offset)
@@ -4828,10 +4727,6 @@ fn emit_instruction(
         F32 | F64 => emit_xmm_select(buffer, ty, reg(0), reg(1), reg(2), reg(3))
         V128 => raise InvalidFloatInstruction
       }
-    SpectreGuard =>
-      // CMOV preserves the bounds-condition data dependency without creating
-      // a second branch for the processor to mispredict.
-      emit_spectre_guard(buffer, reg(0), reg(1), reg(2), reg(3))
     VectorSelect => emit_vector_select(buffer, reg(0), reg(1), reg(2), reg(3))
     VectorSplat(lane) => emit_vector_splat(buffer, lane, reg(0), reg(1))
     VectorExtractLane(lane, index, extension) =>
@@ -5000,16 +4895,6 @@ fn emit_instruction(
       } else {
         buffer.encoder.x86_emit_mul_r32(reg(1).id)
       }
-    IntWithOverflow(width, operation) =>
-      emit_int_with_overflow(
-        buffer,
-        width,
-        operation,
-        reg(0),
-        reg(1),
-        reg(2),
-        reg(3),
-      )
     IntRemainder(width, signedness) =>
       if signedness == Signed {
         if width == W32 {
@@ -5537,10 +5422,6 @@ fn emit_instruction(
       emit_atomic_result(buffer, width, reg(3))
     }
     AtomicFence => buffer.encoder.x86_emit_mfence()
-    SafepointMarker => {
-      metadata_offset = buffer.position()
-      buffer.emit_byte(0x90)
-    }
     PreserveLiveCall(target) => {
       let saves = match buffer.call_saves {
         Some(saves) => saves
@@ -5804,13 +5685,11 @@ fn max_single_inst_bytes(
 ) -> Int64 {
   match function.instruction(instruction).unwrap() {
     KeepAlive(_) => 0L
-    SafepointMarker => 4L
     Trap(_) | AtomicFence => 8L
     Move(_)
     | CarrierMove(_, _)
     | LoadNull(_)
     | LoadConstant(_, _)
-    | LoadAddress(_)
     | StackAddress(_)
     | IntUnary(_, Mvn | Neg | Rev)
     | FloatUnary(_, SquareRoot | Ceil | Floor | Truncate | Nearest)
@@ -5818,7 +5697,6 @@ fn max_single_inst_bytes(
     | VectorRelaxedTruncSigned(_)
     | TrapIfZero(_) => 12L
     Select(I32 | I64 | Ptr64 | GcRef64)
-    | SpectreGuard
     | TrapIfFloat(_, _)
     | IntHighMultiply(_, _)
     | IntWideMultiply(_, _) => 16L
@@ -5839,8 +5717,7 @@ fn max_single_inst_bytes(
     | CompareSetImmediate(_, _, _)
     | ReferenceCompareSet(_, _)
     | ReferenceCompareSetImmediate(_, _)
-    | IntRemainder(_, _)
-    | IntWithOverflow(_, _) => 28L
+    | IntRemainder(_, _) => 28L
     LoadVectorConstant(low, high) =>
       if low == 0UL && high == 0UL {
         8L

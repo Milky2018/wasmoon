@@ -57,22 +57,38 @@ pub fn[Inst] live_call_registers(
       Stack(_) => 0UL
     }
   }
-  fn edit_effect(edits : ArrayView[Edit]) -> RegisterEffect {
+  fn single_edit_effect(edit : Edit) -> RegisterEffect {
+    let (value, from, to_) : (Value, Location, Location) = match edit.kind {
+      Spill(value~, reg~, slot~) => (value, Register(reg), Stack(slot))
+      Reload(value~, slot~, reg~) => (value, Stack(slot), Register(reg))
+      Move(value~, from~, to~) => (value, Register(from), Register(to))
+      EdgeMove(value~, from~, to~, ..) => (value, from, to)
+    }
+    if from != to_ {
+      {
+        reads: location_bit(from, function.value_type(value).unwrap()),
+        writes: location_bit(to_, V128),
+      }
+    } else {
+      { reads: 0UL, writes: 0UL, }
+    }
+  }
+  fn parallel_edit_effect(edits : ArrayView[Edit]) -> RegisterEffect {
     let mut reads = 0UL
     let mut writes = 0UL
     for edit in edits {
-      let (value, from, to_) : (Value, Location, Location) = match edit.kind {
-        Spill(value~, reg~, slot~) => (value, Register(reg), Stack(slot))
-        Reload(value~, slot~, reg~) => (value, Stack(slot), Register(reg))
-        Move(value~, from~, to~) => (value, Register(from), Register(to))
-        EdgeMove(value~, from~, to~, ..) => (value, from, to)
-      }
-      if from != to_ {
-        reads = reads | location_bit(from, function.value_type(value).unwrap())
-        writes = writes | location_bit(to_, V128)
-      }
+      let one = single_edit_effect(edit)
+      reads = reads | one.reads
+      writes = writes | one.writes
     }
     { reads, writes, }
+  }
+  fn sequential_edit_effect(edits : ArrayView[Edit]) -> RegisterEffect {
+    let mut suffix : RegisterEffect = { reads: 0UL, writes: 0UL, }
+    for i = edits.length() - 1; i >= 0; i = i - 1 {
+      suffix = single_edit_effect(edits[i]).then(suffix)
+    }
+    suffix
   }
   fn abi_register_effect(
     instruction : Instruction,
@@ -121,7 +137,7 @@ pub fn[Inst] live_call_registers(
       edges[block].push(
         (
           function.allocation_block_successor_at(block, s),
-          edit_effect(allocation.edge_edits_at(handle, s)),
+          parallel_edit_effect(allocation.edge_edits_at(handle, s)),
         ),
       )
     }
@@ -149,7 +165,9 @@ pub fn[Inst] live_call_registers(
         suffix = group.then(suffix)
         continue j
       }
-      suffix = edit_effect(allocation.edits_at(instruction, After)).then(suffix)
+      suffix = sequential_edit_effect(allocation.edits_at(instruction, After)).then(
+        suffix,
+      )
       if is_preserving_call(inst) {
         sites.push((id, block, suffix))
       }
@@ -174,7 +192,7 @@ pub fn[Inst] live_call_registers(
         }
       }
       suffix = RegisterEffect::{ reads, writes, }.then(suffix)
-      suffix = edit_effect(allocation.edits_at(instruction, Before)).then(
+      suffix = sequential_edit_effect(allocation.edits_at(instruction, Before)).then(
         suffix,
       )
       continue i - 1

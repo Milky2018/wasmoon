@@ -972,44 +972,6 @@ test "X64 verifier requires early-clobber atomic loop results" {
 }
 
 ///|
-test "X64 verifier rejects a safepoint marker without metadata" {
-  let builder : @vcode.Builder[@x64.X64Inst] = Builder("unmarked_safepoint", [])
-  let entry = builder.entry_block()
-  builder.append_body(
-    entry,
-    SafepointMarker,
-    [],
-    [],
-    [],
-    @vcode.InstructionMetadata::empty(),
-  )
-  |> ignore
-  builder.set_terminator(
-    entry,
-    Return,
-    [],
-    [],
-    [],
-    @vcode.InstructionMetadata::empty(),
-  )
-  |> ignore
-  try @x64.verify_vcode(builder.finish()) catch {
-    error =>
-      inspect(
-        error,
-        content=(
-          #|InvalidInstruction(
-          #|  instruction=i0,
-          #|  message="safepoint marker requires safepoint metadata",
-          #|)
-        ),
-      )
-  } noraise {
-    _ => fail("expected unmarked safepoint to be rejected")
-  }
-}
-
-///|
 /// Regression test for ISS-365.
 ///
 /// A variable rotate always writes `rcx`, because the emitter materializes the

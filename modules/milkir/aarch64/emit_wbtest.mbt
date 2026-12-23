@@ -92,19 +92,56 @@ test "AArch64 stack load pairs respect scaled offsets and register conflicts" {
 }
 
 ///|
-test "AArch64 Spectre guard emits conditional select followed by CSDB" {
-  let buffer = CodeBuffer()
-  emit_spectre_guard(
-    buffer,
-    PhysicalReg(0, Int),
-    PhysicalReg(1, Int),
-    PhysicalReg(2, Int),
-    PhysicalReg(3, Int),
+test "AArch64 emit_edits_at preserves sequential scratch reload-then-spill order" {
+  let builder : @vcode.Builder[AArch64Inst] = @vcode.Builder::new_with_protocol(
+    "sequential_spill_edit",
+    Internal,
+    [],
+    [],
   )
-  inspect(
-    @hex.encode(Bytes::from_array(buffer.code)),
-    content="1f0000712310829a9f2203d5",
+  let entry = builder.entry_block()
+  let metadata = @vcode.InstructionMetadata::empty()
+  let (def_inst, values) = builder.append_body(
+    entry,
+    LoadConstant(W64, 7UL),
+    [],
+    [@vcode.Output::any(I64)],
+    [],
+    metadata,
   )
+  let v0 = values[0]
+  let term = builder.set_terminator(entry, Return, [], [], [], metadata)
+  let function = builder.finish()
+  let allocation = @vcode.Allocation::for_function(function)
+  let s0 = allocation.create_stack_slot(I64, 8, 8)
+  let s1 = allocation.create_stack_slot(I64, 8, 8)
+  let x0 = int_physical(0)
+  let x17 = int_physical(17)
+  assert_true(allocation.assign_value(v0, Register(x0)))
+  assert_true(allocation.assign_operand(def_inst, 0, x0))
+  assert_true(
+    allocation.add_edit(
+      @vcode.Edit::spill(function.after(def_inst).unwrap(), v0, x0, s0),
+    ),
+  )
+  assert_true(
+    allocation.add_edit(
+      @vcode.Edit::reload(function.before(term).unwrap(), v0, s0, x17),
+    ),
+  )
+  assert_true(
+    allocation.add_edit(
+      @vcode.Edit::spill(function.before(term).unwrap(), v0, x17, s1),
+    ),
+  )
+  @vcode.verify_allocation_invariants(function, allocation)
+  let frame = plan_frame(function, allocation)
+  let disasm = emit(function, allocation, frame).disassemble()
+  let reload_idx = disasm
+    .search_by(row => row.1.has_prefix("ldr x17,"))
+    .unwrap()
+  let spill_idx = disasm.search_by(row => row.1.has_prefix("str x17,")).unwrap()
+  assert_true(reload_idx < spill_idx)
 }
 
 ///|
@@ -282,39 +319,6 @@ test "AArch64 immediate shift encodings cover both widths and boundaries" {
       #|  2332359781,
       #|]
     ),
-  )
-}
-
-///|
-test "AArch64 overflow arithmetic encodes every width and signedness" {
-  let buffer = CodeBuffer()
-  let operations : Array[@lowering.IntOverflowOp] = [
-    Add(Signed),
-    Add(Unsigned),
-    Sub(Signed),
-    Sub(Unsigned),
-    Mul(Signed),
-    Mul(Unsigned),
-  ]
-  for width in [GprWidth::W32, W64] {
-    for operation in operations {
-      emit_int_with_overflow(
-        buffer,
-        width,
-        operation,
-        PhysicalReg(0, Int),
-        PhysicalReg(1, Int),
-        PhysicalReg(2, Int),
-        PhysicalReg(3, Int),
-      )
-    }
-  }
-  inspect(
-    @hex.encode(Bytes::from_array(buffer.code)),
-    content="0200012be3779f9a0200012be3379f9a0200016be3779f9a0200016be3279f9a" +
-      "107c219b027e40931f0202ebe3079f9a107ca19be203102a1f0202ebe3079f9a" +
-      "020001abe3779f9a020001abe3379f9a020001ebe3779f9a020001ebe3279f9a" +
-      "027c019b107c419b1ffe82ebe3079f9a027c019b107cc19b1f0200f1e3079f9a",
   )
 }
 

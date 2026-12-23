@@ -139,7 +139,7 @@ fn link_internal_reads(
       }
     }
   }
-  let mut groups : @unionfind.UnionFind? = None
+  let mut groups : UnionFind? = None
   for producer, def in operands {
     if def.timing is Early && !(def.role is Use) {
       guard readers.get((def.vreg.id, def.vreg.class)) is Some(indices) else {

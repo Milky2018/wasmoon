@@ -13,8 +13,6 @@ import {
 // Values
 pub fn[Inst] allocation_edge_moves(Function[Inst], Allocation, Block, Int32) -> Array[ParallelMove]
 
-pub fn[Inst] allocation_edit_moves(Function[Inst], Allocation, Instruction, PointPlacement) -> Array[ParallelMove]
-
 pub fn call_argument_inputs(Array[Value], ArrayView[CallArgumentLocation], (@allocation_types.PhysicalReg) -> Bool) -> Array[Input]
 
 pub fn call_argument_transfers(Allocation, Instruction, Array[@native_types.ValueType], ArrayView[CallArgumentLocation], operand_start? : Int32, stack_base? : Int32, callee? : (Int32, @allocation_types.PhysicalReg), result_area? : (Int32, @allocation_types.PhysicalReg)) -> Array[CallTransfer]
@@ -28,6 +26,8 @@ pub fn direct_source_metadata(@native_types.SourceLocation?, @native_types.Stack
 pub fn[Buffer, Frame, E : Error] emit_call_stack_transfers(ResolvedCallTransferPlan, Buffer, Frame, (Frame, StackSlot) -> Int32?, (Buffer, Bool, @native_types.ValueType, @allocation_types.PhysicalReg, Int32) -> Unit raise E) -> Unit raise E
 
 pub fn[Inst, Buffer, Frame, E : Error] emit_incoming_values(Function[Inst], Allocation, ArrayView[Instruction], Int32, (Inst) -> (@native_types.ValueType, CallArgumentLocation, Int32)?, Buffer, Frame, Int32?, (Frame, StackSlot) -> Int32?, (@native_types.ValueType) -> @allocation_types.PhysicalReg, @allocation_types.PhysicalReg, @allocation_types.PhysicalReg, (Buffer, Frame, ResolvedMovePlan) -> Unit raise E, (Buffer, Bool, @native_types.ValueType, @allocation_types.PhysicalReg, Int32) -> Unit raise E, (MoveResolveError) -> E, E) -> Unit raise E
+
+pub fn[Inst, Buffer, Frame, E : Error] emit_instruction_edits(Function[Inst], ArrayView[Edit], Buffer, Frame, (Frame, StackSlot) -> Int32?, (Buffer, @native_types.ValueType, @allocation_types.PhysicalReg, @allocation_types.PhysicalReg) -> Unit, (Buffer, Bool, @native_types.ValueType, @allocation_types.PhysicalReg, Int32) -> Unit raise E, E) -> Unit raise E
 
 pub fn[Buffer, Frame, E : Error] emit_resolved_moves(ResolvedMovePlan, Buffer, Frame, (Frame, StackSlot) -> Int32?, (Frame) -> Int32?, (Buffer, @native_types.ValueType, @allocation_types.PhysicalReg, @allocation_types.PhysicalReg) -> Unit, (Buffer, Bool, @native_types.ValueType, @allocation_types.PhysicalReg, Int32) -> Unit raise E, E, E) -> Unit raise E
 
@@ -881,16 +881,6 @@ pub fn SymbolReference::not_equal(Self, Self) -> Bool
 pub fn SymbolReference::to_repr(Self) -> @debug.Repr
 
 #derive(Eq, @debug.Debug)
-pub(all) enum SymbolicAddress {
-  Code(@native_types.CodeSymbol)
-  External(@native_types.ExternalSymbol)
-  Data(@native_types.DataSymbol)
-}
-pub fn SymbolicAddress::equal(Self, Self) -> Bool
-pub fn SymbolicAddress::not_equal(Self, Self) -> Bool
-pub fn SymbolicAddress::to_repr(Self) -> @debug.Repr
-
-#derive(Eq, @debug.Debug)
 pub(all) enum TargetCompileEvent {
   TargetAnalysisStarted
   TargetConstructionStarted
@@ -940,7 +930,6 @@ pub fn[Inst] TargetInstructionVerifier::outgoing_reg(Self[Inst], @native_types.V
 pub fn[Inst] TargetInstructionVerifier::platform_call(Self[Inst], @native_types.Signature, (Array[@native_types.ValueType]) -> CallLayout, (@allocation_types.PhysicalReg) -> Bool, () -> Array[@allocation_types.PhysicalReg]) -> Unit raise TargetVCodeVerifyError
 pub fn[Inst] TargetInstructionVerifier::reference_compare(Self[Inst], @native_types.ValueType) -> Unit raise TargetVCodeVerifyError
 pub fn[Inst] TargetInstructionVerifier::return_shape(Self[Inst]) -> Unit raise TargetVCodeVerifyError
-pub fn[Inst] TargetInstructionVerifier::safepoint_marker(Self[Inst]) -> Unit raise TargetVCodeVerifyError
 pub fn[Inst] TargetInstructionVerifier::scalar_load(Self[Inst], @native_types.AccessWidth, @native_types.LoadExtension, @native_types.ValueType, target~ : String) -> Unit raise TargetVCodeVerifyError
 pub fn[Inst] TargetInstructionVerifier::scalar_select(Self[Inst], @native_types.ValueType) -> Unit raise TargetVCodeVerifyError
 pub fn[Inst] TargetInstructionVerifier::scalar_store(Self[Inst], @native_types.AccessWidth, @native_types.ValueType, target~ : String) -> Unit raise TargetVCodeVerifyError

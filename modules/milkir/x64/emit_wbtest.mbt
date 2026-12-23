@@ -1,17 +1,54 @@
 ///|
-test "x64 Spectre guard emits a branch-free conditional move" {
-  let buffer = CodeBuffer()
-  emit_spectre_guard(
-    buffer,
-    PhysicalReg(0, Int),
-    PhysicalReg(1, Int),
-    PhysicalReg(2, Int),
-    PhysicalReg(3, Int),
+test "x64 emit_edits_at preserves sequential scratch reload-then-spill order" {
+  let builder : @vcode.Builder[X64Inst] = @vcode.Builder::new_with_protocol(
+    "sequential_spill_edit",
+    Internal,
+    [],
+    [],
   )
-  debug_inspect(
-    buffer.code,
-    content="[0x85, 0xc0, 0x48, 0x89, 0xd3, 0x48, 0x0f, 0x45, 0xd9]",
+  let entry = builder.entry_block()
+  let metadata = @vcode.InstructionMetadata::empty()
+  let (def_inst, values) = builder.append_body(
+    entry,
+    LoadConstant(W64, 7UL),
+    [],
+    [@vcode.Output::any(I64)],
+    [],
+    metadata,
   )
+  let v0 = values[0]
+  let term = builder.set_terminator(entry, Return, [], [], [], metadata)
+  let function = builder.finish()
+  let allocation = @vcode.Allocation::for_function(function)
+  let s0 = allocation.create_stack_slot(I64, 8, 8)
+  let s1 = allocation.create_stack_slot(I64, 8, 8)
+  let r0 = int_physical(0)
+  let r10 = int_physical(10)
+  assert_true(allocation.assign_value(v0, Register(r0)))
+  assert_true(allocation.assign_operand(def_inst, 0, r0))
+  assert_true(
+    allocation.add_edit(
+      @vcode.Edit::spill(function.after(def_inst).unwrap(), v0, r0, s0),
+    ),
+  )
+  assert_true(
+    allocation.add_edit(
+      @vcode.Edit::reload(function.before(term).unwrap(), v0, s0, r10),
+    ),
+  )
+  assert_true(
+    allocation.add_edit(
+      @vcode.Edit::spill(function.before(term).unwrap(), v0, r10, s1),
+    ),
+  )
+  @vcode.verify_allocation_invariants(function, allocation)
+  let frame = plan_frame(function, allocation)
+  let disasm = emit(function, allocation, frame).disassemble()
+  let reload_idx = disasm
+    .search_by(row => row.1.has_prefix("mov r10, "))
+    .unwrap()
+  let spill_idx = disasm.search_by(row => row.1.has_suffix(", r10")).unwrap()
+  assert_true(reload_idx < spill_idx)
 }
 
 ///|

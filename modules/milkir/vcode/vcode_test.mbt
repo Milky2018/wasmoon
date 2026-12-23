@@ -546,12 +546,6 @@ test "Allocation checker requires indexed reload and spill edits" {
       #|[Spill(value=v1, reg=p0:int, slot=stack1)]
     ),
   )
-  assert_eq(@vcode.allocation_edit_moves(function, allocation, add, Before), [
-    ParallelMove(I64, Stack(parameter_slot), Register(transfer_reg)),
-  ])
-  assert_eq(@vcode.allocation_edit_moves(function, allocation, add, After), [
-    ParallelMove(I64, Register(transfer_reg), Stack(result_slot)),
-  ])
   @vcode.verify_allocated(function, allocation)
 }
 

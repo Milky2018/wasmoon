@@ -109,18 +109,6 @@ fn transfer_uses_int_scratch(
         value_home(function, allocation, instruction, 0) is Stack(_) {
         return true
       }
-      if group == 0 {
-        for placement in [@vcode.PointPlacement::Before, After] {
-          if !allocation.edits_at(instruction, placement).is_empty() &&
-            moves_use(
-              @vcode.allocation_edit_moves(
-                function, allocation, instruction, placement,
-              ),
-            ) {
-            return true
-          }
-        }
-      }
       let call = instruction_call_plan(inst, allocation, instruction) catch {
         error => raise CallPlanningFailed(cause=error)
       }

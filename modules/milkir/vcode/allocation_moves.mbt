@@ -30,19 +30,6 @@ fn[Inst] parallel_moves_for_edits(
 }
 
 ///|
-pub fn[Inst] allocation_edit_moves(
-  function : Function[Inst],
-  allocation : Allocation,
-  instruction : Instruction,
-  placement : PointPlacement,
-) -> Array[ParallelMove] {
-  parallel_moves_for_edits(
-    function,
-    allocation.edits_at(instruction, placement),
-  )
-}
-
-///|
 pub fn[Inst] allocation_edge_moves(
   function : Function[Inst],
   allocation : Allocation,

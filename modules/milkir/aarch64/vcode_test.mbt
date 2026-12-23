@@ -1157,47 +1157,6 @@ test "AArch64 verifier requires early-clobber atomic loop results" {
 }
 
 ///|
-test "AArch64 verifier rejects a safepoint marker without metadata" {
-  let builder : @vcode.Builder[@aarch64.AArch64Inst] = Builder(
-    "unmarked_safepoint",
-    [],
-  )
-  let entry = builder.entry_block()
-  builder.append_body(
-    entry,
-    SafepointMarker,
-    [],
-    [],
-    [],
-    @vcode.InstructionMetadata::empty(),
-  )
-  |> ignore
-  builder.set_terminator(
-    entry,
-    Return,
-    [],
-    [],
-    [],
-    @vcode.InstructionMetadata::empty(),
-  )
-  |> ignore
-  try @aarch64.verify_vcode(builder.finish()) catch {
-    error =>
-      inspect(
-        error,
-        content=(
-          #|InvalidInstruction(
-          #|  instruction=i0,
-          #|  message="safepoint marker requires safepoint metadata",
-          #|)
-        ),
-      )
-  } noraise {
-    _ => fail("expected unmarked safepoint to be rejected")
-  }
-}
-
-///|
 test "AArch64 verifier rejects an unencodable comparison immediate" {
   let builder : @vcode.Builder[@aarch64.AArch64Inst] = Builder(
     "bad_compare_immediate",

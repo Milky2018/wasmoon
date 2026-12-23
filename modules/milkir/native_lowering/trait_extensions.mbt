@@ -26,15 +26,6 @@ pub extend IntComparison with Eq::{not_equal, equal}
 pub extend IntComparison with Hash::{hash, hash_combine}
 
 ///|
-pub extend IntOverflowOp with Debug::{to_repr}
-
-///|
-pub extend IntOverflowOp with Eq::{not_equal, equal}
-
-///|
-pub extend IntOverflowOp with Hash::{hash, hash_combine}
-
-///|
 pub extend FloatUnaryOp with Debug::{to_repr}
 
 ///|

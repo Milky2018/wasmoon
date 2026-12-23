@@ -191,13 +191,11 @@ pub(all) enum AArch64Inst {
   LoadConstant(@vcode.RegisterWidth, UInt64)
   LoadVectorConstant(UInt64, UInt64)
   LoadNull(@native_types.ValueType)
-  LoadAddress(@vcode.SymbolicAddress)
   StackAddress(@vcode.SizedStackObject)
   LoadFloatConstant(@native_types.ValueType, UInt64)
   Move(@native_types.ValueType)
   CarrierMove(@native_types.ValueType, @native_types.ValueType)
   Select(@native_types.ValueType)
-  SpectreGuard
   VectorSelect
   VectorSplat(@native_lowering.VectorLane)
   VectorExtractLane(@native_lowering.VectorLane, Int32, @native_types.Signedness?)
@@ -232,7 +230,6 @@ pub(all) enum AArch64Inst {
   IntExtractBits(@vcode.RegisterWidth, Int32, Int32)
   PopulationCount(@vcode.RegisterWidth)
   IntHighMultiply(@vcode.RegisterWidth, @native_types.Signedness)
-  IntWithOverflow(@vcode.RegisterWidth, @native_lowering.IntOverflowOp)
   IntRemainder(@vcode.RegisterWidth, @native_types.Signedness)
   TrapIfZero(@vcode.RegisterWidth)
   TrapIfSignedDivOverflow(@vcode.RegisterWidth)
@@ -274,7 +271,6 @@ pub(all) enum AArch64Inst {
   AtomicRmw(@native_types.AccessWidth, @native_types.ValueType, @native_lowering.AtomicRmwOp)
   AtomicCompareExchange(@native_types.AccessWidth, @native_types.ValueType)
   AtomicFence
-  SafepointMarker
   PlatformCall(@native_types.ExternalSymbol, @native_types.Signature)
   PreserveLiveCall(@native_types.ExternalSymbol)
   ReturnsTwicePlatformCall(@native_types.ExternalSymbol, @native_types.Signature)
@@ -346,8 +342,6 @@ pub fn DirectLoweringSession::sink(Self) -> @native_lowering.TargetSink
 type SelectedFunction
 
 // Type aliases
-pub using @vcode {type SymbolicAddress as AArch64Address}
-
 pub using @vcode {type IntegerCondition as AArch64Condition}
 
 pub using @native_lowering {type FloatBinaryOp as AArch64FloatBinary}

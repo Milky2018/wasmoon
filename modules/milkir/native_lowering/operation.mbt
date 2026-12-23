@@ -46,14 +46,6 @@ pub(all) enum IntComparison {
 
 ///|
 #derive(Debug, Eq, Hash)
-pub(all) enum IntOverflowOp {
-  Add(@native.Signedness)
-  Sub(@native.Signedness)
-  Mul(@native.Signedness)
-}
-
-///|
-#derive(Debug, Eq, Hash)
 pub(all) enum FloatUnaryOp {
   Negate
   Absolute
@@ -453,18 +445,10 @@ pub(all) enum Operation {
   V128Const(UInt64, UInt64)
   NullPtr
   NullGcRef
-  CodeAddress(@native.CodeSymbol)
-  ExternalAddress(@native.ExternalSymbol)
-  DataAddress(@native.DataSymbol)
   EnvironmentField(@native.EnvironmentField, @native.EnvironmentFieldStability)
   StackAddress(@native.StackObject)
   Copy
   Select
-  /// A conditional pointer select that must preserve a data dependency from
-  /// the bounds condition to the selected address. Targets must not lower it
-  /// as a branch; architectures that require it must also emit a speculation
-  /// barrier after the conditional select.
-  SpectreGuard
   GcRefAddress
   GcRefFromBits
   PointerOffset
@@ -490,7 +474,6 @@ pub(all) enum Operation {
   IntWideMultiply(@native.Signedness)
   /// Bitwise `left & ~right` on matching `I32` or `I64` operands.
   IntAndNot
-  IntWithOverflow(IntOverflowOp)
   IntCompareSelect(IntComparison)
   IntCompareSelectImmediate(IntComparison, UInt64)
   /// Select `yes` when `(lhs & rhs) != 0` (`true`) or `== 0` (`false`), matching `BranchBitTest`.
@@ -524,7 +507,6 @@ pub(all) enum Operation {
   VectorLoad(VectorLoadSpec)
   VectorStoreLane(VectorStoreLaneSpec)
   Call(@native.NativeCall)
-  Safepoint(@native.SafepointKind)
 }
 
 ///|
@@ -564,14 +546,10 @@ pub fn Operation::copy(self : Operation) -> Operation {
     | V128Const(_, _)
     | NullPtr
     | NullGcRef
-    | CodeAddress(_)
-    | ExternalAddress(_)
-    | DataAddress(_)
     | EnvironmentField(_, _)
     | StackAddress(_)
     | Copy
     | Select
-    | SpectreGuard
     | GcRefAddress
     | GcRefFromBits
     | PointerOffset
@@ -593,7 +571,6 @@ pub fn Operation::copy(self : Operation) -> Operation {
     | IntHighMultiply(_)
     | IntWideMultiply(_)
     | IntAndNot
-    | IntWithOverflow(_)
     | IntCompareSelect(_)
     | IntCompareSelectImmediate(_, _)
     | IntBitTestSelect(_)
@@ -620,8 +597,7 @@ pub fn Operation::copy(self : Operation) -> Operation {
     | AtomicCompareExchange(_)
     | AtomicFence
     | VectorLoad(_)
-    | VectorStoreLane(_)
-    | Safepoint(_) => self
+    | VectorStoreLane(_) => self
   }
 }
 
@@ -1260,24 +1236,6 @@ pub fn verify_operation_contract(
       require_shape(operands, results, [], [V128], "v128.const")
     NullPtr => require_shape(operands, results, [], [Ptr64], "ptr.null")
     NullGcRef => require_shape(operands, results, [], [GcRef64], "gcref.null")
-    CodeAddress(symbol) =>
-      if symbol.name.is_empty() {
-        operation_error("code symbol must not be empty")
-      } else {
-        require_shape(operands, results, [], [Ptr64], "code.address")
-      }
-    ExternalAddress(symbol) =>
-      if symbol.name.is_empty() {
-        operation_error("external symbol must not be empty")
-      } else {
-        require_shape(operands, results, [], [Ptr64], "external.address")
-      }
-    DataAddress(symbol) =>
-      if symbol.name.is_empty() {
-        operation_error("data symbol must not be empty")
-      } else {
-        require_shape(operands, results, [], [Ptr64], "data.address")
-      }
     EnvironmentField(field, _) =>
       if field.name.is_empty() {
         operation_error("environment field identity must not be empty")
@@ -1314,14 +1272,6 @@ pub fn verify_operation_contract(
       }
       None
     }
-    SpectreGuard =>
-      require_shape(
-        operands,
-        results,
-        [I32, Ptr64, Ptr64],
-        [Ptr64],
-        "spectre.guard",
-      )
     GcRefAddress =>
       require_shape(operands, results, [GcRef64], [Ptr64], "gcref.address")
     GcRefFromBits =>
@@ -1574,19 +1524,6 @@ pub fn verify_operation_contract(
         results[0] != operands[0] {
         return operation_error(
           "integer and-not expects two matching i32 or i64 operands and result",
-        )
-      }
-      None
-    }
-    IntWithOverflow(_) => {
-      if operands.length() != 2 ||
-        results.length() != 2 ||
-        !is_integer_type(operands[0]) ||
-        operands[0] != operands[1] ||
-        results[0] != operands[0] ||
-        results[1] != I32 {
-        return operation_error(
-          "integer overflow operation expects matching integer operands and [integer, i32] results",
         )
       }
       None
@@ -1881,7 +1818,6 @@ pub fn verify_operation_contract(
             None
           }
       }
-    Safepoint(_) => require_shape(operands, results, [], [], "safepoint")
   }
 }
 
@@ -1945,16 +1881,6 @@ pub fn Operation::semantics(self : Operation) -> @native.OperationSemantics {
     EnvironmentField(_, _) =>
       { ..@native.OperationSemantics::pure(), memory: Read, }
     Call(call) => call.behavior.semantics()
-    Safepoint(Gc) =>
-      { ..@native.OperationSemantics::pure(), gc_safepoint: true, }
-    Safepoint(Cancellation) =>
-      { ..@native.OperationSemantics::pure(), cancellation_safepoint: true, }
-    Safepoint(GcAndCancellation) =>
-      {
-        ..@native.OperationSemantics::pure(),
-        gc_safepoint: true,
-        cancellation_safepoint: true,
-      }
     I32Const(_)
     | I64Const(_)
     | F32Const(_)
@@ -1962,13 +1888,9 @@ pub fn Operation::semantics(self : Operation) -> @native.OperationSemantics {
     | V128Const(_, _)
     | NullPtr
     | NullGcRef
-    | CodeAddress(_)
-    | ExternalAddress(_)
-    | DataAddress(_)
     | StackAddress(_)
     | Copy
     | Select
-    | SpectreGuard
     | GcRefAddress
     | GcRefFromBits
     | PointerOffset
@@ -1990,7 +1912,6 @@ pub fn Operation::semantics(self : Operation) -> @native.OperationSemantics {
     | IntHighMultiply(_)
     | IntWideMultiply(_)
     | IntAndNot
-    | IntWithOverflow(_)
     | IntCompareSelect(_)
     | IntCompareSelectImmediate(_, _)
     | IntBitTestSelect(_)

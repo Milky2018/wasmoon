@@ -565,9 +565,6 @@ fn lower_direct_operation(
     V128Const(low, high) => Some(LoadVectorConstant(low, high))
     NullPtr => Some(LoadNull(Ptr64))
     NullGcRef => Some(LoadNull(GcRef64))
-    CodeAddress(symbol) => Some(LoadAddress(Code(symbol)))
-    ExternalAddress(symbol) => Some(LoadAddress(External(symbol)))
-    DataAddress(symbol) => Some(LoadAddress(Data(symbol)))
     StackAddress(object) => {
       let (size, alignment) = session.state.stack_object(object.id)
       Some(StackAddress(SizedStackObject(object.id, size, alignment)))
@@ -579,7 +576,6 @@ fn lower_direct_operation(
     GcRefFromBits => Some(CarrierMove(I64, GcRef64))
     Select if result_types.get(0) is Some(V128) => Some(VectorSelect)
     Select if result_types.get(0) is Some(ty) => Some(Select(ty))
-    SpectreGuard => Some(SpectreGuard)
     Vector(Splat(lane)) => Some(VectorSplat(lane))
     Vector(ExtractLane(lane, index, extension)) =>
       Some(VectorExtractLane(lane, index, extension))
@@ -720,11 +716,6 @@ fn lower_direct_operation(
         Some(width) => Some(IntHighMultiply(width, signedness))
         None => None
       }
-    IntWithOverflow(operation) =>
-      match optional_gpr_width(result_types.get(0)) {
-        Some(width) => Some(IntWithOverflow(width, operation))
-        None => None
-      }
     FloatUnary(unary) =>
       match result_types.get(0) {
         Some(F32) => Some(FloatUnary(F32, unary))
@@ -788,7 +779,6 @@ fn lower_direct_operation(
     AtomicCompareExchange(spec) if spec.endianness == Little =>
       Some(AtomicCompareExchange(spec.width, spec.value_type))
     AtomicFence => Some(AtomicFence)
-    Safepoint(_) => Some(SafepointMarker)
     _ => None
   }
   let selected = match selected {
