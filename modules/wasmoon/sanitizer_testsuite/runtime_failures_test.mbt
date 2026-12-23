@@ -205,7 +205,7 @@ test "memory and table constructors reject invalid host arguments without aborti
   let store = @runtime.Store()
   defer store.close()
   let missing = try {
-    store.get_memory(0) |> ignore
+    store.get_mem(0) |> ignore
     false
   } catch {
     UndefinedElement => true
@@ -214,7 +214,7 @@ test "memory and table constructors reject invalid host arguments without aborti
   inspect(missing, content="true")
   let memory = @runtime.Memory(0, Some(1))
   let address = store.alloc_mem(memory)
-  inspect(store.get_memory(address).byte_len(), content="0")
+  inspect(store.get_mem(address).byte_len(), content="0")
 }
 
 ///|

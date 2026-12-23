@@ -286,7 +286,7 @@ fn ExecContext::call_wasm_func(
 
 ///|
 /// The iterative execution stack replaces the current function at its boundary.
-pub fn ExecContext::exec_tail_call(
+fn ExecContext::exec_tail_call(
   self : ExecContext,
   func_idx : Int32,
 ) -> Unit raise {
@@ -298,7 +298,7 @@ pub fn ExecContext::exec_tail_call(
 }
 
 ///|
-pub fn ExecContext::exec_tail_call_indirect(
+fn ExecContext::exec_tail_call_indirect(
   self : ExecContext,
   type_idx : Int32,
   table_idx : Int32,
@@ -312,7 +312,7 @@ pub fn ExecContext::exec_tail_call_indirect(
 }
 
 ///|
-pub fn ExecContext::exec_tail_call_ref(
+fn ExecContext::exec_tail_call_ref(
   self : ExecContext,
   type_idx : Int32,
 ) -> Unit raise {

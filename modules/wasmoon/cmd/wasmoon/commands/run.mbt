@@ -55,7 +55,6 @@ using @compiler {
   build_compile_mask,
   build_jit_function_names,
   find_exported_func_idx,
-  module_indirect_subtype_check_reason,
   use_closed_table,
 }
 
@@ -886,8 +885,6 @@ async fn compile_eager_main(
     instance,
     store,
     require_fiber_stack=true,
-    use_subtype_indirect_check=module_indirect_subtype_check_reason(mod_)
-      is Some(_),
   ) catch {
     error =>
       raise LinkErrorDetail("JIT instance binding failed: \{Repr(error)}")

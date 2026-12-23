@@ -176,10 +176,7 @@ fn ExecContext::exec_guest_continuation(
       let store = self.store
       let instance = self.instance
       let cancel = self.cancel.map(fn(poller) { poller.callback })
-      let classify_suspension = match self.suspension_classifier {
-        Some(classifier) => classifier.classify
-        None => fn(_) { None }
-      }
+      let classify_suspension = self.suspension_classifier.classify
       let async_host_driver = self.async_host_driver
       let cooperative = self.cooperative
       let cooperative_quantum = self.cooperative_quantum

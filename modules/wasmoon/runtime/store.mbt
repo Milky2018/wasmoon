@@ -60,9 +60,6 @@ pub struct Store {
   // Current WASI module's memory address (for interpreter mode WASI callbacks)
   // WASI callbacks use this to access the correct memory instead of hardcoded index 0
   priv mut wasi_mem_addr : Int32?
-  // Opaque WASI context handle (for WAST runner to store WASI context)
-  // This avoids circular dependency between runtime and wasi packages
-  priv mut wasi_ctx_handle : Int32
   // Native invocation/fiber lifetimes belong to the Store, not a JIT module.
   native_execution : @native_bridge.NativeExecutionState
   // A native call can fail in a different module from the one it entered.
@@ -268,7 +265,6 @@ fn new_native_store(
     jit_tables: [],
     jit_table_owners: [],
     wasi_mem_addr: None,
-    wasi_ctx_handle: 0,
     native_execution,
     native_errors: Map([]),
     funcref_registry,
@@ -1194,21 +1190,12 @@ pub fn Store::get_mem(self : Store, idx : Int32) -> Memory raise RuntimeError {
 }
 
 ///|
-/// Get memory by index, rejecting missing memories without fabricating a handle.
-pub fn Store::get_memory(
-  self : Store,
-  idx : Int32,
-) -> Memory raise RuntimeError {
-  self.get_mem(idx)
-}
-
-///|
 /// Get WASI module's memory
 /// Uses the stored wasi_mem_addr if set, otherwise falls back to index 0
 pub fn Store::get_wasi_memory(self : Store) -> Memory raise RuntimeError {
   match self.wasi_mem_addr {
-    Some(addr) => self.get_memory(addr)
-    None => self.get_memory(0)
+    Some(addr) => self.get_mem(addr)
+    None => self.get_mem(0)
   }
 }
 
@@ -1223,22 +1210,6 @@ pub fn Store::set_wasi_mem_addr(
   let old_addr = self.wasi_mem_addr
   self.on_instantiation_rollback(fn() { self.wasi_mem_addr = old_addr })
   self.wasi_mem_addr = Some(addr)
-}
-
-///|
-/// Get the WASI context handle (for WAST runner to retrieve WASI context)
-pub fn Store::get_wasi_ctx_handle(self : Store) -> Int32 {
-  self.wasi_ctx_handle
-}
-
-///|
-/// Set the WASI context handle (for WAST runner to store WASI context)
-pub fn Store::set_wasi_ctx_handle(
-  self : Store,
-  handle : Int32,
-) -> Unit raise RuntimeError {
-  self.ensure_open()
-  self.wasi_ctx_handle = handle
 }
 
 ///|

@@ -107,19 +107,59 @@ async fn digest(path : String) -> String {
 }
 
 ///|
+async fn verify_snapshot(
+  root : String,
+  commit : String,
+  files : Array[Json],
+) -> Unit {
+  guard commit.length() == 40 &&
+    commit.iter().all(c => c.is_ascii_digit() || (c >= 'a' && c <= 'f')) else {
+    fail("invalid upstream revision")
+  }
+  let expected : Map[String, String] = Map([])
+  for entry in files {
+    guard entry is { "path": String(path), "sha256": String(hash), .. } else {
+      fail("invalid snapshot entry")
+    }
+    guard !expected.contains(path) else {
+      fail("duplicate snapshot entry: " + path)
+    }
+    expected[path] = hash
+  }
+  let base = root + "/upstream"
+  let seen = Set([])
+  @fs.walk(base, (dir, names) => {
+    for name in names {
+      let path = dir + "/" + name
+      match @fs.kind(path, follow_symlink=false) {
+        Directory => ()
+        Regular => {
+          let relative = path[base.length() + 1:].to_owned()
+          guard expected.get(relative) is Some(hash) else {
+            fail("unexpected upstream file: " + path)
+          }
+          guard digest(path) == hash else {
+            fail("upstream hash mismatch: " + path)
+          }
+          seen.insert(relative)
+        }
+        _ => fail("unexpected upstream file type: " + path)
+      }
+    }
+  })
+  guard seen.length() == expected.length() && !seen.is_empty() else {
+    fail("missing upstream files")
+  }
+  println("Verified \{seen.length()} upstream files at \{commit}")
+}
+
+///|
 async fn inventory(root : String) -> (String, Array[Case]) {
-  ignore(
-    @process.run(
-      "moonx",
-      ["scripts/check_wasmtime_snapshot.mbtx", "--root", root],
-      stdout=Collect,
-      accepted_exit_code=code => code == 0,
-    ),
-  )
   guard @json.parse(@fs.read_text(root + "/SNAPSHOT.json"))
     is { "commit": String(commit), "files": Array(files), .. } else {
     fail("invalid snapshot")
   }
+  verify_snapshot(root, commit, files)
   let contracts : Map[String, String] = @json.from_json(
     @json.parse(@fs.read_text(root + "/HOST_CONTRACTS.json")),
   )

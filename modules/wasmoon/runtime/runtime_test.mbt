@@ -121,40 +121,6 @@ test "Imports resolution for module linking" {
 // ============================================================
 
 ///|
-test "format_runtime_error provides descriptive message" {
-  let formatted = @runtime.format_runtime_error(DivisionByZero)
-  assert_true(formatted.contains("integer divide by zero"))
-}
-
-///|
-test "RuntimeErrorContext formats with call stack" {
-  let ctx = @runtime.RuntimeErrorContext(OutOfBoundsMemoryAccess).with_call_stack([
-      { func_idx: 0, func_name: Some("main"), },
-      { func_idx: 1, func_name: None, },
-      { func_idx: 2, func_name: Some("helper"), },
-    ],
-  )
-  let formatted = ctx.format()
-  assert_true(formatted.contains("out of bounds memory access"))
-  assert_true(formatted.contains("call stack"))
-  assert_true(formatted.contains("main"))
-  assert_true(formatted.contains("func[1]"))
-  assert_true(formatted.contains("helper"))
-}
-
-///|
-test "RuntimeErrorContext formats with instruction" {
-  let ctx = @runtime.RuntimeErrorContext(Unreachable)
-    .with_instruction("unreachable")
-    .with_func_idx(5)
-  let formatted = ctx.format()
-  assert_true(formatted.contains("unreachable"))
-  assert_true(formatted.contains("at instruction"))
-  assert_true(formatted.contains("in function"))
-  assert_true(formatted.contains("func[5]"))
-}
-
-///|
 test "all RuntimeError types have descriptive messages" {
   // Verify each error type produces a non-empty message
   let errors : Array[@runtime.RuntimeError] = [
@@ -182,9 +148,8 @@ test "all RuntimeError types have descriptive messages" {
     InvalidConstantExpression("test detail"),
   ]
   for err in errors {
-    let formatted = @runtime.format_runtime_error(err)
-    assert_true(formatted.length() > 20) // Should have meaningful content
-    assert_true(formatted.contains("runtime error"))
+    let formatted = err.to_string()
+    assert_true(formatted.length() > 5)
   }
 }
 

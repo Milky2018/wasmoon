@@ -224,25 +224,11 @@ pub fn register_instance_funcrefs_for_jit(
   instance : @runtime.ModuleInstance,
   store : @runtime.Store,
 ) -> Unit raise @runtime.RuntimeError {
-  store.check_instance(instance)
-  register_owned_instance_funcrefs_for_jit(jit_module, instance, store)
-  |> ignore
-}
-
-///|
-/// Register one module's mappings and return the capability that withdraws
-/// exactly those mappings when the module is released.
-pub fn register_owned_instance_funcrefs_for_jit(
-  jit_module : @compiled_jit.JITModule,
-  instance : @runtime.ModuleInstance,
-  store : @runtime.Store,
-) -> FuncrefRegistration raise @runtime.RuntimeError {
   let registration = register_pending_funcrefs(jit_module, instance, store)
   errdefer registration.release()
   store.native_callable_registry() |> ignore
   store.check_instance(instance)
   jit_module.own_store_registration(store, registration.lease)
-  registration
 }
 
 ///|
@@ -320,83 +306,6 @@ pub fn collect_registered_funcref_entries(
     entries.push((func_ptr, type_idx))
   }
   entries
-}
-
-///|
-/// Get function name from exports or generate default name "func_N"
-pub fn get_func_name(mod_ : @types.Module, func_idx : Int32) -> String {
-  for exp in mod_.exports {
-    if exp.desc is Func(idx) && idx == func_idx {
-      return exp.name
-    }
-  }
-  "func_\{func_idx}"
-}
-
-///|
-/// Evaluate element segment offset constant expression
-/// Supports i32.const, i64.const (for table64), i32.add, i32.sub, i32.mul, global.get for computing offsets
-pub fn eval_elem_offset_expr(
-  instrs : ArrayView[@types.Instruction],
-  globals : Array[@runtime.GlobalInstance],
-) -> Int32 raise @runtime.RuntimeError {
-  let stack : Array[Int32] = []
-  for instr in instrs {
-    match instr {
-      I32Const(n) => stack.push(n)
-      I64Const(n) => stack.push(n.to_int()) // For table64 offset expressions
-      GlobalGet(idx) =>
-        if idx < globals.length() {
-          match globals[idx].get() {
-            I32(n) => stack.push(n)
-            I64(n) => stack.push(n.to_int()) // For table64
-            _ => ()
-          }
-        }
-      I32Add =>
-        if stack.length() >= 2 {
-          let b = stack.pop()
-          let a = stack.pop()
-          stack.push(a.unwrap() + b.unwrap())
-        }
-      I32Sub =>
-        if stack.length() >= 2 {
-          let b = stack.pop()
-          let a = stack.pop()
-          stack.push(a.unwrap() - b.unwrap())
-        }
-      I32Mul =>
-        if stack.length() >= 2 {
-          let b = stack.pop()
-          let a = stack.pop()
-          stack.push(a.unwrap() * b.unwrap())
-        }
-      I64Add =>
-        if stack.length() >= 2 {
-          let b = stack.pop()
-          let a = stack.pop()
-          stack.push(a.unwrap() + b.unwrap())
-        }
-      I64Sub =>
-        if stack.length() >= 2 {
-          let b = stack.pop()
-          let a = stack.pop()
-          stack.push(a.unwrap() - b.unwrap())
-        }
-      I64Mul =>
-        if stack.length() >= 2 {
-          let b = stack.pop()
-          let a = stack.pop()
-          stack.push(a.unwrap() * b.unwrap())
-        }
-      _ => () // Ignore other instructions
-    }
-  }
-  if stack.length() > 0 {
-    stack[stack.length() - 1]
-  } else {
-    0
-  }
 }
 
 ///|
@@ -548,9 +457,6 @@ pub fn build_validated_readonly_func_signatures(
     type_idx => validated.validated_func_type_at(type_idx),
   )
 }
-
-///|
-pub using @types {count_func_imports}
 
 // ============================================================
 // JIT Hostcall Bridge (Host Closures With Caller)

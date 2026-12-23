@@ -35,7 +35,6 @@ fn bind_cached_jit_instance(
     store,
     classify_suspension=_ => false,
     require_fiber_stack=true,
-    use_subtype_indirect_check=true,
   )
   (instance, ctx)
 }

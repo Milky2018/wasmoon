@@ -188,8 +188,7 @@ fn ExecContext::exec_instr(
     Drop => self.stack.pop() |> ignore
 
     // Reference type instructions
-    RefNull(ref_type) => {
-      @logger.debug("exec ref.null: \{ref_type}")
+    RefNull(ref_type) =>
       match ref_type {
         FuncRef
         | ExternRef
@@ -222,7 +221,6 @@ fn ExecContext::exec_instr(
         | RefArray(_) => self.stack.push(Null)
         _ => raise @runtime.RuntimeError::TypeMismatch
       }
-    }
     RefIsNull => {
       let value = self.stack.pop()
       match value {
@@ -898,7 +896,7 @@ fn ExecContext::finish_try_table(
 
 ///|
 /// Call a function by index
-pub fn ExecContext::call_func(
+fn ExecContext::call_func(
   self : ExecContext,
   func_idx : Int32,
   args : Array[@types.Value],

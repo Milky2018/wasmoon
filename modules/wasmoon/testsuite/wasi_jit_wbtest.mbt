@@ -320,59 +320,31 @@ fn run_wasi_jit_quiet(
     ) catch {
       err => return (Err("\{err}"), Bytes::from_array([]))
     }
-    let func_signatures = @core_jit.build_func_signatures(mod_)
-    let resolve_import = @core_jit.jit_import_resolver(instance, store)
     let loaded = @wasmoon_jit.verify_compiled_jit_artifact(artifact)
     let jm = @jit.JITModule::load_with_import_resolver(
       loaded,
-      func_signatures,
-      resolve_import,
+      @core_jit.build_func_signatures(mod_),
+      @core_jit.jit_import_resolver(instance, store),
       function_names=@wasmoon_jit.build_jit_function_names(mod_),
       debug_db~,
     )
-    defer {
-      for table_idx in 0..<instance.table_addrs.length() {
-        jm.refresh_table_layout(table_idx) |> ignore
-      }
-      jm.clear_segments()
-      jm.close()
-    }
-    @core_jit.register_instance_funcrefs_for_jit(jm, instance, store)
-    jm.configure_native_fiber_stack_size(1048576L) |> ignore
-    let _ = @core_jit.init_jit_memories_from_store(instance, store, jm) catch {
-      error =>
-        return (
-          Err("JIT memory initialization failed: \{error}"),
-          Bytes::from_array([]),
-        )
-    }
-    let globals_ptr = @core_jit.init_jit_globals_from_store(instance, store, jm)
-    let use_subtype_indirect_check = true
-    @core_jit.bind_instance_tables(instance, store, jm)
-    @core_jit.init_bulk_segments(mod_, jm, instance, store)
-    let global_addrs : Array[Int32] = [..instance.global_addrs]
-    let table_addrs : Array[Int32] = [..instance.table_addrs]
-    let func_addrs : Array[Int32] = [..instance.func_addrs]
-    let func_type_indices : Array[Int32] = [..instance.func_type_indices]
-    let canonical_type_indices : Array[Int32] = [
-      ..instance.canonical_type_indices,
-    ]
-    let module_types : Array[@types.SubType] = [..mod_.types]
-    let module_rec_groups : Array[Int32] = [..mod_.type_rec_groups]
-    let jit_context = @core_jit.JITModuleContext(
-      jm, globals_ptr, global_addrs, table_addrs, func_addrs, func_type_indices,
-      canonical_type_indices, module_types, module_rec_groups, use_subtype_indirect_check,
+    let (jit_context, _) = @core_jit.bind_owned_jit_module_context(
+      mod_,
+      jm,
+      instance,
+      store,
+      require_fiber_stack=true,
     )
-    jit_context.install_hostcall_dispatcher(store, instance)
-    guard jm.get_func(func_idx) is Some(func) else {
-      return (Err("JIT function \{func_idx} not loaded"), Bytes::from_array([]))
-    }
-    let raw_results = jm.call_with_context(func, [])
+    defer jit_context.close()
+    result_types |> ignore
     (
-      Ok(jit_results_to_values(raw_results, result_types)),
+      Ok(jit_context.call_core_func(store, instance, func_idx, [])),
       Bytes::from_array(stdout_buf),
     )
   } catch {
+    @core_jit.HostInvocation(err) =>
+      (Err("JIT error: \{err}"), Bytes::from_array([]))
+    @core_jit.Trap(_, msg) => (Err("JIT error: \{msg}"), Bytes::from_array([]))
     e => (Err("JIT error: \{e}"), Bytes::from_array([]))
   }
 }

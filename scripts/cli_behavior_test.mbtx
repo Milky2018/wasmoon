@@ -72,7 +72,7 @@ async fn check(
 
 ///|
 async fn main {
-  let dir = "scripts/tests/cli/"
+  let dir = "modules/wasmoon/cmd/wasmoon/testdata/"
   let tmp = @fs.tmpdir(prefix="wasmoon-cli-")
   defer @fs.remove(tmp, recursive=true)
   let version = @string.Regex("version[[:space:]]*=[[:space:]]*\"([^\"]+)\"")

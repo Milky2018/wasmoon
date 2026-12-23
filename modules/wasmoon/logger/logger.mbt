@@ -1,15 +1,6 @@
 // Logger - Simple logging utility for wasmoon
 
 ///|
-/// Log level enumeration
-pub(all) enum LogLevel {
-  Debug
-  Info
-  Warn
-  Error
-}
-
-///|
 /// Global debug flag - when false, debug messages are suppressed
 let debug_enabled : Ref[Bool] = { val: false, }
 
@@ -17,12 +8,6 @@ let debug_enabled : Ref[Bool] = { val: false, }
 /// Enable debug logging
 pub fn enable_debug() -> Unit {
   debug_enabled.val = true
-}
-
-///|
-/// Disable debug logging
-pub fn disable_debug() -> Unit {
-  debug_enabled.val = false
 }
 
 ///|
@@ -38,14 +23,6 @@ pub fn debug(msg : String) -> Unit {
   if debug_enabled.val {
     write_stderr_line("[DEBUG] \{msg}")
   }
-}
-
-///|
-/// Log an info message.
-/// This is the one level that stays on stdout: callers use it for program
-/// output, not for diagnostics.
-pub fn info(msg : String) -> Unit {
-  println(msg)
 }
 
 ///|

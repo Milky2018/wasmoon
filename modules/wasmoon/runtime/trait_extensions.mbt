@@ -65,9 +65,6 @@ pub extend RuntimeError with Debug::{to_repr}
 pub extend RuntimeError with Eq::{not_equal, equal}
 
 ///|
-pub extend RuntimeErrorContext with Show::{to_string, output}
-
-///|
 pub extend Stack with Debug::{to_repr}
 
 ///|

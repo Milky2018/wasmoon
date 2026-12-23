@@ -130,10 +130,7 @@ test "executor: normalize_runtime_error preserves runtime errors" {
   ]
   for err in errors {
     let mapped = normalize_runtime_error(err)
-    assert_true(
-      @runtime.format_runtime_error(mapped) ==
-      @runtime.format_runtime_error(err),
-    )
+    assert_eq(mapped, err)
   }
 }
 
