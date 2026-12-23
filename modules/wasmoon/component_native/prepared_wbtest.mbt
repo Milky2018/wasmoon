@@ -634,17 +634,18 @@ test "rollback and both close orders return bound JIT code reservations" {
 
 ///|
 test "Core binding preserves code quota errors during continuation preparation" {
+  let features = @validator.WasmFeatures(stack_switching=true)
   let m = @core_wat.parse(
     (
       #|(module (type $f (func)) (type $c (cont $f)) (func (export "run")))
     ),
   )
-  @validator.validate_module(m, stack_switching=true)
+  @validator.validate_module(m, features~)
   let (artifact, _) = @wasmoon_jit.compile_module_to_jit(
     m,
     debug=false,
     dump_on_trap=false,
-    stack_switching=true,
+    features~,
   )
   let loaded = @wasmoon_jit.verify_compiled_jit_artifact(artifact)
   let store = @runtime.Store::with_c_heap()

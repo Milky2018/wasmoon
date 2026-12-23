@@ -292,7 +292,7 @@ test "Nova reports unsupported instructions without switching compilers" {
   let c = NovaCompiler::prepare(
     @validator.ValidatedModule::new(
       @core_wat.parse(source),
-      stack_switching=true,
+      features=WasmFeatures(stack_switching=true),
     ),
     X64,
   )
@@ -313,7 +313,10 @@ test "Nova counts dead try_table bodies for live diagnostics and trap locations"
       $| (tag $t) (func block br 0 \{dead} end nop suspend $t))
     let bytes = @encoder.encode_bytes(@core_wat.parse(source))
     let (mod_, sources) = @parser.parse_module_with_sources(bytes)
-    let validated = @validator.ValidatedModule::new(mod_, stack_switching=true)
+    let validated = @validator.ValidatedModule::new(
+      mod_,
+      features=WasmFeatures(stack_switching=true),
+    )
     for target in [NativeTarget::X64, AArch64] {
       let compiler = NovaCompiler::prepare(
         validated,

@@ -1313,7 +1313,10 @@ pub async fn instantiate_with_linker_async(
 fn validate_execution_module(
   module_ : @types.Module,
 ) -> @validator.ValidatedModule raise @runtime.RuntimeError {
-  @validator.ValidatedModule::new(module_, stack_switching=true) catch {
+  @validator.ValidatedModule::new(
+    module_,
+    features=WasmFeatures(stack_switching=true),
+  ) catch {
     error => raise InvalidModule(error.to_string())
   }
 }

@@ -8,10 +8,9 @@ fn switches_for(argv : Array[String]) -> Map[String, Bool] raise {
 }
 
 ///|
-test "grouped keys and compatibility flags share one policy" {
+test "grouped options accept repeated groups and reject conflicts" {
   let flags = switches_for([
-    "run", "-D", "debug-info,logging", "--debug", "dump-on-trap", "--dwarf", "m.wat",
-    "--formbt",
+    "run", "-D", "debug-info,logging", "--debug", "dump-on-trap", "m.wat", "--formbt",
   ])
   for key in ["debug-info", "logging", "dump-on-trap", "formbt"] {
     assert_eq(flags.get(key), Some(true))
@@ -20,7 +19,7 @@ test "grouped keys and compatibility flags share one policy" {
   assert_eq(guest.get("logging"), None)
   for
     bad in [
-      ["--no-jit", "--dwarf"],
+      ["--no-jit", "-D", "debug-info"],
       ["-D", "logging,"],
       ["-D", "logging=0"],
       ["-D", "logging", "-D", "logging=n"],

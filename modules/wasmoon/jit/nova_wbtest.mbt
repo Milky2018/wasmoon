@@ -485,7 +485,10 @@ test "Tiered bypasses Nova only for stack switching and publishes once" {
     #| (func (param i32) (result i32) local.get 0 if suspend $t end i32.const 42)
     #| (func (result i32) i32.const 0 call 0))
   let compiler = @compiler.NovaCompiler::prepare(
-    @validator.ValidatedModule::new(@wat.parse(source), stack_switching=true),
+    @validator.ValidatedModule::new(
+      @wat.parse(source),
+      features=WasmFeatures(stack_switching=true),
+    ),
     @compiler.host_native_target(),
   )
   let jm = JITModule::load_nova(

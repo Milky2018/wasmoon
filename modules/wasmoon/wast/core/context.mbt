@@ -5,14 +5,12 @@ pub struct CoreWastContext {
   store : @runtime.Store
   mut closed : Bool
   modules : WastModules
-  stack_switching : Bool
   features : @validator.WasmFeatures
 }
 
 ///|
 pub fn CoreWastContext::new(
-  stack_switching~ : Bool = false,
-  features~ : @validator.WasmFeatures = WasmFeatures(stack_switching~),
+  features~ : @validator.WasmFeatures = WasmFeatures(),
 ) -> CoreWastContext raise @runtime.RuntimeError {
   let store = @runtime.Store()
   errdefer store.close()
@@ -28,13 +26,7 @@ pub fn CoreWastContext::new(
   })
   let registered = Map([("spectest", spectest)])
   registered.set("wasmtime", linker.get_module("wasmtime").unwrap())
-  {
-    store,
-    closed: false,
-    modules: WastModules(registered),
-    stack_switching: features.stack_switching,
-    features,
-  }
+  { store, closed: false, modules: WastModules(registered), features, }
 }
 
 ///|
@@ -158,8 +150,7 @@ impl WastEngine for CoreWastContext with fn source_traps(ctx, source, expected) 
 /// Unsupported host mechanisms are reported separately; they never count as passes.
 pub fn run_script(
   source : String,
-  stack_switching~ : Bool = false,
-  features~ : @validator.WasmFeatures = WasmFeatures(stack_switching~),
+  features~ : @validator.WasmFeatures = WasmFeatures(),
 ) -> WastResult raise {
   let script = @wat.parse_wast(source)
   let ctx = CoreWastContext::new(features~)

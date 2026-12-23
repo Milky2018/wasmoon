@@ -226,13 +226,16 @@ async fn run_case(
   }
   let cmd = [binary, "test", c.path, "--wasmtime-validation"]
   if c.config.get("nan_canonicalization") == Some(true) {
-    cmd.push("--canonicalize-nans")
+    cmd.push("-W")
+    cmd.push("nan-canonicalization")
   }
   if c.config.get("bulk_memory") == Some(false) {
-    cmd.push("--no-bulk-memory")
+    cmd.push("-W")
+    cmd.push("bulk-memory=n")
   }
   if c.config.get("stack_switching") == Some(true) {
-    cmd.push("--stack-switching")
+    cmd.push("-W")
+    cmd.push("stack-switching")
   }
   if mode == "interp" {
     cmd.push("--no-jit")

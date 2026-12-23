@@ -2,22 +2,7 @@
 fn resolve_options(
   command : String,
   args : @argparse.Matches,
-) -> @validator.WasmFeatures raise @options.OptionError {
-  let switches : Map[String, Bool] = Map([])
-  for
-    (name, key) in [
-      ("stack-switching", "stack-switching"),
-      ("canonicalize-nans", "nan-canonicalization"),
-      ("dwarf", "debug-info"),
-      ("dump-on-trap", "dump-on-trap"),
-    ] {
-    if args.flags.get(name) is Some(true) {
-      @options.set_switch(switches, key, true)
-    }
-  }
-  if args.flags.get("no-component-implements") is Some(true) {
-    @options.set_switch(switches, "component-implements", false)
-  }
+) -> (@validator.WasmFeatures, @commands.Engine) raise @options.OptionError {
   if command == "component" &&
     !(args.flags.get("run") is Some(true) || args.values.contains("invoke")) {
     if args.flags.get("formbt") is Some(true) {
@@ -28,52 +13,44 @@ fn resolve_options(
       raise OptionError("component -W requires --validate, --run or --invoke")
     }
   }
-  if args.flags.get("no-bulk-memory") is Some(true) {
-    @options.set_switch(switches, "bulk-memory", false)
-  }
   for group in ["wasm", "debug"] {
     if args.values.get(group) is Some(values) {
       @options.parse_switches(
         group,
         values,
         @options.keys(command, group),
-        switches,
+        args.flags,
       )
     }
   }
-  if command == "run" && args.values.get("engine") is Some([engine]) {
-    match engine {
-      "interp" => args.flags["no-jit"] = true
-      "jit" => ()
-      "tiered" | "nova" =>
-        if args.values.contains("explore-output") ||
-          switches.get("debug-info") is Some(true) ||
-          switches.get("dump-on-trap") is Some(true) ||
-          args.flags.get("formbt") is Some(true) {
-          raise OptionError("JIT diagnostics and formbt require --engine jit")
-        }
-      _ => raise OptionError("expected --engine jit, interp, nova or tiered")
+  let engine : @commands.Engine = match args.values.get("engine") {
+    None => if args.flags.get("no-jit") is Some(true) { Interp } else { Jit }
+    Some(["jit"]) => Jit
+    Some(["interp"]) => Interp
+    Some(["nova"]) => Nova
+    Some(["tiered"]) => Tiered
+    _ => raise OptionError("expected --engine jit, interp, nova or tiered")
+  }
+  if !(engine is Jit) {
+    if args.flags.get("formbt") is Some(true) {
+      raise OptionError(
+        if command == "run" {
+          "--formbt requires --engine jit"
+        } else {
+          "--formbt requires JIT execution"
+        },
+      )
     }
-    if engine == "interp" && args.values.contains("explore-output") {
+    if args.values.contains("explore-output") {
       raise OptionError("--explore-output requires --engine jit")
     }
-  }
-  if args.flags.get("no-jit") is Some(true) {
-    if args.flags.get("formbt") is Some(true) {
-      raise OptionError("--formbt requires JIT execution")
-    }
     for key in ["debug-info", "dump-on-trap"] {
-      if switches.get(key) is Some(true) {
-        raise OptionError(
-          "\{key}=y requires JIT execution\nhelp: remove --no-jit or disable \{key}",
-        )
+      if args.flags.get(key) is Some(true) {
+        raise OptionError("\{key}=y requires --engine jit")
       }
     }
   }
-  for key, value in switches {
-    args.flags[key] = value
-  }
-  @options.features(switches)
+  (@options.features(args.flags), engine)
 }
 
 ///|

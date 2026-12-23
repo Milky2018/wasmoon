@@ -1,5 +1,6 @@
 ///|
 test "guest continuation interpreter: suspension differs from traps and exceptions" {
+  let features = @validator.WasmFeatures(stack_switching=true)
   let source =
     #|(module
     #|  (type $f (func)) (type $c (cont $f)) (tag $yield)
@@ -15,7 +16,7 @@ test "guest continuation interpreter: suspension differs from traps and exceptio
     @wast.parse(source),
     use_jit=false,
     show_success=false,
-    stack_switching=true,
+    features~,
   )
   assert_eq(result.failed, 0, msg=result.failures.join("\n"))
   debug_inspect((result.passed, result.failed), content="(3, 0)")
@@ -28,7 +29,7 @@ test "guest continuation interpreter: suspension differs from traps and exceptio
       @wast.parse(source + assertion),
       use_jit=false,
       show_success=false,
-      stack_switching=true,
+      features~,
     )
     debug_inspect((result.passed, result.failed), content="(3, 1)")
   }
@@ -62,7 +63,7 @@ test "guest continuation interpreter: resuspended owner survives stale alias tra
     @wast.parse(source),
     use_jit=false,
     show_success=false,
-    stack_switching=true,
+    features=WasmFeatures(stack_switching=true),
   )
   assert_eq(result.failed, 0, msg=result.failures.join("\n"))
   debug_inspect((result.passed, result.failed), content="(3, 0)")
@@ -88,7 +89,10 @@ test "guest continuation interpreter: parked locals root GC values until complet
     #|  (func (export "finish") (result i32) (resume $k (global.get $next))))
   for native_heap in [false, true] {
     let module_ = @wat.parse(source)
-    @validator.validate_module(module_, stack_switching=true)
+    @validator.validate_module(
+      module_,
+      features=WasmFeatures(stack_switching=true),
+    )
     let store = if native_heap {
       @runtime.Store::with_c_heap()
     } else {
@@ -115,6 +119,7 @@ test "guest continuation interpreter: parked locals root GC values until complet
 
 ///|
 test "guest continuation GC capability: unused storage types remain valid" {
+  let features = @validator.WasmFeatures(stack_switching=true)
   let types =
     #|(type $f (func))
     #|(type $c (cont $f))
@@ -131,7 +136,7 @@ test "guest continuation GC capability: unused storage types remain valid" {
     #|)
   // The module is valid WebAssembly; the restriction belongs to the engine.
   let used_module = @wat.parse(used)
-  @validator.validate_module(used_module, stack_switching=true)
+  @validator.validate_module(used_module, features~)
   let store = @runtime.Store()
   defer store.close()
   try
@@ -154,7 +159,7 @@ test "guest continuation GC capability: unused storage types remain valid" {
     @wast.parse(script),
     use_jit=false,
     show_success=false,
-    stack_switching=true,
+    features~,
   )
   debug_inspect((result.passed, result.failed), content="(1, 1)")
   assert_true(result.failures[0].contains("module should have been invalid"))

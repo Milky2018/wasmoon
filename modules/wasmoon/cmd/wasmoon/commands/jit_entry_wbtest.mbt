@@ -10,7 +10,7 @@ let test_run_options : RunOptions = {
   wasi_options: [],
   debug: false,
   dump_on_trap: false,
-  use_jit: true,
+  engine: Jit,
   enable_dwarf: false,
   explore_output: None,
   features: WasmFeatures(),
@@ -132,12 +132,12 @@ async test "CLI preserves distinct import types for aliases of an immutable glob
       #| (func (export "_start") global.get $b i31.get_s call $exit))
     ),
   )
-  for jit in [false, true] {
+  for engine in [Engine::Interp, Jit] {
     assert_eq(
       run_with_options(main, {
         ..test_run_options,
         preloads: ["p=\{provider}"],
-        use_jit: jit,
+        engine,
       }),
       7,
     )

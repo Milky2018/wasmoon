@@ -408,9 +408,7 @@ pub fn ValidatedModule::declares_gc_objects(self : ValidatedModule) -> Bool {
 ///|
 pub fn ValidatedModule::new(
   module_ : @types.Module,
-  bulk_memory~ : Bool = true,
-  stack_switching~ : Bool = false,
-  features~ : WasmFeatures = WasmFeatures(bulk_memory~, stack_switching~),
+  features~ : WasmFeatures = WasmFeatures(),
 ) -> ValidatedModule raise ValidationError {
   let module_ = module_.snapshot()
   let required_feature_bits = validate_module_core(
@@ -426,9 +424,7 @@ pub fn ValidatedModule::new(
 /// diagnostics attached to any raised `ValidationError::WithContext`.
 pub fn ValidatedModule::new_with_context(
   module_ : @types.Module,
-  bulk_memory~ : Bool = true,
-  stack_switching~ : Bool = false,
-  features~ : WasmFeatures = WasmFeatures(bulk_memory~, stack_switching~),
+  features~ : WasmFeatures = WasmFeatures(),
 ) -> ValidatedModule raise ValidationError {
   let module_ = module_.snapshot()
   let required_feature_bits = validate_module_core(

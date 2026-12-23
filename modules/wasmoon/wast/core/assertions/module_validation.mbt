@@ -3,12 +3,7 @@
 /// Syntax failures and unsupported validation mechanisms raise instead.
 pub fn validate_module_source(
   source : @wat.WastModuleSource,
-  bulk_memory~ : Bool = true,
-  stack_switching~ : Bool = false,
-  features~ : @validator.WasmFeatures = WasmFeatures(
-    bulk_memory~,
-    stack_switching~,
-  ),
+  features~ : @validator.WasmFeatures = WasmFeatures(),
 ) -> @types.Module? raise WastRunnerError {
   let module_ = parse_module_source(source)
   try @validator.validate_module(module_, features~) catch {

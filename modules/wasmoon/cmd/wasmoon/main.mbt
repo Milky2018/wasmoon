@@ -179,14 +179,6 @@ fn build_command() -> @argparse.Command {
             "apply-priority",
             about="Request higher scheduling priority for this run (best effort)",
           ),
-          FlagArg(
-            "dump-on-trap",
-            about="On JIT trap, dump MilkIR/VCode/MC for the failing function",
-          ),
-          FlagArg(
-            "dwarf",
-            about="Generate DWARF debug info for JIT code (enables LLDB stack traces)",
-          ),
           FlagArg("no-jit", about="Disable JIT compilation (use interpreter)"),
         ],
       ),
@@ -200,15 +192,9 @@ fn build_command() -> @argparse.Command {
         flags=[
           formbt,
           FlagArg("no-jit", about="Disable JIT compilation (use interpreter)"),
-          FlagArg("canonicalize-nans", about="Canonicalize arithmetic NaNs"),
-          FlagArg("stack-switching", about="Enable typed continuations"),
           FlagArg(
             "wasmtime-validation",
             about="Include Wasmtime engine build restrictions in assert_invalid",
-          ),
-          FlagArg(
-            "no-bulk-memory",
-            about="Disable bulk-memory instructions and passive segments",
           ),
           FlagArg(
             "show-success",
@@ -268,10 +254,6 @@ fn build_command() -> @argparse.Command {
           ),
         ],
         flags=[
-          FlagArg(
-            "no-component-implements",
-            about="Disable the component implements proposal",
-          ),
           formbt,
           FlagArg("dump", about="Print the parsed component structure"),
           FlagArg("validate", about="Validate the component after parsing"),
@@ -321,10 +303,6 @@ fn build_command() -> @argparse.Command {
           FlagArg(
             "no-jit",
             about="Use the core interpreter for all component test calls",
-          ),
-          FlagArg(
-            "no-component-implements",
-            about="Disable the component implements proposal",
           ),
         ],
       ),
@@ -383,10 +361,6 @@ fn build_command() -> @argparse.Command {
             about="Advanced: compile with cancellation safepoints",
           ),
           FlagArg(
-            "canonicalize-nans",
-            about="Advanced: canonicalize arithmetic NaNs",
-          ),
-          FlagArg(
             "html",
             about="Write an interactive report (default: <module>.html)",
           ),
@@ -415,12 +389,13 @@ async fn main {
     }
   }
   guard matches.subcommand is Some((command, sub)) else { return }
-  let features = resolve_options(command, sub) catch {
+  let (features, engine) = resolve_options(command, sub) catch {
     OptionError(message) => {
       @logger.error(message)
       @env.exit(2)
     }
   }
+  let use_jit = !(engine is Interp)
   let run_component = command == "component" &&
     sub.flags.get("run") is Some(true)
   let http_component = run_component && sub.flags.get("http") is Some(true)
@@ -442,12 +417,12 @@ async fn main {
     "serve" => {
       let network = sub.values["network"][0]
       require_choice("--network", network, ["deny", "loopback", "all"])
-      @commands.serve_http(
+      @component_commands.serve_http(
         sub.values["file"][0],
         sub.values.get("middleware").unwrap_or([]),
         sub.values["addr"][0],
         network,
-        !(sub.flags.get("no-jit") is Some(true)),
+        use_jit,
         formbt=sub.flags.get("formbt") is Some(true),
         envs=sub.values.get("env").unwrap_or([]),
         features~,
@@ -475,40 +450,32 @@ async fn main {
           )
         }
       }
-      @commands.run_with_options(
-        sub.values["file"][0],
-        {
-          explore_output: sub.values
-          .get("explore-output")
-          .map(values => values[0]),
-          invoke: sub.values.get("invoke").map(values => values[0]),
-          func_args: sub.values.get("arg").unwrap_or([]),
-          wasm_args: sub.values.get("args").unwrap_or([]),
-          preloads: sub.values.get("preload").unwrap_or([]),
-          dirs: sub.values.get("dir").unwrap_or([]),
-          envs: sub.values.get("env").unwrap_or([]),
-          wasi_options: sub.values.get("wasi").unwrap_or([]),
-          debug: sub.flags.get("logging") is Some(true),
-          nan_canonicalization: sub.flags.get("nan-canonicalization")
-          is Some(true),
-          dump_on_trap: sub.flags.get("dump-on-trap") is Some(true),
-          use_jit: !(sub.flags.get("no-jit") is Some(true)),
-          enable_dwarf: sub.flags.get("debug-info") is Some(true),
-          formbt: sub.flags.get("formbt") is Some(true),
-          readonly_dirs: sub.values.get("dir-ro").unwrap_or([]),
-          features,
-        },
-        nova=match sub.values.get("engine") {
-          Some(["nova"]) => Some(Baseline)
-          Some(["tiered"]) => Some(Tiered)
-          _ => None
-        },
-      )
+      @commands.run_with_options(sub.values["file"][0], {
+        explore_output: sub.values
+        .get("explore-output")
+        .map(values => values[0]),
+        invoke: sub.values.get("invoke").map(values => values[0]),
+        func_args: sub.values.get("arg").unwrap_or([]),
+        wasm_args: sub.values.get("args").unwrap_or([]),
+        preloads: sub.values.get("preload").unwrap_or([]),
+        dirs: sub.values.get("dir").unwrap_or([]),
+        envs: sub.values.get("env").unwrap_or([]),
+        wasi_options: sub.values.get("wasi").unwrap_or([]),
+        debug: sub.flags.get("logging") is Some(true),
+        nan_canonicalization: sub.flags.get("nan-canonicalization")
+        is Some(true),
+        dump_on_trap: sub.flags.get("dump-on-trap") is Some(true),
+        engine,
+        enable_dwarf: sub.flags.get("debug-info") is Some(true),
+        formbt: sub.flags.get("formbt") is Some(true),
+        readonly_dirs: sub.values.get("dir-ro").unwrap_or([]),
+        features,
+      })
     }
     "test" =>
       @commands.run_testsuite(
         sub.values["file"][0],
-        use_jit=!(sub.flags.get("no-jit") is Some(true)),
+        use_jit~,
         show_success=sub.flags.get("show-success") is Some(true),
         features~,
         formbt=sub.flags.get("formbt") is Some(true),
@@ -520,7 +487,7 @@ async fn main {
       let file_path = sub.values["file"][0]
       let error_format_name = sub.values["error-format"][0]
       require_choice("--error-format", error_format_name, error_format_choices)
-      let error_format : @commands.ComponentErrorFormat = if error_format_name ==
+      let error_format : @component_commands.ComponentErrorFormat = if error_format_name ==
         "json" {
         Json
       } else {
@@ -532,7 +499,7 @@ async fn main {
         .get("component-implements")
         .unwrap_or(true)
       if sub.values.get("invoke") is Some([export_path]) {
-        @commands.run_component_invoke_command(
+        @component_commands.run_component_invoke_command(
           file_path,
           export_path,
           component_args,
@@ -550,13 +517,13 @@ async fn main {
         }
         require_choice("--network", network, ["deny", "loopback", "all"])
         if http_component {
-          @commands.run_http_component_command(
+          @component_commands.run_http_component_command(
             file_path,
             component_args,
             sub.values.get("env").unwrap_or([]),
             sub.values.get("dir").unwrap_or([]),
             network,
-            !(sub.flags.get("no-jit") is Some(true)),
+            use_jit,
             error_format,
             wit_names~,
             formbt=sub.flags.get("formbt") is Some(true),
@@ -564,7 +531,7 @@ async fn main {
             features~,
           )
         } else {
-          @commands.run_wasi_component_command(
+          @component_commands.run_wasi_component_command(
             file_path,
             component_args,
             sub.values.get("env").unwrap_or([]),
@@ -575,11 +542,11 @@ async fn main {
             formbt=sub.flags.get("formbt") is Some(true),
             component_implements~,
             features~,
-            use_jit=!(sub.flags.get("no-jit") is Some(true)),
+            use_jit~,
           )
         }
       } else {
-        @commands.run_component_command(
+        @component_commands.run_component_command(
           file_path,
           dump=sub.flags.get("dump") is Some(true),
           validate=sub.flags.get("validate") is Some(true),
@@ -593,14 +560,14 @@ async fn main {
     "component-test" => {
       let error_format_name = sub.values["error-format"][0]
       require_choice("--error-format", error_format_name, error_format_choices)
-      @commands.run_component_script_cli(
+      @component_conformance.run_component_script_cli(
         sub.values["file"][0],
         if error_format_name == "json" {
           Json
         } else {
           Text
         },
-        use_jit=!(sub.flags.get("no-jit") is Some(true)),
+        use_jit~,
         formbt=sub.flags.get("formbt") is Some(true),
         component_implements=sub.flags
           .get("component-implements")

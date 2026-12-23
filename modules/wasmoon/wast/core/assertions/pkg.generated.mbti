@@ -17,7 +17,7 @@ pub fn format_action(@parser.WastAction) -> String
 
 pub fn parse_module_source(@parser.WastModuleSource) -> @types.Module raise WastRunnerError
 
-pub fn validate_module_source(@parser.WastModuleSource, bulk_memory? : Bool, stack_switching? : Bool, features? : @validator.WasmFeatures) -> @types.Module? raise WastRunnerError
+pub fn validate_module_source(@parser.WastModuleSource, features? : @validator.WasmFeatures) -> @types.Module? raise WastRunnerError
 
 pub fn values_match(@types.Value, @parser.WastValue, func_addrs? : ArrayView[Int32]) -> Bool
 

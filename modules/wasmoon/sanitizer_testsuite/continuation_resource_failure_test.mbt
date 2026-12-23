@@ -19,7 +19,10 @@ test "typed parked continuation resume preserves resource errors and releases ow
       #|  (func (export "drop") (global.set $saved (ref.null $c))))
     ),
   )
-  @validator.validate_module(module_, stack_switching=true)
+  @validator.validate_module(
+    module_,
+    features=WasmFeatures(stack_switching=true),
+  )
   let budget = @runtime.ResourceBudget::new(pending_work=2L)
   let store = @runtime.Store::with_c_heap(resource_budget=Some(budget))
   let linker = @runtime.Linker::with_store(store)

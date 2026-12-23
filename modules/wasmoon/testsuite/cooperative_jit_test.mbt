@@ -258,7 +258,7 @@ test "instrumented loop translations preserve dominance" {
       debug=false,
       dump_on_trap=false,
       enable_cancellation=true,
-      stack_switching=true,
+      features=WasmFeatures(stack_switching=true),
     ) catch {
       err => fail("loop mask \{mask}, \{err}")
     }

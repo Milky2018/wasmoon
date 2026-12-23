@@ -87,7 +87,10 @@ test "engine continuation storage restrictions cannot satisfy assert_invalid" {
     #|  (type $f (func)) (type $c (cont $f))
     #|  (type $s (struct (field (ref null $c))))
     #|  (func struct.new_default $s drop)) "engine GC restriction")
-  let result = @core.run_script(source, stack_switching=true)
+  let result = @core.run_script(
+    source,
+    features=WasmFeatures(stack_switching=true),
+  )
   assert_eq(result.passed, 0)
   assert_eq(result.failed, 1)
   assert_eq(result.unsupported.length(), 0)

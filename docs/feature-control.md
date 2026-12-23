@@ -62,7 +62,7 @@ remaining arguments unchanged, including `-W` and `-D`.
 1. Start with the defaults in the [feature table](#core-feature-policy).
    `all-proposals` sets a baseline for Core proposals only.
 2. Apply individual settings. Equal duplicates coalesce. Conflicting values
-   for a key, including aliases, fail. Argument order never breaks a tie.
+   for a key fail. Argument order never breaks a tie.
 3. An explicit `y` enables omitted prerequisites. An explicit `n` disables
    implicit dependents. Both rules propagate through the entire chain.
    A conflict between explicit settings is a usage error.
@@ -87,7 +87,7 @@ remaining arguments unchanged, including `-W` and `-D`.
 | `-S inherit-env` | n | Requires `cli=y`. Explicit `--env` values take precedence. |
 | `-S common` | n | Enables all three streams. Explicitly disabling any of them conflicts. |
 | `--dir`, `--dir-ro`, `--env` in Core `run` | none | Require `cli=y`. |
-| `-D debug-info`, `dump-on-trap` | n | Require JIT execution. Enabling either with `--no-jit` exits with 2. |
+| `-D debug-info`, `dump-on-trap` | n | Require `--engine jit`. Other engines reject these settings with exit code 2. |
 | `-D logging` | n | Independent of DWARF. On `component` it requires `--run --http`. |
 | `--formbt` | off | Enables MoonBit-specific JIT optimizations (closure/adapter specialization, unused GC struct elision, balanced RC and adjacent memory folds). Combining it with `--no-jit` or `--engine interp` exits with 2. |
 | `--enable-cancellation` | off | Models cancellation safepoints in `explore`. Execution retains required checks. |
@@ -123,17 +123,18 @@ guest status conventions. Use `settings` to inspect the defaults.
 
 ### Migration
 
-| Previous spelling | Canonical spelling | Transition |
-| --- | --- | --- |
-| `-W`, `--dwarf` | `-D debug-info` | Reserve `-W` for Wasm. Keep `--dwarf` as an alias. |
-| `-D`, `--debug` | `-D logging` | Both now require a value. Migrate HTTP diagnostics too. |
-| `--dump-on-trap` | `-D dump-on-trap` | Alias |
-| `--canonicalize-nans` | `-W nan-canonicalization` | Alias in existing commands |
-| `--stack-switching`, `--no-bulk-memory` | `-W stack-switching`, `-W bulk-memory=n` | Aliases in `test` |
-| `--no-component-implements` | `-W component-implements=n` | Alias in existing component commands |
-| `-S common` | `-S inherit-stdin,inherit-stdout,inherit-stderr` | Preserve Wasmoon's historical expansion. `common=false` has no effect. |
+Use the grouped options below in place of the retired flags.
 
-The old standalone forms of `-W`, `-D` and `--debug` no longer work.
+| Retired spelling | Replacement |
+| --- | --- |
+| Standalone `-W`, `--dwarf` | `-D debug-info` |
+| Standalone `-D`, `--debug` | `-D logging` |
+| `--dump-on-trap` | `-D dump-on-trap` |
+| `--canonicalize-nans` | `-W nan-canonicalization` |
+| `--stack-switching` | `-W stack-switching` |
+| `--no-bulk-memory` | `-W bulk-memory=n` |
+| `--no-component-implements` | `-W component-implements=n` |
+
 The WASI parser now rejects unknown keys and invalid values. In particular,
 `n` disables inheritance. Previously any value other than the literal `false`
 could enable it. The [P1 runner](../scripts/run_wasmtime_p1.mbtx) uses Wasmoon's
@@ -228,13 +229,14 @@ the same three proposals as `-W all-proposals=n,gc=y`. Passing
 `gc=true, reference_types=false` raises `FeatureConflict` with the path
 `["gc", "function-references", "reference-types"]`. The CLI presents that
 path as a usage error. Embedders handle the error before validation.
-`WasmFeatures()` retains the ordinary defaults and the legacy
-`bulk_memory` and `stack_switching` arguments. Heap permission, host grants
-and debug flags belong to the caller and are separate from Core validation.
+`WasmFeatures()` uses the default policy. Pass a single `features` value to
+validation, compilation and WAST execution. For example, use
+`features=WasmFeatures(stack_switching=true)` to enable typed continuations.
+Heap permission, host grants and debug flags belong to the caller and are
+separate from Core validation.
 
 For parsed input, use `@validator.ValidatedModule::new(module_, features~)`.
-The validated snapshot retains its policy. A supplied `features` argument
-takes precedence over legacy bulk-memory and stack-switching arguments.
+The validated snapshot retains its policy.
 For components, pass `features~` to `ComponentValidationConfig` or
 `ComponentRuntime`. A new Core Linker has no built-in WASI bindings.
 Use `@wasi.register_wasi` explicitly when embedding.

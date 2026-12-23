@@ -18,7 +18,7 @@ The [JIT module](../modules/wasmoon/jit/pkg.generated.mbti) exposes a structured
 - Resolved wasm location: `wasm_func_idx`, `wasm_func_name`, `wasm_offset`, `native_offset`
 - Caller chain: `wasm_frames : Array[WasmTrapFrame]`
 - Optional host frame bucket: `host_frames` (reserved for future expansion)
-- With debug data enabled, `dump` carries the suggested filename and captured contents. The CLI writes this file on `-D dump-on-trap` (also `--dump-on-trap`) and reports its path. Embedders can write the contents from their own I/O context.
+- With debug data enabled, `dump` carries the suggested filename and captured contents. The CLI writes this file on `-D dump-on-trap` and reports its path. Embedders can write the contents from their own I/O context.
 
 `WasmTrapFrame` includes:
 - `pc`

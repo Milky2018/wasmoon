@@ -54,7 +54,7 @@ fn compile_component_artifact(
     actual_memory_max~,
     force_subtype_indirect_check=Some(true),
     enable_cancellation=true,
-    stack_switching=true,
+    features=WasmFeatures(stack_switching=true),
     source_module=Some(source_bytes),
     rewritten_binary~,
     instruction_sources~,

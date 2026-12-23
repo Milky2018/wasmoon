@@ -98,7 +98,7 @@ pub(all) struct RunOptions {
   wasi_options : Array[String]
   debug : Bool
   dump_on_trap : Bool
-  use_jit : Bool
+  engine : Engine
   enable_dwarf : Bool
   explore_output : String?
   features : @validator.WasmFeatures
@@ -107,8 +107,10 @@ pub(all) struct RunOptions {
 }
 
 ///|
-pub(all) enum NovaMode {
-  Baseline
+pub(all) enum Engine {
+  Interp
+  Jit
+  Nova
   Tiered
 }
 
@@ -117,7 +119,6 @@ pub(all) enum NovaMode {
 pub async fn run_with_options(
   wasm_path : String,
   options : RunOptions,
-  nova~ : NovaMode? = None,
 ) -> Int32 {
   let {
     invoke,
@@ -130,7 +131,7 @@ pub async fn run_with_options(
     wasi_options,
     debug,
     dump_on_trap,
-    use_jit,
+    engine,
     enable_dwarf,
     explore_output,
     features,
@@ -143,6 +144,8 @@ pub async fn run_with_options(
     @logger.enable_debug()
   }
   @logger.debug("Loading module: \{wasm_path}")
+  let use_jit = !(engine is Interp)
+  let use_nova = engine is (Nova | Tiered)
   let jit_status = if use_jit { "enabled" } else { "disabled" }
   @logger.debug("JIT: \{jit_status}")
   let wasi = @options.parse_wasi(
@@ -157,7 +160,7 @@ pub async fn run_with_options(
   let mappings = []
   for (entries, read_only) in [(dirs, false), (readonly_dirs, true)] {
     for dir in entries {
-      guard parse_dir_mapping(dir) is Some((host, guest)) else {
+      guard @options.parse_dir_mapping(dir) is Some((host, guest)) else {
         let flag = if read_only { "--dir-ro" } else { "--dir" }
         @logger.error(
           "invalid \{flag} format '\{dir}', expected HOST_DIR or HOST_DIR::GUEST_DIR",
@@ -170,7 +173,7 @@ pub async fn run_with_options(
   let variables = []
   let explicit_keys : Map[String, Bool] = Map([])
   for entry in envs {
-    guard split_assignment(entry) is Some((name, value)) else {
+    guard @options.split_assignment(entry) is Some((name, value)) else {
       @logger.error("invalid --env format '\{entry}', expected NAME=VALUE")
       return 2
     }
@@ -179,7 +182,8 @@ pub async fn run_with_options(
   }
   let paths = []
   for preload in preloads {
-    guard split_assignment(preload) is Some((name, path)) && !path.is_empty() else {
+    guard @options.split_assignment(preload) is Some((name, path)) &&
+      !path.is_empty() else {
       @logger.error("invalid preload format '\{preload}', expected NAME=PATH")
       return 2
     }
@@ -326,12 +330,10 @@ pub async fn run_with_options(
   let preload_contexts : Array[@core_jit.JITModuleContext] = []
   let func_name = invoke.unwrap_or("_start")
   let entry = find_exported_func_idx(mod_, func_name)
-  let tiered_caches = if nova is Some(Tiered) && options.explore_output is None {
+  let tiered_caches = if engine is Tiered {
     let has_binary = (entry is Some(_) && wasm_binary is Some(_)) ||
       inputs.any(input => input.bytes is Some(_))
-    run_cache_directory(has_binary, dump_on_trap).map(
-      @wasmoon_jit.TieredCaches::new,
-    )
+    run_cache_directory(has_binary).map(@wasmoon_jit.TieredCaches::new)
   } else {
     None
   }
@@ -346,7 +348,7 @@ pub async fn run_with_options(
   })
   let stats = @jit.NovaStats::new()
   fn close_context(ctx : @core_jit.JITModuleContext) -> Unit {
-    if debug && nova is Some(_) {
+    if debug && use_nova {
       stats.add_module(ctx.jit_module)
     }
     ctx.close()
@@ -369,7 +371,7 @@ pub async fn run_with_options(
     preload : Bool,
   ) -> @runtime.ModuleInstance raise @runtime.RuntimeError {
     let imports = linker.build_imports()
-    guard nova is Some(mode) else {
+    guard use_nova else {
       return @executor.instantiate_validated_module_with_imports(
         store, evidence, imports,
       )
@@ -390,8 +392,8 @@ pub async fn run_with_options(
           instance,
           store,
           bytes,
-          options,
           group.directory,
+          closed_store=preloads.is_empty(),
           entry=if preload { None } else { entry },
         )
       } else {
@@ -406,7 +408,7 @@ pub async fn run_with_options(
           instance,
           source_module=bytes,
           instruction_sources=sources,
-          budget=if mode is Tiered { Some(32_000_000) } else { None },
+          budget=if engine is Tiered { Some(32_000_000) } else { None },
         )
       }
       errdefer close_context(ctx)
@@ -416,7 +418,7 @@ pub async fn run_with_options(
           @logger.debug("Tiered cache lookup: \{@perf.elapsed_us(tick)} us")
         }
       }
-      if !preload && mode is Tiered {
+      if !preload && engine is Tiered {
         report_run_jit_cache(false, None, cache_hit=cached is Some(_))
       }
       ctx.run_start(store, instance, evidence)
@@ -446,7 +448,7 @@ pub async fn run_with_options(
         return 1
       }
     }
-    if use_jit && nova is None {
+    if engine is Jit {
       match
         compile_preload(
           input.module_,
@@ -500,83 +502,74 @@ pub async fn run_with_options(
         return 1
       }
     }
-    // Call the function
-    if nova is Some(_) {
-      let ctx = preload_contexts[preload_contexts.length() - 1]
-      let results = ctx.call_core_func(store, instance, func_idx, args) catch {
-        Exit(status) => return status
-        err => {
+    let results = match engine {
+      Nova | Tiered => {
+        let ctx = preload_contexts[preload_contexts.length() - 1]
+        ctx.call_core_func(store, instance, func_idx, args) catch {
+          Exit(status) => return status
+          err => {
+            @logger.error(
+              match err {
+                HostInvocation(error) => error.to_string()
+                _ => err.to_string()
+              },
+            )
+            return 1
+          }
+        }
+      }
+      Jit => {
+        if !check_jit_import_support(mod_, instance, store) {
           @logger.error(
-            match err {
-              HostInvocation(error) => error.to_string()
-              _ => err.to_string()
-            },
+            "JIT mode is not supported for this module (unsupported imports). " +
+            "Please re-run with --engine interp.",
           )
           return 1
         }
-      }
-      if !results.is_empty() {
-        println(results.map(format_value).join(" "))
-      }
-    } else if use_jit {
-      if !check_jit_import_support(mod_, instance, store) {
-        @logger.error(
-          "JIT mode is not supported for this module (unsupported imports). " +
-          "Please re-run with --no-jit.",
-        )
-        return 1
-      }
 
-      // JIT execution path
-      let jit_results = run_with_jit(
-        mod_,
-        validated,
-        instance,
-        store,
-        func_idx,
-        args,
-        debug~,
-        dump_on_trap~,
-        wasm_binary,
-        enable_dwarf,
-        run_metrics,
-        instruction_sources,
-        formbt~,
-        closed_store=preloads.is_empty(),
-        explore=explore_output.map(output => {
-          path: wasm_path,
-          entry: func_name,
-          output,
-        }),
-      ) catch {
-        CommandFailure(status) => return status
-      }
-      if jit_results.length() > 0 {
-        // Print all results separated by spaces
-        let strs = jit_results.map(format_value)
-        println(strs.join(" "))
-      }
-    } else {
-      // Interpreter execution path
-      let results = @executor.call_exported_func(
-        store, instance, func_name, args,
-      ) catch {
-        HostExit(code) => return code
-        e => {
-          @logger.error("\{e}")
-          return 1
+        run_with_jit(
+          mod_,
+          validated,
+          instance,
+          store,
+          func_idx,
+          args,
+          debug~,
+          dump_on_trap~,
+          wasm_binary,
+          enable_dwarf,
+          run_metrics,
+          instruction_sources,
+          formbt~,
+          closed_store=preloads.is_empty(),
+          explore=explore_output.map(output => {
+            path: wasm_path,
+            entry: func_name,
+            output,
+          }),
+        ) catch {
+          CommandFailure(status) => return status
         }
       }
-      if wasi_ctx is Some(ctx) && ctx.exit_code is Some(status) {
-        return status
-      }
-      // Print results
-      if results.length() > 0 {
-        let result_strs = results.map(format_value)
-        println(result_strs.join(" "))
+      Interp => {
+        let results = @executor.call_exported_func(
+          store, instance, func_name, args,
+        ) catch {
+          HostExit(code) => return code
+          e => {
+            @logger.error("\{e}")
+            return 1
+          }
+        }
+        if wasi_ctx is Some(ctx) && ctx.exit_code is Some(status) {
+          return status
+        }
+        results
       }
     }
-    // No exported function found, check if there's a start function
+    if !results.is_empty() {
+      println(results.map(format_value).join(" "))
+    }
   } else if invoke is Some(name) {
     @logger.error("function '\{name}' not found")
     return 1
@@ -699,7 +692,7 @@ fn should_use_run_jit_cache(
 ///|
 async fn run_cache_directory(
   has_binary : Bool,
-  dump_on_trap : Bool,
+  dump_on_trap~ : Bool = false,
 ) -> String? noraise {
   if has_binary &&
     should_use_run_jit_cache(
@@ -815,7 +808,7 @@ async fn run_with_jit(
     input.validated,
     source_module=wasm_binary,
     cache_dir=if explore is None {
-      run_cache_directory(wasm_binary is Some(_), dump_on_trap)
+      run_cache_directory(wasm_binary is Some(_), dump_on_trap~)
     } else {
       None
     },

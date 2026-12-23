@@ -22,8 +22,6 @@ pub struct WastContext {
   jit_modules : Map[String, JITModuleContext]
   mut current_jit : JITModuleContext?
   use_jit : Bool
-  bulk_memory : Bool
-  stack_switching : Bool
   features : @validator.WasmFeatures
   register_named_modules : Bool
   priv wasmtime_validation : Bool
@@ -36,12 +34,7 @@ pub struct WastContext {
 ///|
 pub fn WastContext::WastContext(
   use_jit : Bool,
-  bulk_memory~ : Bool = true,
-  stack_switching~ : Bool = false,
-  features~ : @validator.WasmFeatures = WasmFeatures(
-    bulk_memory~,
-    stack_switching~,
-  ),
+  features~ : @validator.WasmFeatures = WasmFeatures(),
   nan_canonicalization~ : Bool = false,
   jit_compiler~ : JITCompiler? = None,
   register_named_modules~ : Bool = false,
@@ -91,8 +84,6 @@ pub fn WastContext::WastContext(
     jit_modules: Map([]),
     current_jit: None,
     use_jit,
-    bulk_memory: features.bulk_memory,
-    stack_switching: features.stack_switching,
     features,
     register_named_modules,
     wasmtime_validation,
@@ -160,12 +151,7 @@ pub fn run_wast_commands(
   script : @wat.WastScript,
   use_jit~ : Bool,
   show_success~ : Bool,
-  bulk_memory~ : Bool = true,
-  stack_switching~ : Bool = false,
-  features~ : @validator.WasmFeatures = WasmFeatures(
-    bulk_memory~,
-    stack_switching~,
-  ),
+  features~ : @validator.WasmFeatures = WasmFeatures(),
   nan_canonicalization~ : Bool = false,
   jit_compiler~ : JITCompiler? = None,
   register_named_modules~ : Bool = false,

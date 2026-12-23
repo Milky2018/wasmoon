@@ -4,6 +4,8 @@ import {
   "Milky2018/wasmoon/cmd/wasmoon/commands/options",
   "Milky2018/wasmoon/host_io",
   "Milky2018/wasmoon/cmd/wasmoon/commands",
+  "Milky2018/wasmoon/cmd/wasmoon/commands/component" @component_commands,
+  "Milky2018/wasmoon/component_conformance",
   "Milky2018/wasmoon/logger",
   "moonbitlang/core/env",
   "moonbitlang/core/argparse",
