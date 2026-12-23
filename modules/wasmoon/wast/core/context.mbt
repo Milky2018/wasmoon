@@ -14,7 +14,7 @@ pub fn CoreWastContext::new(
 ) -> CoreWastContext raise @runtime.RuntimeError {
   let store = @runtime.Store()
   errdefer store.close()
-  let spectest = @spectest.create_spectest_module(store, print_char=c => {
+  let spectest = create_spectest_module(store, print_char=c => {
     if c >= 0 && c <= 0x7f {
       println(c.to_char().unwrap().to_string())
     }
@@ -87,7 +87,7 @@ impl WastEngine for CoreWastContext with fn source_is_invalid(
   source,
   _expected,
 ) {
-  @assertions.validate_module_source(source, features=self.features) is None
+  validate_module_source(source, features=self.features) is None
 }
 
 ///|
@@ -123,9 +123,7 @@ pub fn run_wast_command(
 
 ///|
 impl WastEngine for CoreWastContext with fn source_traps(ctx, source, expected) {
-  let module_ = @assertions.parse_module_source(source) catch {
-    _ => return false
-  }
+  let module_ = parse_module_source(source) catch { _ => return false }
   WastEngine::validate(ctx, module_) catch {
     _ => return false
   }
@@ -169,13 +167,4 @@ pub fn run_script(
     }
   }
   result
-}
-
-///|
-pub using @assertions {
-  type WastRunnerError,
-  wast_value_to_runtime,
-  values_match,
-  wast_trap_message_matches,
-  classify_runtime_failure,
 }

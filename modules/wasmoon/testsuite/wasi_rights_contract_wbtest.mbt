@@ -205,8 +205,8 @@ test "wasi jit: SEEK implies TELL and TELL permits only nonmoving seek" {
 ///|
 test "wasi jit: synchronous opens require inherited rights before create or truncate" {
   let path = @test_fs.temp_dir() + "/wasmoon_sync_rights"
-  @wasi.native_unlinkat(0, path, 0) |> ignore
-  defer @wasi.native_unlinkat(0, path, 0) |> ignore
+  @host_io.native_unlinkat(0, path, 0) |> ignore
+  defer @host_io.native_unlinkat(0, path, 0) |> ignore
   let source =
     #|(module
     #|(import "wasi_snapshot_preview1" "path_open" (func $open (param i32 i32 i32 i32 i32 i64 i64 i32 i32) (result i32)))

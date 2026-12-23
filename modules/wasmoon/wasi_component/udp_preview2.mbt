@@ -1,7 +1,7 @@
 ///|
 fn native_socket_address_equal(
-  left : @wasi.NativeSocketAddress,
-  right : @wasi.NativeSocketAddress,
+  left : @host_io.NativeSocketAddress,
+  right : @host_io.NativeSocketAddress,
 ) -> Bool {
   if left.family != right.family ||
     left.port != right.port ||
@@ -145,7 +145,7 @@ fn add_preview2_udp_create(
     preview2_func(interface, "create-udp-socket"),
     (args, table) => {
       let family = socket_family_arg(args, 0)
-      match @wasi.native_socket_create(family, 2) {
+      match @host_io.native_socket_create(family, 2) {
         Some(fd) =>
           [socket_ok(U32(new_udp_socket_handle(host, table, fd, family)))]
         None => [socket_last_error()]
@@ -182,7 +182,7 @@ fn add_udp_bind_stream_methods(
       if !network_allows(policy, address) {
         return [socket_error_code(1)]
       }
-      if @wasi.native_socket_bind(state.fd, address.native) {
+      if @host_io.native_socket_bind(state.fd, address.native) {
         state.policy.val = policy
         state.phase.val = UdpBindStarted
         [socket_ok_void()]
@@ -223,12 +223,12 @@ fn add_udp_bind_stream_methods(
           }
           match state.remote.val {
             Some(_) =>
-              if !@wasi.native_socket_disconnect(state.fd) {
+              if !@host_io.native_socket_disconnect(state.fd) {
                 return [socket_last_error()]
               }
             None => ()
           }
-          let result = @wasi.native_socket_connect(state.fd, address.native)
+          let result = @host_io.native_socket_connect(state.fd, address.native)
           if result != 0 {
             return [socket_last_error()]
           }
@@ -237,7 +237,7 @@ fn add_udp_bind_stream_methods(
         None => {
           match state.remote.val {
             Some(_) =>
-              if !@wasi.native_socket_disconnect(state.fd) {
+              if !@host_io.native_socket_disconnect(state.fd) {
                 return [socket_last_error()]
               }
             None => ()
@@ -247,7 +247,7 @@ fn add_udp_bind_stream_methods(
       }
       state.generation.val = state.generation.val + 1
       let generation = state.generation.val
-      match (@wasi.native_dup(state.fd), @wasi.native_dup(state.fd)) {
+      match (@host_io.native_dup(state.fd), @host_io.native_dup(state.fd)) {
         (Some(input_fd), Some(output_fd)) => {
           let input_rep = host.ctx.insert_resource(
             IncomingDatagramStream({
@@ -296,11 +296,11 @@ fn add_udp_bind_stream_methods(
           ]
         }
         (Some(input_fd), None) => {
-          @wasi.native_close(input_fd) |> ignore
+          @host_io.native_close(input_fd) |> ignore
           [socket_error_code(4)]
         }
         (None, Some(output_fd)) => {
-          @wasi.native_close(output_fd) |> ignore
+          @host_io.native_close(output_fd) |> ignore
           [socket_error_code(4)]
         }
         _ => [socket_error_code(4)]
@@ -315,7 +315,7 @@ fn udp_option_result(
   option : Int32,
   transform : (Int32) -> @runtime_impl.ComponentValue,
 ) -> @runtime_impl.ComponentValue {
-  match @wasi.native_socket_option_get(state.fd, state.family, option) {
+  match @host_io.native_socket_option_get(state.fd, state.family, option) {
     Some(value) => socket_ok(transform(value))
     None => socket_last_error()
   }
@@ -327,7 +327,7 @@ fn set_udp_option_result(
   option : Int32,
   value : Int32,
 ) -> @runtime_impl.ComponentValue {
-  if @wasi.native_socket_option_set(state.fd, state.family, option, value) {
+  if @host_io.native_socket_option_set(state.fd, state.family, option, value) {
     socket_ok_void()
   } else {
     socket_last_error()
@@ -349,7 +349,7 @@ fn add_udp_address_option_methods(
     if state.phase.val != UdpBound {
       return [socket_error_code(9)]
     }
-    match @wasi.native_socket_address(state.fd, peer) {
+    match @host_io.native_socket_address(state.fd, peer) {
       Some(address) => [socket_ok(encode_socket_address(address))]
       None => [socket_last_error()]
     }
@@ -486,7 +486,7 @@ fn add_incoming_datagram_methods(
       let limit = if requested > 64L { 64 } else { requested.to_int() }
       let datagrams : Array[@runtime_impl.ComponentValue] = []
       for _ in 0..<limit {
-        match @wasi.native_socket_recv_from(state.fd, 65535) {
+        match @host_io.native_socket_recv_from(state.fd, 65535) {
           Some(datagram) =>
             datagrams.push(
               Tuple([
@@ -495,7 +495,7 @@ fn add_incoming_datagram_methods(
               ]),
             )
           None => {
-            if @wasi.native_last_errno_to_wasi() == 6 {
+            if @host_io.native_last_errno_to_wasi() == 6 {
               break
             }
             if datagrams.length() == 0 {
@@ -551,7 +551,7 @@ fn add_outgoing_datagram_methods(
     preview2_func(interface, "[method]outgoing-datagram-stream.check-send"),
     (args, table) => {
       let state = outgoing_datagram_stream_state(host, table, args, 0)
-      match @wasi.native_poll([state.fd], [0x04], 0) {
+      match @host_io.native_poll([state.fd], [0x04], 0) {
         Some(result) => {
           let permit = if result.ready_count > 0 { 64L } else { 0L }
           state.permit.val = permit
@@ -608,10 +608,10 @@ fn add_outgoing_datagram_methods(
             break
           }
         }
-        let result = @wasi.native_socket_send_to(state.fd, data, destination)
+        let result = @host_io.native_socket_send_to(state.fd, data, destination)
         if result == data.length().to_int64() {
           sent = sent + 1
-        } else if result < 0L && @wasi.native_last_errno_to_wasi() == 6 {
+        } else if result < 0L && @host_io.native_last_errno_to_wasi() == 6 {
           break
         } else if sent == 0 {
           return [socket_last_error()]

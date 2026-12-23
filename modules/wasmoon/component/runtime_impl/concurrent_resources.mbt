@@ -35,7 +35,7 @@ fn ConcurrentResources::set_capacity(
 
 ///|
 #derive(Debug)
-struct ConcurrentResourceLease {
+priv struct ConcurrentResourceLease {
   pool : ConcurrentResources
   slot : Int64
   active : Ref[Bool]
@@ -183,9 +183,6 @@ impl[K : Hash + Eq + Debug, V : Debug] Debug for ConcurrentMap[K, V] with fn to_
 
 ///|
 pub extend ConcurrentResources with @debug.Debug::{to_repr}
-
-///|
-pub extend ConcurrentResourceLease with @debug.Debug::{to_repr}
 
 ///|
 pub fn[K, V] ConcurrentMap::length(self : ConcurrentMap[K, V]) -> Int32 {

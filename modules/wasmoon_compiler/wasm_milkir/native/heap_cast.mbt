@@ -1,6 +1,6 @@
 ///|
 fn emit_checked_ref_cast(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   environment : Environment,
   reference : @lowering.Value,
   type_index : Int32,
@@ -31,7 +31,7 @@ fn emit_checked_ref_cast(
 
 ///|
 fn heap_cast_guard(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   comparison : @lowering.IntComparison,
   left : @lowering.Value,
   right : @lowering.Value,
@@ -48,7 +48,7 @@ fn heap_cast_guard(
 /// references, invalid bounds, nonexact matches and legacy bindings retain
 /// the original cast helper and its complete subtype and trap behavior.
 fn inline_exact_heap_cast(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   environment : Environment,
   heap_field : @native_types.EnvironmentField,
   heap_layout : InlineHeapLayout,

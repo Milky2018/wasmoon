@@ -102,7 +102,7 @@ pub fn WastContext::close(self : WastContext) -> Unit {
   // Store funcref leases keep code alive until the last callable is removed.
   self.store.close()
   for _, file in self.wasi_ctx.open_files {
-    @wasi.native_close(file.native_fd) |> ignore
+    @host_io.native_close(file.native_fd) |> ignore
   }
   self.wasi_ctx.open_files.clear()
 }
@@ -272,7 +272,7 @@ fn WastContext::native_source_is_invalid(
   source : @wat.WastModuleSource,
   expected : String,
 ) -> Bool raise WastRunnerError {
-  let valid_module = @assertions.validate_module_source(
+  let valid_module = @core_wast.validate_module_source(
     source,
     features=self.features,
   )
@@ -419,7 +419,7 @@ fn try_instantiate_source_traps(
   source : @wat.WastModuleSource,
   expected_msg : String,
 ) -> Bool {
-  let mod_ = @assertions.parse_module_source(source) catch { _ => return false }
+  let mod_ = @core_wast.parse_module_source(source) catch { _ => return false }
   let imports = ctx.build_imports()
   ctx.validate_core_module(mod_) catch {
     _ => return false
@@ -480,7 +480,7 @@ fn WastContext::validate_core_module(
 }
 
 ///|
-pub using @assertions {
+pub using @core_wast {
   type WastRunnerError,
   wast_value_to_runtime,
   values_match,

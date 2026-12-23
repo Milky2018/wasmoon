@@ -64,31 +64,13 @@ pub fn AsyncState::AsyncState(StreamTable, core_engine? : @core.CoreExecutionEng
 pub fn AsyncState::to_repr(Self) -> @debug.Repr
 
 #derive(@debug.Debug)
-type CallbackTask
-pub fn CallbackTask::to_repr(Self) -> @debug.Repr
-
-#derive(@debug.Debug)
 type CanonResources
-pub fn CanonResources::to_repr(Self) -> @debug.Repr
 
 #derive(@debug.Debug)
 type CanonicalGuestString
 pub fn CanonicalGuestString::to_repr(Self) -> @debug.Repr
 
-#derive(@debug.Debug)
-type CanonicalPayload
-pub fn CanonicalPayload::to_repr(Self) -> @debug.Repr
-
-#derive(@debug.Debug)
-type CanonicalPayloadType
-pub fn CanonicalPayloadType::to_repr(Self) -> @debug.Repr
-
-type CanonicalRealloc
-pub fn CanonicalRealloc::to_repr(Self) -> @debug.Repr
-
 type ComponentClosure
-pub fn ComponentClosure::output(Self, &Logger) -> Unit
-pub fn ComponentClosure::to_string(Self) -> String
 pub impl Show for ComponentClosure
 
 pub(all) enum ComponentExtern {
@@ -223,10 +205,6 @@ type ConcurrentMap[K, V]
 pub fn[K, V] ConcurrentMap::length(Self[K, V]) -> Int32
 
 #derive(@debug.Debug)
-type ConcurrentResourceLease
-pub fn ConcurrentResourceLease::to_repr(Self) -> @debug.Repr
-
-#derive(@debug.Debug)
 type ConcurrentResources
 pub fn ConcurrentResources::to_repr(Self) -> @debug.Repr
 
@@ -242,30 +220,13 @@ pub fn CoreInstance::to_string(Self) -> String
 pub impl Show for CoreInstance
 
 #derive(@debug.Debug)
-type DecodedCallbackCode
-pub fn DecodedCallbackCode::to_repr(Self) -> @debug.Repr
-
-#derive(@debug.Debug)
-type FlatStorageField
-pub fn FlatStorageField::to_repr(Self) -> @debug.Repr
-
-#derive(@debug.Debug)
 type FutureEndpoint
-pub fn FutureEndpoint::to_repr(Self) -> @debug.Repr
 
 #derive(@debug.Debug)
 type FutureState
-pub fn FutureState::to_repr(Self) -> @debug.Repr
 
 #derive(@debug.Debug)
 type GuestThread
-pub fn GuestThread::to_repr(Self) -> @debug.Repr
-
-#derive(Eq, @debug.Debug)
-type GuestThreadPhase
-pub fn GuestThreadPhase::equal(Self, Self) -> Bool
-pub fn GuestThreadPhase::not_equal(Self, Self) -> Bool
-pub fn GuestThreadPhase::to_repr(Self) -> @debug.Repr
 
 #derive(@debug.Debug)
 pub(all) enum HostByteStreamRead {
@@ -338,22 +299,6 @@ pub(all) enum HostValueStreamPoll {
 pub fn HostValueStreamPoll::to_repr(Self) -> @debug.Repr
 
 #derive(@debug.Debug)
-type PendingFutureRead
-pub fn PendingFutureRead::to_repr(Self) -> @debug.Repr
-
-#derive(@debug.Debug)
-type PendingFutureWrite
-pub fn PendingFutureWrite::to_repr(Self) -> @debug.Repr
-
-#derive(@debug.Debug)
-type PendingStreamRead
-pub fn PendingStreamRead::to_repr(Self) -> @debug.Repr
-
-#derive(@debug.Debug)
-type PendingStreamWrite
-pub fn PendingStreamWrite::to_repr(Self) -> @debug.Repr
-
-#derive(@debug.Debug)
 pub(all) struct ResourceHandle {
   type_id : Int32
   rep : Int32
@@ -393,7 +338,6 @@ pub fn StreamEndpoint::to_repr(Self) -> @debug.Repr
 
 #derive(@debug.Debug)
 type StreamState
-pub fn StreamState::to_repr(Self) -> @debug.Repr
 
 #derive(@debug.Debug)
 pub(all) struct StreamTable {
@@ -407,45 +351,15 @@ pub fn StreamTable::StreamTable(resource_budget? : @runtime.ResourceBudget?) -> 
 pub fn StreamTable::to_repr(Self) -> @debug.Repr
 
 #derive(@debug.Debug)
-type Subtask
-pub fn Subtask::to_repr(Self) -> @debug.Repr
-
-#derive(Eq, @debug.Debug)
-type SubtaskPhase
-pub fn SubtaskPhase::equal(Self, Self) -> Bool
-pub fn SubtaskPhase::not_equal(Self, Self) -> Bool
-pub fn SubtaskPhase::to_repr(Self) -> @debug.Repr
-
-#derive(@debug.Debug)
-type SyncLowerState
-pub fn SyncLowerState::to_repr(Self) -> @debug.Repr
-
-#derive(@debug.Debug)
 type TaskRegistry
 pub fn TaskRegistry::subtask_count(Self) -> Int32
 pub fn TaskRegistry::to_repr(Self) -> @debug.Repr
 
 #derive(@debug.Debug)
-type TaskReturnContract
-pub fn TaskReturnContract::to_repr(Self) -> @debug.Repr
-
-#derive(Eq, @debug.Debug)
-type TaskStep
-pub fn TaskStep::equal(Self, Self) -> Bool
-pub fn TaskStep::not_equal(Self, Self) -> Bool
-pub fn TaskStep::to_repr(Self) -> @debug.Repr
-
-#derive(@debug.Debug)
-type TaskSuspension
-pub fn TaskSuspension::to_repr(Self) -> @debug.Repr
-
-#derive(@debug.Debug)
 type WaitEvent
-pub fn WaitEvent::to_repr(Self) -> @debug.Repr
 
 #derive(@debug.Debug)
 type WaitableSet
-pub fn WaitableSet::to_repr(Self) -> @debug.Repr
 
 // Type aliases
 pub using @core {type ComponentInstanceEntryState}

@@ -1,14 +1,5 @@
-#cfg(target="native")
-import {
-  "Milky2018/wasmoon_jit",
-}
-
 import {
   "Milky2018/wasmoon/executor",
   "Milky2018/wasm_core/wat",
   "Milky2018/wasmoon/runtime",
 } for "test"
-
-options(
-  targets: { "embedding.mbt": [ "native" ] },
-)

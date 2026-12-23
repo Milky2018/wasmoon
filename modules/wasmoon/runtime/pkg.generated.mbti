@@ -18,40 +18,6 @@ pub fn normalize_async_host_error(Error) -> RuntimeError
 
 pub fn normalize_host_error(Error) -> RuntimeError
 
-pub fn runtime_capabilities() -> RuntimeCapabilities
-
-pub fn runtime_version() -> String
-
-pub fn supports_component_model() -> Bool
-
-pub fn supports_exception_handling() -> Bool
-
-pub fn supports_feature(RuntimeFeature) -> Bool
-
-pub fn supports_function_references() -> Bool
-
-pub fn supports_gc() -> Bool
-
-pub fn supports_interpreter() -> Bool
-
-pub fn supports_jit() -> Bool
-
-pub fn supports_memory64() -> Bool
-
-pub fn supports_multi_memory() -> Bool
-
-pub fn supports_reference_types() -> Bool
-
-pub fn supports_relaxed_simd() -> Bool
-
-pub fn supports_simd() -> Bool
-
-pub fn supports_tail_call() -> Bool
-
-pub fn supports_threads() -> Bool
-
-pub fn supports_wasi_preview1() -> Bool
-
 pub async fn[X] with_async_host_call_driver(async (AsyncHostCallDriver) -> X) -> X
 
 // Errors
@@ -542,41 +508,6 @@ pub fn RootedValue::i64(Int64) -> Self
 pub fn RootedValue::null() -> Self
 pub fn RootedValue::scalar(Self) -> @types.Value raise RuntimeError
 pub fn RootedValue::v128(Bytes) -> Self raise RuntimeError
-
-pub struct RuntimeCapabilities {
-  version : String
-  interpreter : Bool
-  jit : Bool
-  simd : Bool
-  relaxed_simd : Bool
-  reference_types : Bool
-  function_references : Bool
-  tail_call : Bool
-  exception_handling : Bool
-  gc : Bool
-  memory64 : Bool
-  multi_memory : Bool
-  component_model : Bool
-  wasi_preview1 : Bool
-  threads : Bool
-}
-
-pub(all) enum RuntimeFeature {
-  Interpreter
-  JIT
-  SIMD
-  RelaxedSIMD
-  ReferenceTypes
-  FunctionReferences
-  TailCall
-  ExceptionHandling
-  GC
-  Memory64
-  MultiMemory
-  ComponentModel
-  WasiPreview1
-  Threads
-}
 
 #derive(@debug.Debug)
 type Stack

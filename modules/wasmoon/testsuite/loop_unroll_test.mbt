@@ -36,7 +36,7 @@ fn optimized_milkir(
     fail("function not found: \{function_name}")
   }
   let local_idx = func_idx - @types.count_func_imports(mod_.imports)
-  let env = @wasmoon.wasm_frontend_embedding_environment()
+  let env = @wasmoon_compiler.wasm_frontend_embedding_environment()
   let ctx = @wasm_frontend.translation_context_from_module(mod_, env)
   let milk = @wasm_frontend.translate_function(
     env,

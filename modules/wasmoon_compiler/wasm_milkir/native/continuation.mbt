@@ -1,6 +1,6 @@
 ///|
 fn continuation_call(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   environment : Environment,
   helper : @wasm_milkir.WasmRuntimeHelper,
   arguments : Array[@lowering.Value],
@@ -21,7 +21,7 @@ fn continuation_call(
 
 ///|
 fn lower_cont_new(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   environment : Environment,
   index : Int32,
 ) -> Unit {
@@ -42,7 +42,7 @@ fn lower_cont_new(
 
 ///|
 fn lower_cont_bind(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   environment : Environment,
   input : Int32,
 ) -> Unit {
@@ -74,7 +74,7 @@ fn lower_cont_bind(
 
 ///|
 fn continuation_result_buffer(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   types : Array[@native_types.ValueType],
 ) -> (@lowering.Value, Int32) {
   let mut words = 0
@@ -100,7 +100,7 @@ fn continuation_result_buffer(
 
 ///|
 fn continuation_read_results(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   address : @lowering.Value,
   types : Array[@native_types.ValueType],
 ) -> Array[@lowering.Value] {
@@ -143,7 +143,7 @@ fn continuation_read_results(
 
 ///|
 fn lower_cont_effect(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   environment : Environment,
   tag : Int32,
   switch_ : Bool,
@@ -190,7 +190,7 @@ fn lower_cont_effect(
 
 ///|
 fn lower_cont_resume(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   environment : Environment,
   inputs : Int32,
   handlers : Int32,

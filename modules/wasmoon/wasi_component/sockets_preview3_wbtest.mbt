@@ -4,12 +4,12 @@ test "Preview 3 socket errors follow stable 0.3 variants" {
     [
       (
         "EACCES",
-        preview3_socket_error_case(@wasi.Errno::Acces.to_i32()),
+        preview3_socket_error_case(@host_io.Errno::Acces.to_i32()),
         preview3_socket_error_code(0),
       ),
       (
         "EPIPE",
-        preview3_socket_error_case(@wasi.Errno::Pipe.to_i32()),
+        preview3_socket_error_case(@host_io.Errno::Pipe.to_i32()),
         preview3_socket_error_code(10),
       ),
       ("other", preview3_socket_error_case(-1), preview3_socket_error_code(14)),

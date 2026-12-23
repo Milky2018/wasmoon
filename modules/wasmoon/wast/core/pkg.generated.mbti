@@ -4,33 +4,55 @@ package "Milky2018/wasmoon/wast/core"
 import {
   "Milky2018/wasm_core/types",
   "Milky2018/wasm_core/validator",
-  "Milky2018/wasm_core/wat/parser",
+  "Milky2018/wasm_core/wat",
   "Milky2018/wasmoon/runtime",
-  "Milky2018/wasmoon/wast/core/assertions",
 }
 
 // Values
-pub fn classify_runtime_failure(@runtime.RuntimeError) -> @assertions.WastRunnerError
+pub fn check_action_outcome(@wat.WastCommand, @wat.WastAction, Result[Array[@types.Value], WastRunnerError], String?) -> (String, String?)
 
-pub fn[E : WastEngine] execute_command(E, @parser.WastCommand, Int32, WastResult, Bool, track_unsupported? : Bool) -> Unit
+pub fn classify_runtime_failure(@runtime.RuntimeError) -> WastRunnerError
 
-pub fn finish_action(WastModules, @parser.WastCommand, @parser.WastAction, Int32, WastResult, Bool, Result[Array[@types.Value], @assertions.WastRunnerError]) -> Unit
+pub fn create_spectest_module(@runtime.Store, print_char~ : (Int32) -> Unit) -> @runtime.ModuleInstance raise @runtime.RuntimeError
 
-pub fn invoke_action(CoreWastContext, @parser.WastAction) -> Array[@types.Value] raise @assertions.WastRunnerError
+pub fn[E : WastEngine] execute_command(E, @wat.WastCommand, Int32, WastResult, Bool, track_unsupported? : Bool) -> Unit
 
-pub fn invoke_script_action(@runtime.Store, WastModules, @parser.WastAction, invoke_native? : (String?, @runtime.ModuleInstance, String, Array[@types.Value]) -> Array[@types.Value]? raise @assertions.WastRunnerError) -> Array[@types.Value] raise @assertions.WastRunnerError
+pub fn finish_action(WastModules, @wat.WastCommand, @wat.WastAction, Int32, WastResult, Bool, Result[Array[@types.Value], WastRunnerError]) -> Unit
+
+pub fn format_action(@wat.WastAction) -> String
+
+pub fn invoke_action(CoreWastContext, @wat.WastAction) -> Array[@types.Value] raise WastRunnerError
+
+pub fn invoke_script_action(@runtime.Store, WastModules, @wat.WastAction, invoke_native? : (String?, @runtime.ModuleInstance, String, Array[@types.Value]) -> Array[@types.Value]? raise WastRunnerError) -> Array[@types.Value] raise WastRunnerError
+
+pub fn parse_module_source(@wat.WastModuleSource) -> @types.Module raise WastRunnerError
 
 pub fn run_script(String, features? : @validator.WasmFeatures) -> WastResult raise
 
-pub fn run_wast_command(CoreWastContext, @parser.WastCommand, Int32, WastResult, Bool) -> Unit
+pub fn run_wast_command(CoreWastContext, @wat.WastCommand, Int32, WastResult, Bool) -> Unit
 
-pub fn values_match(@types.Value, @parser.WastValue, func_addrs? : ArrayView[Int32]) -> Bool
+pub fn validate_module_source(@wat.WastModuleSource, features? : @validator.WasmFeatures) -> @types.Module? raise WastRunnerError
+
+pub fn values_match(@types.Value, @wat.WastValue, func_addrs? : ArrayView[Int32]) -> Bool
 
 pub fn wast_trap_message_matches(String, String) -> Bool
 
-pub fn wast_value_to_runtime(@parser.WastValue, func_addrs? : ArrayView[Int32]) -> @types.Value raise @assertions.WastRunnerError
+pub fn wast_value_to_runtime(@wat.WastValue, func_addrs? : ArrayView[Int32]) -> @types.Value raise WastRunnerError
 
 // Errors
+pub(all) suberror WastRunnerError {
+  UnsupportedCapability(String)
+  ModuleNotFound(String)
+  NoCurrentModule
+  GuestTrap(String)
+  GuestException
+  GuestSuspension
+  GuestExhaustion(String)
+  RuntimeError(String)
+}
+pub fn WastRunnerError::output(Self, &Logger) -> Unit
+pub fn WastRunnerError::to_string(Self) -> String
+pub impl Show for WastRunnerError
 
 // Types and methods
 pub struct CoreWastContext {
@@ -65,7 +87,6 @@ pub fn WastResult::record_failure(Self, String) -> Unit
 pub fn WastResult::record_pass(Self) -> Unit
 
 // Type aliases
-pub using @assertions {type WastRunnerError}
 
 // Traits
 pub(open) trait WastEngine {
@@ -74,7 +95,7 @@ pub(open) trait WastEngine {
   fn closed(Self) -> Bool
   fn instantiate(Self, @types.Module, String?) -> Unit raise
   fn validate(Self, @types.Module) -> Unit raise
-  fn invoke(Self, @parser.WastAction) -> Array[@types.Value] raise @assertions.WastRunnerError
-  fn source_is_invalid(Self, @parser.WastModuleSource, String) -> Bool raise @assertions.WastRunnerError
-  fn source_traps(Self, @parser.WastModuleSource, String) -> Bool
+  fn invoke(Self, @wat.WastAction) -> Array[@types.Value] raise WastRunnerError
+  fn source_is_invalid(Self, @wat.WastModuleSource, String) -> Bool raise WastRunnerError
+  fn source_traps(Self, @wat.WastModuleSource, String) -> Bool
 }

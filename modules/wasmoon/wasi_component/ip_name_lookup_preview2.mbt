@@ -1,6 +1,6 @@
 ///|
 fn encode_ip_address(
-  address : @wasi.NativeSocketAddress,
+  address : @host_io.NativeSocketAddress,
 ) -> @runtime_impl.ComponentValue {
   if address.family == 4 {
     Variant(
@@ -29,7 +29,7 @@ fn encode_ip_address(
 }
 
 ///|
-fn native_address_is_loopback(address : @wasi.NativeSocketAddress) -> Bool {
+fn native_address_is_loopback(address : @host_io.NativeSocketAddress) -> Bool {
   if address.family == 4 {
     return address.address[0] == b'\x7f'
   }
@@ -101,7 +101,7 @@ fn add_preview2_ip_name_lookup(
         (policy == LoopbackOnly && !loopback_name_allowed(name)) {
         return [socket_error_code(1)]
       }
-      match @wasi.native_resolver_start(name) {
+      match @host_io.native_resolver_start(name) {
         Some(resolver) => {
           let rep = host.ctx.insert_resource(
             ResolveAddressStream({
@@ -127,7 +127,7 @@ fn add_preview2_ip_name_lookup(
           ]
         }
         None =>
-          if @wasi.native_errno_to_wasi(@wasi.native_get_errno()) == 6 {
+          if @host_io.native_errno_to_wasi(@host_io.native_get_errno()) == 6 {
             [socket_error_code(19)]
           } else {
             [socket_error_code(4)]
@@ -143,7 +143,7 @@ fn add_preview2_ip_name_lookup(
     (args, table) => {
       let state = resolve_address_stream_state(host, table, args, 0)
       while true {
-        match @wasi.native_resolver_next(state.resolver) {
+        match @host_io.native_resolver_next(state.resolver) {
           Address(address) =>
             if state.policy == LoopbackOnly &&
               !native_address_is_loopback(address) {
@@ -166,7 +166,7 @@ fn add_preview2_ip_name_lookup(
     preview2_func(interface, "[method]resolve-address-stream.subscribe"),
     (args, table) => {
       let state = resolve_address_stream_state(host, table, args, 0)
-      guard @wasi.native_dup(state.poll_fd) is Some(poll_fd) else {
+      guard @host_io.native_dup(state.poll_fd) is Some(poll_fd) else {
         raise HostCallError("resolver pollable allocation failed")
       }
       let rep = host.ctx.insert_resource(Pollable(OwnedSocket(poll_fd, 0x01)))

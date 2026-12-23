@@ -1,23 +1,21 @@
 ///|
 test "Preview 1 readlink and symlink preserve portable path semantics" {
   let root = @test_fs.temp_dir() +
-    "/wasmoon-path-portability-\{@wasi.native_clock_gettime_monotonic()}"
-  guard @wasi.native_mkdir(root, 0o700) else {
+    "/wasmoon-path-portability-\{native_clock_gettime_monotonic()}"
+  guard native_mkdir(root, 0o700) else {
     fail("could not create path portability fixture")
   }
-  defer @wasi.native_unlinkat(0, root, @wasi.AT_REMOVEDIR) |> ignore
-  guard @wasi.native_open(root + "/file", [WriteOnly, Create], 0o600)
-    is Some(fd) else {
+  defer native_unlinkat(0, root, @host_io.AT_REMOVEDIR) |> ignore
+  guard native_open(root + "/file", [WriteOnly, Create], 0o600) is Some(fd) else {
     fail("could not create regular file")
   }
-  @wasi.native_close(fd) |> ignore
-  defer @wasi.native_unlinkat(0, root + "/file", 0) |> ignore
-  guard @wasi.native_mkdir(root + "/directory", 0o700) else {
+  native_close(fd) |> ignore
+  defer native_unlinkat(0, root + "/file", 0) |> ignore
+  guard native_mkdir(root + "/directory", 0o700) else {
     fail("could not create subdirectory")
   }
-  defer @wasi.native_unlinkat(0, root + "/directory", @wasi.AT_REMOVEDIR)
-    |> ignore
-  let ctx = @wasi.WasiContextBuilder().preopen_dir(root, "/").build()
+  defer native_unlinkat(0, root + "/directory", @host_io.AT_REMOVEDIR) |> ignore
+  let ctx = WasiContextBuilder().preopen_dir(root, "/").build()
   defer ctx.close_fd(3) |> ignore
   let store = @runtime.Store()
   defer store.close()
@@ -30,8 +28,7 @@ test "Preview 1 readlink and symlink preserve portable path semantics" {
     mem.write_byte(100, b'!')
     mem.write_i32(200, -1)
     inspect(
-      @wasi.path_readlink_impl(ctx, mem, 3, 0, path.length(), 100, 0, 200) ==
-      expected,
+      path_readlink_impl(ctx, mem, 3, 0, path.length(), 100, 0, 200) == expected,
       content="true",
     )
     inspect(mem.read_byte(100) == b'!', content="true")
@@ -59,30 +56,30 @@ test "Preview 1 readlink and symlink preserve portable path semantics" {
       mem.write_byte(i, byte)
     }
     inspect(
-      @wasi.path_symlink_impl(ctx, mem, 100, 1, 3, 0, path.length()) == expected,
+      path_symlink_impl(ctx, mem, 100, 1, 3, 0, path.length()) == expected,
       content="true",
     )
   }
   guard @test_fs.host_symlinks_available() else { return }
-  guard @wasi.native_symlinkat("file", 0, root + "/link") else {
+  guard native_symlinkat("file", 0, root + "/link") else {
     fail("could not create symbolic link")
   }
-  defer @wasi.native_unlinkat(0, root + "/link", 0) |> ignore
+  defer native_unlinkat(0, root + "/link", 0) |> ignore
   check_zero_readlink("link", 0)
 }
 
 ///|
 test "Preview 1 path operations retain a renamed preopen capability" {
   let root = @test_fs.temp_dir() +
-    "/wasmoon-p1-capability-\{@wasi.native_clock_gettime_monotonic()}"
-  inspect(@wasi.native_mkdir(root, 0o700), content="true")
+    "/wasmoon-p1-capability-\{native_clock_gettime_monotonic()}"
+  inspect(native_mkdir(root, 0o700), content="true")
   let moved = root + "-moved"
-  defer @wasi.native_unlinkat(0, moved, @wasi.AT_REMOVEDIR) |> ignore
-  defer @wasi.native_unlinkat(0, root, @wasi.AT_REMOVEDIR) |> ignore
-  let ctx = @wasi.WasiContextBuilder().preopen_dir(root, "/").build()
+  defer native_unlinkat(0, moved, @host_io.AT_REMOVEDIR) |> ignore
+  defer native_unlinkat(0, root, @host_io.AT_REMOVEDIR) |> ignore
+  let ctx = WasiContextBuilder().preopen_dir(root, "/").build()
   defer ctx.close_fd(3) |> ignore
-  inspect(@wasi.native_renameat(0, root, 0, moved), content="true")
-  inspect(@wasi.native_mkdir(root, 0o700), content="true")
+  inspect(native_renameat(0, root, 0, moved), content="true")
+  inspect(native_mkdir(root, 0o700), content="true")
   let store = @runtime.Store()
   defer store.close()
   let mem = @runtime.Memory(1, None)
@@ -90,42 +87,36 @@ test "Preview 1 path operations retain a renamed preopen capability" {
   for i, byte in b"child" {
     mem.write_byte(i, byte)
   }
-  inspect(@wasi.path_create_directory(ctx, mem, 3, 0, 5), content="0")
-  defer @wasi.native_unlinkat(0, moved + "/child", @wasi.AT_REMOVEDIR) |> ignore
-  inspect(
-    @wasi.native_fstatat(0, moved + "/child", 0) is Some(_),
-    content="true",
-  )
-  inspect(@wasi.native_fstatat(0, root + "/child", 0) is None, content="true")
-  inspect(@wasi.path_open(ctx, mem, 3, 0, 0, 5, 2, 0L, 0L, 0, 100), content="0")
+  inspect(path_create_directory(ctx, mem, 3, 0, 5), content="0")
+  defer native_unlinkat(0, moved + "/child", @host_io.AT_REMOVEDIR) |> ignore
+  inspect(native_fstatat(0, moved + "/child", 0) is Some(_), content="true")
+  inspect(native_fstatat(0, root + "/child", 0) is None, content="true")
+  inspect(path_open(ctx, mem, 3, 0, 0, 5, 2, 0L, 0L, 0, 100), content="0")
   ctx.close_fd(mem.read_i32(100)) |> ignore
-  inspect(@wasi.path_filestat_get_impl(ctx, mem, 3, 0, 0, 5, 200), content="0")
+  inspect(path_filestat_get_impl(ctx, mem, 3, 0, 0, 5, 200), content="0")
   inspect(mem.read_byte(216).to_int(), content="3")
   inspect(
-    @wasi.path_filestat_set_times_impl(ctx, mem, 3, 1, 0, 5, 0L, 0L, 10),
+    path_filestat_set_times_impl(ctx, mem, 3, 1, 0, 5, 0L, 0L, 10),
     content="0",
   )
   for i, byte in b"other" {
     mem.write_byte(20 + i, byte)
   }
-  inspect(@wasi.path_rename_impl(ctx, mem, 3, 0, 5, 3, 20, 5), content="0")
-  defer @wasi.native_unlinkat(0, moved + "/other", @wasi.AT_REMOVEDIR) |> ignore
-  inspect(
-    @wasi.native_fstatat(0, moved + "/other", 0) is Some(_),
-    content="true",
-  )
-  inspect(@wasi.path_remove_directory_impl(ctx, mem, 3, 20, 5), content="0")
+  inspect(path_rename_impl(ctx, mem, 3, 0, 5, 3, 20, 5), content="0")
+  defer native_unlinkat(0, moved + "/other", @host_io.AT_REMOVEDIR) |> ignore
+  inspect(native_fstatat(0, moved + "/other", 0) is Some(_), content="true")
+  inspect(path_remove_directory_impl(ctx, mem, 3, 20, 5), content="0")
 }
 
 ///|
 test "Preview 1 symlink metadata follows targets within its directory capability" {
   let root = @test_fs.temp_dir() +
-    "/wasmoon-p1-links-\{@wasi.native_clock_gettime_monotonic()}"
-  inspect(@wasi.native_mkdir(root, 0o700), content="true")
-  defer @wasi.native_unlinkat(0, root, @wasi.AT_REMOVEDIR) |> ignore
-  inspect(@wasi.native_mkdir(root + "/dir", 0o700), content="true")
-  defer @wasi.native_unlinkat(0, root + "/dir", @wasi.AT_REMOVEDIR) |> ignore
-  let ctx = @wasi.WasiContextBuilder().preopen_dir(root, "/").build()
+    "/wasmoon-p1-links-\{native_clock_gettime_monotonic()}"
+  inspect(native_mkdir(root, 0o700), content="true")
+  defer native_unlinkat(0, root, @host_io.AT_REMOVEDIR) |> ignore
+  inspect(native_mkdir(root + "/dir", 0o700), content="true")
+  defer native_unlinkat(0, root + "/dir", @host_io.AT_REMOVEDIR) |> ignore
+  let ctx = WasiContextBuilder().preopen_dir(root, "/").build()
   defer ctx.close_fd(3) |> ignore
   let store = @runtime.Store()
   defer store.close()
@@ -140,7 +131,7 @@ test "Preview 1 symlink metadata follows targets within its directory capability
     for i, byte in @utf8.encode(path) {
       mem.write_byte(i, byte)
     }
-    let result = @wasi.path_filestat_get_impl(
+    let result = path_filestat_get_impl(
       ctx,
       mem,
       3,
@@ -154,7 +145,7 @@ test "Preview 1 symlink metadata follows targets within its directory capability
       inspect(mem.read_byte(216).to_int() == kind, content="true")
     }
     inspect(
-      @wasi.path_filestat_set_times_impl(
+      path_filestat_set_times_impl(
         ctx,
         mem,
         3,
@@ -171,10 +162,10 @@ test "Preview 1 symlink metadata follows targets within its directory capability
   }
   check_metadata_case("dir/../../", 1, 63, 0)
   guard @test_fs.host_symlinks_available() else { return }
-  inspect(@wasi.native_symlinkat("dir", 0, root + "/link"), content="true")
-  defer @wasi.native_unlinkat(0, root + "/link", 0) |> ignore
-  inspect(@wasi.native_symlinkat("..", 0, root + "/escape"), content="true")
-  defer @wasi.native_unlinkat(0, root + "/escape", 0) |> ignore
+  inspect(native_symlinkat("dir", 0, root + "/link"), content="true")
+  defer native_unlinkat(0, root + "/link", 0) |> ignore
+  inspect(native_symlinkat("..", 0, root + "/escape"), content="true")
+  defer native_unlinkat(0, root + "/escape", 0) |> ignore
   for
     case in [
       ("link", 0, 0, 7),

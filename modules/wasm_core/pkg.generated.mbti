@@ -1,22 +1,12 @@
 // Generated file, DON'T EDIT IT
 package "Milky2018/wasm_core"
 
-import {
-  "Milky2018/wasm_core/types",
-}
-
 // Values
-pub fn empty_module() -> @types.Module
-
-pub fn func_subtype(ArrayView[@types.ValueType], ArrayView[@types.ValueType]) -> @types.SubType
-
-pub fn simple_module(ArrayView[@types.ValueType], ArrayView[@types.ValueType], ArrayView[@types.Instruction], String) -> @types.Module
 
 // Errors
 
 // Types and methods
 
 // Type aliases
-pub using @types {type FuncType}
 
 // Traits

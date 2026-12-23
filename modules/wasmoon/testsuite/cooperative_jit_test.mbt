@@ -248,7 +248,9 @@ test "instrumented loop translations preserve dominance" {
       #|)
     let module_ = @wat.parse(source)
     let ir = @wasm_frontend.translate_function(
-      @wasmoon.wasm_frontend_embedding_environment(cancellation_safepoints=true),
+      @wasmoon_compiler.wasm_frontend_embedding_environment(
+        cancellation_safepoints=true,
+      ),
       module_,
       0,
     )

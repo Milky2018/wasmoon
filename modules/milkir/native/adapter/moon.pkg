@@ -1,4 +1,0 @@
-import {
-  "Milky2018/milkir/native_types" @native,
-  "Milky2018/milkir/native_lowering" @lowering,
-}

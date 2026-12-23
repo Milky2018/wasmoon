@@ -23,7 +23,7 @@ pub(all) struct StructViewLayout {
 
 ///|
 fn view_guard_nonzero(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   pointer : @lowering.Value,
   slow : @lowering.Block,
 ) -> Unit {
@@ -35,7 +35,7 @@ fn view_guard_nonzero(
 
 ///|
 fn view_guard_immediate(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   comparison : @lowering.IntComparison,
   value : @lowering.Value,
   bits : UInt64,
@@ -60,7 +60,7 @@ fn view_guard_immediate(
 /// transitive relations retain the complete helper. No nominal result is cached.
 /// Every miss and verifier mode keeps the trapping accessor and borrow epoch.
 fn inline_cached_struct_projection(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   environment : Environment,
   layout : StructViewLayout,
   type_index : Int32,
@@ -90,7 +90,7 @@ fn inline_cached_struct_projection(
 
 ///|
 fn checked_cached_struct_view(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   environment : Environment,
   layout : StructViewLayout,
   type_index : Int32,
@@ -260,7 +260,7 @@ fn checked_cached_struct_view(
 
 ///|
 fn emit_struct_data(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   environment : Environment,
   type_index : Int32,
   shape : UInt64,

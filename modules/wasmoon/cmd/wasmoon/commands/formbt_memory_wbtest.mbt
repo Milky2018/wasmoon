@@ -334,7 +334,7 @@ test "rebased distinct constant-address stores merge and 64-bit unsigned 32-bit 
   let shape = @wasmoon_jit.context_shape(m)
   let trans_ctx = @wasm_frontend.translation_context_from_module(
     m,
-    @wasmoon.wasm_frontend_embedding_environment(context_shape=shape),
+    @compiler.wasm_frontend_embedding_environment(context_shape=shape),
   )
   let val_ctx = @wasm_frontend.wasm_validation_context(trans_ctx)
   for target in [@wasmoon_jit.NativeTarget::X64, AArch64] {
@@ -416,7 +416,7 @@ test "descending distinct-base constant stores merge and legacy contexts avoid g
   inspect(desc_ir.contains("store.i64"), content="true")
   let legacy_ctx = @wasm_frontend.translation_context_from_module(
     m,
-    @wasmoon.wasm_frontend_embedding_environment(context_shape=Legacy),
+    @compiler.wasm_frontend_embedding_environment(context_shape=Legacy),
   )
   let legacy_val = @wasm_frontend.wasm_validation_context(legacy_ctx)
   let legacy_body = @wasm_frontend.translate_function_body(

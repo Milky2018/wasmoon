@@ -12,7 +12,7 @@ fn preview3_clock_future(
   ctx : WasiComponentCtx,
   deadline : Int64,
 ) -> @runtime_impl.HostFuture raise @runtime_impl.ComponentRuntimeError {
-  if deadline <= @wasi.native_clock_gettime_monotonic() {
+  if deadline <= @host_io.native_clock_gettime_monotonic() {
     return HostFuture(() => Ready([]), () => ())
   }
   let operation = ctx.register_deadline(deadline)
@@ -58,7 +58,7 @@ fn add_preview3_monotonic_clock(
   host.prepare_preview3_interface(builder, interface)
   builder.add_func("now", preview3_func(interface, "now"), (args, _table) => {
     empty_args(args)
-    let now = @wasi.native_clock_gettime_monotonic()
+    let now = @host_io.native_clock_gettime_monotonic()
     if now < 0L {
       raise HostCallError("monotonic clock is unavailable")
     }
@@ -69,7 +69,7 @@ fn add_preview3_monotonic_clock(
     preview3_func(interface, "get-resolution"),
     (args, _table) => {
       empty_args(args)
-      guard @wasi.native_clock_getres_monotonic() is Some(resolution) else {
+      guard @host_io.native_clock_getres_monotonic() is Some(resolution) else {
         raise HostCallError("monotonic clock resolution is unavailable")
       }
       [U64(resolution)]
@@ -90,7 +90,7 @@ fn add_preview3_monotonic_clock(
     _table,
   ) => {
     let duration = preview3_clock_arg(args)
-    let now = @wasi.native_clock_gettime_monotonic()
+    let now = @host_io.native_clock_gettime_monotonic()
     if now < 0L {
       raise HostCallError("monotonic clock is unavailable")
     }

@@ -1,6 +1,6 @@
 ///|
 fn require_poll_pointer(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   pointer : @lowering.Value,
   slow : @lowering.Block,
 ) -> Unit {
@@ -12,7 +12,7 @@ fn require_poll_pointer(
 
 ///|
 fn publish_cached_budget(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   budget : @lowering.Value,
   environment : Environment,
 ) -> Unit {
@@ -30,7 +30,7 @@ fn publish_cached_budget(
 
 ///|
 fn lower_cached_poll(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   poll : CachedPoll,
   environment : Environment,
 ) -> Unit {

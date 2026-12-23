@@ -1,30 +1,31 @@
 ///|
 test "Preview 3 inherited regular-file stdin remains synchronous" {
   let path = @test_fs.temp_dir() + "/wasmoon-preview3-inherited-stdin"
-  guard @wasi.native_open(path, [WriteOnly, Create, Truncate], 0o600)
+  guard @host_io.native_open(path, [WriteOnly, Create, Truncate], 0o600)
     is Some(output_fd) else {
     return fail("could not create inherited stdin fixture")
   }
   let input = b"hello"
   let buffer = FixedArray::makei(input.length(), i => input[i])
-  guard @wasi.native_write(output_fd, buffer, buffer.length()) is Some(written) &&
+  guard @host_io.native_write(output_fd, buffer, buffer.length())
+    is Some(written) &&
     written == buffer.length() else {
-    @wasi.native_close(output_fd) |> ignore
+    @host_io.native_close(output_fd) |> ignore
     return fail("could not write inherited stdin fixture")
   }
-  @wasi.native_close(output_fd) |> ignore
-  guard @wasi.native_open(path, [ReadOnly], 0) is Some(input_fd) else {
+  @host_io.native_close(output_fd) |> ignore
+  guard @host_io.native_open(path, [ReadOnly], 0) is Some(input_fd) else {
     return fail("could not open inherited stdin fixture")
   }
-  defer @wasi.native_close(input_fd) |> ignore
-  guard @wasi.native_dup(0) is Some(saved_stdin) else {
+  defer @host_io.native_close(input_fd) |> ignore
+  guard @host_io.native_dup(0) is Some(saved_stdin) else {
     return fail("could not preserve stdin")
   }
-  defer @wasi.native_close(saved_stdin) |> ignore
-  guard @wasi.native_dup2(input_fd, 0) else {
+  defer @host_io.native_close(saved_stdin) |> ignore
+  guard @host_io.native_dup2(input_fd, 0) else {
     return fail("could not redirect stdin")
   }
-  defer @wasi.native_dup2(saved_stdin, 0) |> ignore
+  defer @host_io.native_dup2(saved_stdin, 0) |> ignore
   let ctx = WasiComponentCtxBuilder().inherit_stdin().build()
   defer ctx.close()
   guard ctx.get_resource(ctx.stdin_rep) is Some(InputStream(state)) &&
@@ -75,16 +76,16 @@ test "Preview 3 inherited pipe stdin waits for native readiness" {
   let read_fd = fds[0]
   let write_fd = fds[1]
   defer c_preview3_test_close(read_fd)
-  guard @wasi.native_dup(0) is Some(saved_stdin) else {
+  guard @host_io.native_dup(0) is Some(saved_stdin) else {
     c_preview3_test_close(write_fd)
     return fail("could not preserve stdin")
   }
-  defer @wasi.native_close(saved_stdin) |> ignore
-  guard @wasi.native_dup2(read_fd, 0) else {
+  defer @host_io.native_close(saved_stdin) |> ignore
+  guard @host_io.native_dup2(read_fd, 0) else {
     c_preview3_test_close(write_fd)
     return fail("could not redirect stdin")
   }
-  defer @wasi.native_dup2(saved_stdin, 0) |> ignore
+  defer @host_io.native_dup2(saved_stdin, 0) |> ignore
   let ctx = WasiComponentCtxBuilder().inherit_stdin().build()
   defer ctx.close()
   guard ctx.get_resource(ctx.stdin_rep) is Some(InputStream(state)) &&
@@ -96,7 +97,8 @@ test "Preview 3 inherited pipe stdin waits for native readiness" {
   debug_inspect(source.pull(5), content="Pending")
   let input = b"hello"
   let buffer = FixedArray::makei(input.length(), i => input[i])
-  guard @wasi.native_write(write_fd, buffer, buffer.length()) is Some(written) &&
+  guard @host_io.native_write(write_fd, buffer, buffer.length())
+    is Some(written) &&
     written == buffer.length() else {
     c_preview3_test_close(write_fd)
     return fail("could not write inherited stdin pipe")

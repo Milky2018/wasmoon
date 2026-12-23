@@ -59,7 +59,7 @@ fn preview3_filesystem_error_code(
 
 ///|
 fn preview3_filesystem_error_for(
-  errno : @wasi.Errno,
+  errno : @host_io.Errno,
 ) -> @runtime_impl.ComponentValue {
   preview3_filesystem_error_code(
     preview3_filesystem_error_index(errno.to_i32()),
@@ -69,7 +69,7 @@ fn preview3_filesystem_error_for(
 ///|
 fn preview3_filesystem_error() -> @runtime_impl.ComponentValue {
   preview3_filesystem_error_code(
-    preview3_filesystem_error_index(@wasi.native_last_errno_to_wasi()),
+    preview3_filesystem_error_index(@host_io.native_last_errno_to_wasi()),
   )
 }
 
@@ -157,7 +157,7 @@ fn preview3_descriptor_state(
 
 ///|
 fn preview3_descriptor_stat_value(
-  stat : @wasi.FileStat,
+  stat : @host_io.FileStat,
 ) -> @runtime_impl.ComponentValue {
   Tuple([
     preview3_descriptor_type(stat.filetype),
@@ -259,13 +259,13 @@ fn preview3_read_file(
   if !descriptor_has(state, descriptor_read) {
     return (
       b"",
-      Some(preview3_filesystem_error_index(@wasi.Errno::Acces.to_i32())),
+      Some(preview3_filesystem_error_index(@host_io.Errno::Acces.to_i32())),
     )
   }
   if offset < 0L {
     return (
       b"",
-      Some(preview3_filesystem_error_index(@wasi.Errno::Inval.to_i32())),
+      Some(preview3_filesystem_error_index(@host_io.Errno::Inval.to_i32())),
     )
   }
   let bytes : Array[Byte] = []
@@ -273,12 +273,14 @@ fn preview3_read_file(
   let mut done = false
   while !done {
     let buffer = FixedArray::make(65536, b'\x00')
-    match @wasi.native_pread(state.fd, buffer, buffer.length(), position) {
+    match @host_io.native_pread(state.fd, buffer, buffer.length(), position) {
       None =>
         return (
           b"",
           Some(
-            preview3_filesystem_error_index(@wasi.native_last_errno_to_wasi()),
+            preview3_filesystem_error_index(
+              @host_io.native_last_errno_to_wasi(),
+            ),
           ),
         )
       Some(count) => {
@@ -331,7 +333,7 @@ fn preview3_file_write_future(
                 bytes[written_total + i]
               })
               let write_offset = if append {
-                match @wasi.native_fstat(state.fd) {
+                match @host_io.native_fstat(state.fd) {
                   Some(stat) if stat.size <= 0x7fffffffffffffffUL =>
                     stat.size.reinterpret_as_int64()
                   _ => {
@@ -343,7 +345,7 @@ fn preview3_file_write_future(
                 offset.val
               }
               match
-                @wasi.native_pwrite(
+                @host_io.native_pwrite(
                   state.fd,
                   buffer,
                   buffer.length(),
@@ -523,7 +525,7 @@ fn preview3_filesystem_basic_operation(
     }
     "sync-data" =>
       [
-        if @wasi.native_fdatasync(state.fd) {
+        if @host_io.native_fdatasync(state.fd) {
           filesystem_ok_void()
         } else {
           preview3_filesystem_error()
@@ -550,7 +552,7 @@ fn preview3_filesystem_basic_operation(
         [preview3_filesystem_error_for(FBig)]
       } else {
         [
-          if @wasi.native_ftruncate(state.fd, size) {
+          if @host_io.native_ftruncate(state.fd, size) {
             filesystem_ok_void()
           } else {
             preview3_filesystem_error()
@@ -566,7 +568,7 @@ fn preview3_filesystem_basic_operation(
             parse_preview3_new_timestamp(args[2], 0x04, 0x08),
           ) {
           (Some((atim, af)), Some((mtim, mf))) =>
-            if @wasi.native_futimens(state.fd, atim, mtim, af | mf) {
+            if @host_io.native_futimens(state.fd, atim, mtim, af | mf) {
               filesystem_ok_void()
             } else {
               preview3_filesystem_error()
@@ -576,7 +578,7 @@ fn preview3_filesystem_basic_operation(
       ]
     "sync" =>
       [
-        if @wasi.native_fsync(state.fd) {
+        if @host_io.native_fsync(state.fd) {
           filesystem_ok_void()
         } else {
           preview3_filesystem_error()
@@ -584,7 +586,7 @@ fn preview3_filesystem_basic_operation(
       ]
     "stat" =>
       [
-        match @wasi.native_fstat(state.fd) {
+        match @host_io.native_fstat(state.fd) {
           Some(stat) => filesystem_ok(preview3_descriptor_stat_value(stat))
           None => preview3_filesystem_error()
         },
@@ -594,7 +596,7 @@ fn preview3_filesystem_basic_operation(
         host, table, descriptor_type, args, 1,
       )
       let same = match
-        (@wasi.native_fstat(state.fd), @wasi.native_fstat(other.fd)) {
+        (@host_io.native_fstat(state.fd), @host_io.native_fstat(other.fd)) {
         (Some(a), Some(b)) => a.dev == b.dev && a.ino == b.ino
         _ => false
       }
@@ -602,7 +604,7 @@ fn preview3_filesystem_basic_operation(
     }
     "metadata-hash" =>
       [
-        match @wasi.native_fstat(state.fd) {
+        match @host_io.native_fstat(state.fd) {
           Some(stat) =>
             filesystem_ok(
               Tuple([
@@ -654,7 +656,7 @@ fn preview3_filesystem_path_operation(
   table : @runtime_impl.ResourceTable,
 ) -> Array[@runtime_impl.ComponentValue] raise @runtime_impl.ComponentRuntimeError {
   let state = preview3_descriptor_state(host, table, descriptor_type, args, 0)
-  fn rejected_path_error(path : String) -> @wasi.Errno {
+  fn rejected_path_error(path : String) -> @host_io.Errno {
     if path.is_empty() {
       NoEnt
     } else {
@@ -675,7 +677,7 @@ fn preview3_filesystem_path_operation(
         return [preview3_filesystem_error_for(rejected_path_error(path))]
       }
       let success = with_capability_parent(state, path, (fd, leaf) => {
-        @wasi.native_mkdirat(fd, leaf, 0o755)
+        @host_io.native_mkdirat(fd, leaf, 0o755)
       }).unwrap_or(false)
       [preview3_filesystem_void_result(success)]
     }
@@ -746,7 +748,7 @@ fn preview3_filesystem_path_operation(
         None => [preview3_filesystem_error_for(rejected_path_error(path))]
         Some((parent, leaf)) =>
           match
-            @wasi.native_openat_beneath(
+            @host_io.native_openat_beneath(
               state.fd,
               parent,
               leaf,
@@ -770,7 +772,7 @@ fn preview3_filesystem_path_operation(
         return [preview3_filesystem_error_for(rejected_path_error(path))]
       }
       let target = with_capability_parent(state, path, (fd, leaf) => {
-        @wasi.native_readlinkat(fd, leaf, 65536)
+        @host_io.native_readlinkat(fd, leaf, 65536)
       }).bind(value => value)
       match target {
         Some(target) if target.has_prefix("/") =>
@@ -805,19 +807,19 @@ fn preview3_filesystem_path_operation(
         None => [preview3_filesystem_error()]
         Some((parent, leaf)) => {
           if name == "remove-directory-at" && leaf == "." {
-            @wasi.native_close(parent) |> ignore
+            @host_io.native_close(parent) |> ignore
             return [preview3_filesystem_error_for(Inval)]
           }
-          let success = @wasi.native_unlinkat(
+          let success = @host_io.native_unlinkat(
             parent,
             leaf,
             if name == "remove-directory-at" {
-              @wasi.AT_REMOVEDIR
+              @host_io.AT_REMOVEDIR
             } else {
               0
             },
           )
-          @wasi.native_close(parent) |> ignore
+          @host_io.native_close(parent) |> ignore
           [
             if success {
               filesystem_ok_void()
@@ -876,7 +878,7 @@ fn preview3_filesystem_path_operation(
         return [preview3_filesystem_error_for(Perm)]
       }
       let success = with_capability_parent(state, path, (fd, leaf) => {
-        @wasi.native_symlinkat(target, fd, leaf)
+        @host_io.native_symlinkat(target, fd, leaf)
       }).unwrap_or(false)
       [preview3_filesystem_void_result(success)]
     }
@@ -929,12 +931,14 @@ fn add_preview3_read_directory(
     )
     let entries : Array[@runtime_impl.ComponentValue] = []
     let error_case = if state.file_type != 3 {
-      Some(preview3_filesystem_error_index(@wasi.Errno::NotDir.to_i32()))
+      Some(preview3_filesystem_error_index(@host_io.Errno::NotDir.to_i32()))
     } else {
-      match @wasi.native_readdir_fd(state.fd) {
+      match @host_io.native_readdir_fd(state.fd) {
         None =>
           Some(
-            preview3_filesystem_error_index(@wasi.native_last_errno_to_wasi()),
+            preview3_filesystem_error_index(
+              @host_io.native_last_errno_to_wasi(),
+            ),
           )
         Some(native_entries) => {
           for (name, file_type) in native_entries {
@@ -1001,7 +1005,7 @@ fn add_preview3_preopens(
         if preopen.closed.val {
           raise HostCallError("preopen '\{preopen.guest_path}' is closed")
         }
-        guard @wasi.native_dup(preopen.fd) is Some(fd) else {
+        guard @host_io.native_dup(preopen.fd) is Some(fd) else {
           raise HostCallError(
             "cannot duplicate preopen '\{preopen.guest_path}'",
           )

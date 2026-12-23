@@ -11,7 +11,7 @@ test "polled leaf inlining cross compiles with precise safepoints on both target
   let shape = @wasmoon_jit.context_shape(module_)
   let context = @wasm_frontend.translation_context_from_module(
     module_,
-    @wasmoon.wasm_frontend_embedding_environment(
+    @compiler.wasm_frontend_embedding_environment(
       context_shape=shape,
       cancellation_safepoints=true,
     ),
@@ -66,7 +66,7 @@ test "both targets retain logical reference carriers in checked physical loads" 
   let shape = @wasmoon_jit.context_shape(module_)
   let context = @wasm_frontend.translation_context_from_module(
     module_,
-    @wasmoon.wasm_frontend_embedding_environment(context_shape=shape),
+    @compiler.wasm_frontend_embedding_environment(context_shape=shape),
   )
   let validation = @wasm_frontend.wasm_validation_context(context)
   for target in [@wasmoon_jit.NativeTarget::X64, AArch64] {

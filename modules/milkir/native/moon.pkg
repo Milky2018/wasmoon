@@ -2,6 +2,5 @@ import {
   "Milky2018/milkir",
   "Milky2018/milkir/native_types",
   "Milky2018/milkir/native_lowering" @lowering,
-  "Milky2018/milkir/native/adapter",
   "moonbitlang/core/hashset",
 }

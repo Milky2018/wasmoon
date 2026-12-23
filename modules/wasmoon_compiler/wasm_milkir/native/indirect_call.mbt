@@ -18,7 +18,7 @@ pub(all) struct IndirectTargetLayout {
 
 ///|
 fn resolve_table_target(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   environment : Environment,
   index : @lowering.Value,
   type_index : Int32,
@@ -49,7 +49,7 @@ fn resolve_table_target(
 
 ///|
 fn exact_table_target(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   environment : Environment,
   layout : IndirectTargetLayout,
   index : @lowering.Value,

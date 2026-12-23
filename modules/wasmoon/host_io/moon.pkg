@@ -1,4 +1,9 @@
+import {
+  "moonbitlang/core/encoding/utf8",
+}
+
 // Keep all consumers of the Windows headers here so Moon tracks their inputs.
+
 options(
   "native-stub": [
     "stubs/reactor/external_loop.c",
@@ -17,6 +22,7 @@ options(
     "stubs/windows_io.c",
   ],
   targets: {
+    "os.mbt": [ "native" ],
     "platform.mbt": [ "native" ],
     "reactor_bindings.mbt": [ "native" ],
   },
@@ -27,7 +33,10 @@ import {
   "Milky2018/wasmoon/host_io/test_support/fs" @test_fs,
   "moonbitlang/core/async",
   "moonbitlang/core/async/fs",
-  "moonbitlang/core/encoding/utf8",
 } for "test"
+
+import {
+  "Milky2018/wasmoon/host_io/test_support/fs" @test_fs,
+} for "wbtest"
 
 supported_targets = "+native"

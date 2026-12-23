@@ -8,11 +8,11 @@ struct InstructionContext {
   builder : @lowering.DirectBuilder
   instruction_id : Int32
   operands : Array[@lowering.Value]
-  operand_types : Array[@native.ValueType]
-  result_types : Array[@native.ValueType]
-  function_result_types : Array[@native.ValueType]
+  operand_types : Array[@native_types.ValueType]
+  result_types : Array[@native_types.ValueType]
+  function_result_types : Array[@native_types.ValueType]
   environment : Array[@lowering.Value]
-  source : @native.SourceLocation?
+  source : @native_types.SourceLocation?
   live_gc_roots : Array[@lowering.Value]
   mut completed_results : Array[@lowering.Value]?
   terminates_block : Ref[Bool]
@@ -24,11 +24,11 @@ struct InstructionContext {
 pub fn InstructionContext::InstructionContext(
   builder : @lowering.DirectBuilder,
   operands : Array[@lowering.Value],
-  operand_types : Array[@native.ValueType],
-  result_types : Array[@native.ValueType],
-  function_result_types : Array[@native.ValueType],
+  operand_types : Array[@native_types.ValueType],
+  result_types : Array[@native_types.ValueType],
+  function_result_types : Array[@native_types.ValueType],
   environment : Array[@lowering.Value],
-  source : @native.SourceLocation?,
+  source : @native_types.SourceLocation?,
   live_gc_roots : Array[@lowering.Value],
   complete : (Array[@lowering.Value]) -> Unit,
   instruction_id~ : Int32 = -1,
@@ -111,21 +111,21 @@ pub fn InstructionContext::operands(
 ///|
 pub fn InstructionContext::result_types(
   self : InstructionContext,
-) -> Array[@native.ValueType] {
+) -> Array[@native_types.ValueType] {
   self.result_types.copy()
 }
 
 ///|
 pub fn InstructionContext::operand_types(
   self : InstructionContext,
-) -> Array[@native.ValueType] {
+) -> Array[@native_types.ValueType] {
   self.operand_types.copy()
 }
 
 ///|
 pub fn InstructionContext::function_result_types(
   self : InstructionContext,
-) -> Array[@native.ValueType] {
+) -> Array[@native_types.ValueType] {
   self.function_result_types.copy()
 }
 
@@ -139,7 +139,7 @@ pub fn InstructionContext::environment(
 ///|
 pub fn InstructionContext::source(
   self : InstructionContext,
-) -> @native.SourceLocation? {
+) -> @native_types.SourceLocation? {
   self.source
 }
 
@@ -150,7 +150,7 @@ pub fn InstructionContext::emit(
   self : InstructionContext,
   operation : @lowering.Operation,
   operands : Array[@lowering.Value],
-  result_types : Array[@native.ValueType],
+  result_types : Array[@native_types.ValueType],
 ) -> Array[@lowering.Value] {
   self.builder.emit_with_metadata(
     operation,
@@ -166,7 +166,7 @@ pub fn InstructionContext::emit_value(
   self : InstructionContext,
   operation : @lowering.Operation,
   operands : ArrayView[@lowering.Value],
-  result_type : @native.ValueType,
+  result_type : @native_types.ValueType,
 ) -> @lowering.Value {
   self.builder.emit_value(operation, operands, result_type, self.source)
 }
@@ -184,9 +184,9 @@ pub fn InstructionContext::finish_operation(
 ///|
 pub fn InstructionContext::emit_call(
   self : InstructionContext,
-  call : @native.NativeCall,
+  call : @native_types.NativeCall,
   operands : Array[@lowering.Value],
-  result_types : Array[@native.ValueType],
+  result_types : Array[@native_types.ValueType],
 ) -> Array[@lowering.Value] {
   self.builder.emit_with_metadata(
     Call(call),
@@ -199,9 +199,9 @@ pub fn InstructionContext::emit_call(
 ///|
 pub fn InstructionContext::emit_call_without_roots(
   self : InstructionContext,
-  call : @native.NativeCall,
+  call : @native_types.NativeCall,
   operands : Array[@lowering.Value],
-  result_types : Array[@native.ValueType],
+  result_types : Array[@native_types.ValueType],
 ) -> Array[@lowering.Value] {
   self.builder.emit_with_metadata(
     Call(call),
@@ -214,7 +214,7 @@ pub fn InstructionContext::emit_call_without_roots(
 ///|
 pub fn InstructionContext::finish_call(
   self : InstructionContext,
-  call : @native.NativeCall,
+  call : @native_types.NativeCall,
   operands : Array[@lowering.Value],
 ) -> Unit {
   let results = self.emit_call(call, operands, self.result_types)
@@ -224,7 +224,7 @@ pub fn InstructionContext::finish_call(
 ///|
 pub fn InstructionContext::finish_call_without_roots(
   self : InstructionContext,
-  call : @native.NativeCall,
+  call : @native_types.NativeCall,
   operands : Array[@lowering.Value],
 ) -> Unit {
   let results = self.emit_call_without_roots(call, operands, self.result_types)
@@ -263,7 +263,7 @@ pub fn InstructionContext::finish_void(self : InstructionContext) -> Unit {
 ///|
 pub fn InstructionContext::create_block(
   self : InstructionContext,
-  parameter_types : Array[@native.ValueType],
+  parameter_types : Array[@native_types.ValueType],
 ) -> @lowering.Block {
   self.builder.create_block(parameter_types)
 }
@@ -273,7 +273,7 @@ pub fn InstructionContext::create_stack_object(
   self : InstructionContext,
   size : Int32,
   alignment : Int32,
-) -> @native.StackObject {
+) -> @native_types.StackObject {
   self.builder.create_stack_object(size, alignment)
 }
 
@@ -365,7 +365,7 @@ pub fn InstructionContext::branch_int_compare(
 ///|
 pub fn InstructionContext::trap(
   self : InstructionContext,
-  reason : @native.TrapReason,
+  reason : @native_types.TrapReason,
 ) -> Unit {
   self.builder.trap(reason)
   if self.source is Some(source) {
@@ -381,7 +381,7 @@ pub fn InstructionContext::trap(
 /// complete the instruction there.
 pub fn InstructionContext::set_trap_terminator(
   self : InstructionContext,
-  reason : @native.TrapReason,
+  reason : @native_types.TrapReason,
 ) -> Unit {
   self.builder.trap(reason)
   if self.source is Some(source) {
@@ -392,7 +392,7 @@ pub fn InstructionContext::set_trap_terminator(
 ///|
 pub fn InstructionContext::tail_call(
   self : InstructionContext,
-  call : @native.NativeCall,
+  call : @native_types.NativeCall,
   operands : Array[@lowering.Value],
 ) -> Unit {
   self.builder.tail_call_with_metadata(
@@ -407,7 +407,7 @@ pub fn InstructionContext::tail_call(
 ///|
 pub fn InstructionContext::noreturn_call(
   self : InstructionContext,
-  call : @native.NativeCall,
+  call : @native_types.NativeCall,
   operands : Array[@lowering.Value],
 ) -> Unit {
   let metadata = if call.behavior.gc_safepoint {

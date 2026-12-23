@@ -3,8 +3,7 @@
 Wasmoon configures Core validation independently of host imports and native
 heap allocation. For example, enabling the GC proposal permits GC instructions.
 A numeric program still runs without allocating a native object heap.
-The [runtime capability API](native_runtime_capability_api.md) reports build
-support independently of these settings. See also the [CLI guide](cli.md).
+See also the [CLI guide](cli.md) and [platform support](support.md).
 
 ## Command line
 

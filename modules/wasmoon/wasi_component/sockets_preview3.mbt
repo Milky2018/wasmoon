@@ -27,14 +27,14 @@ fn preview3_socket_error_case(preview1_errno : Int32) -> Int32 {
 ///|
 fn preview3_socket_error() -> @runtime_impl.ComponentValue {
   preview3_socket_error_code(
-    preview3_socket_error_case(@wasi.native_last_errno_to_wasi()),
+    preview3_socket_error_case(@host_io.native_last_errno_to_wasi()),
   )
 }
 
 ///|
 fn preview3_socket_native_error(errno : Int32) -> @runtime_impl.ComponentValue {
   preview3_socket_error_code(
-    preview3_socket_error_case(@wasi.native_errno_to_wasi(errno)),
+    preview3_socket_error_case(@host_io.native_errno_to_wasi(errno)),
   )
 }
 
@@ -161,7 +161,7 @@ fn preview3_new_udp_socket(
 }
 
 ///|
-fn preview3_mapped_ipv6(address : @wasi.NativeSocketAddress) -> Bool {
+fn preview3_mapped_ipv6(address : @host_io.NativeSocketAddress) -> Bool {
   if address.family != 6 {
     return false
   }
@@ -174,7 +174,9 @@ fn preview3_mapped_ipv6(address : @wasi.NativeSocketAddress) -> Bool {
 }
 
 ///|
-fn preview3_remote_address_valid(address : @wasi.NativeSocketAddress) -> Bool {
+fn preview3_remote_address_valid(
+  address : @host_io.NativeSocketAddress,
+) -> Bool {
   if preview3_mapped_ipv6(address) || address.port == 0 {
     return false
   }
@@ -183,7 +185,7 @@ fn preview3_remote_address_valid(address : @wasi.NativeSocketAddress) -> Bool {
 
 ///|
 fn preview3_tcp_address_valid(
-  address : @wasi.NativeSocketAddress,
+  address : @host_io.NativeSocketAddress,
   remote : Bool,
 ) -> Bool {
   let bytes = address.address
@@ -309,7 +311,7 @@ fn preview3_tcp_connect_future(
     () => {
       if !started.val {
         started.val = true
-        let result = @wasi.native_socket_connect(state.fd, address.native)
+        let result = @host_io.native_socket_connect(state.fd, address.native)
         if result == 0 {
           state.phase.val = Connected
           return Some(socket_ok_void())
@@ -317,13 +319,13 @@ fn preview3_tcp_connect_future(
         if result != 1 {
           state.phase.val = Closed
           state.closed.val = true
-          @wasi.native_close(state.fd) |> ignore
+          @host_io.native_close(state.fd) |> ignore
           return Some(preview3_socket_error())
         }
         state.phase.val = ConnectStarted
         return None
       }
-      match @wasi.native_socket_error(state.fd) {
+      match @host_io.native_socket_error(state.fd) {
         Some(0) => {
           state.phase.val = Connected
           Some(socket_ok_void())
@@ -331,7 +333,7 @@ fn preview3_tcp_connect_future(
         Some(error) => {
           state.phase.val = Closed
           state.closed.val = true
-          @wasi.native_close(state.fd) |> ignore
+          @host_io.native_close(state.fd) |> ignore
           Some(preview3_socket_native_error(error))
         }
         None => Some(preview3_socket_error())
@@ -341,7 +343,7 @@ fn preview3_tcp_connect_future(
       if !state.closed.val {
         state.closed.val = true
         state.phase.val = Closed
-        @wasi.native_close(state.fd) |> ignore
+        @host_io.native_close(state.fd) |> ignore
       }
     },
   )
@@ -354,13 +356,13 @@ fn preview3_tcp_listen_stream(
   state : TcpSocketState,
 ) -> @runtime_impl.ComponentValue raise @runtime_impl.ComponentRuntimeError {
   if state.phase.val == Unbound {
-    let address : @wasi.NativeSocketAddress = {
+    let address : @host_io.NativeSocketAddress = {
       family: state.family,
       address: FixedArray::make(if state.family == 4 { 4 } else { 16 }, b'\x00'),
       port: 0,
       scope_id: 0,
     }
-    if !@wasi.native_socket_bind(state.fd, address) {
+    if !@host_io.native_socket_bind(state.fd, address) {
       return preview3_socket_error()
     }
     state.phase.val = Bound
@@ -368,7 +370,7 @@ fn preview3_tcp_listen_stream(
   if state.phase.val != Bound {
     return preview3_socket_error_code(5)
   }
-  if !@wasi.native_socket_listen(state.fd, state.backlog.val) {
+  if !@host_io.native_socket_listen(state.fd, state.backlog.val) {
     return preview3_socket_error()
   }
   state.phase.val = Listening
@@ -398,12 +400,12 @@ fn preview3_tcp_listen_stream(
           }
         None => ()
       }
-      let fd = @wasi.native_accept(state.fd)
+      let fd = @host_io.native_accept(state.fd)
       if fd >= 0 {
         Values([
           U32(preview3_new_tcp_socket(host, table, fd, state.family, Connected)),
         ])
-      } else if @wasi.native_last_errno_to_wasi() == 6 {
+      } else if @host_io.native_last_errno_to_wasi() == 6 {
         operation.val = Some(host.ctx.register_async_fd(state.fd, 0x01))
         Pending
       } else {
@@ -446,16 +448,16 @@ fn preview3_tcp_send_future(
     operation.val = None
     if !done.val {
       done.val = true
-      @wasi.native_shutdown(state.fd, 1) |> ignore
+      @host_io.native_shutdown(state.fd, 1) |> ignore
       host.runtime.drop_host_readable_stream(table, readable)
     }
   }
   fn write(bytes : Bytes, offset : Int32) -> Int32 {
     let remaining = bytes.length() - offset
     let buffer = FixedArray::makei(remaining, i => bytes[offset + i])
-    match @wasi.native_write(state.fd, buffer, remaining) {
+    match @host_io.native_write(state.fd, buffer, remaining) {
       Some(count) => count
-      None => if @wasi.native_last_errno_to_wasi() == 6 { 0 } else { -1 }
+      None => if @host_io.native_last_errno_to_wasi() == 6 { 0 } else { -1 }
     }
   }
   HostFuture(
@@ -564,7 +566,7 @@ fn preview3_tcp_receive(
     }
     let count = if capacity <= 0 { 65536 } else { capacity }
     let buffer = FixedArray::make(count, b'\x00')
-    match @wasi.native_read(state.fd, buffer, count) {
+    match @host_io.native_read(state.fd, buffer, count) {
       Some(0) => completion.val = Some(socket_ok_void())
       Some(read) => {
         for i in 0..<read {
@@ -573,7 +575,7 @@ fn preview3_tcp_receive(
         operation.val = Some(host.ctx.register_async_fd(state.fd, 0x01))
       }
       None =>
-        if @wasi.native_last_errno_to_wasi() == 6 {
+        if @host_io.native_last_errno_to_wasi() == 6 {
           operation.val = Some(host.ctx.register_async_fd(state.fd, 0x01))
         } else {
           completion.val = Some(preview3_socket_error())
@@ -610,7 +612,7 @@ fn preview3_tcp_receive(
     },
     () => {
       if owns_receive {
-        @wasi.native_shutdown(state.fd, 0) |> ignore
+        @host_io.native_shutdown(state.fd, 0) |> ignore
         completion.val = Some(socket_ok_void())
         match operation.val {
           Some(id) => host.ctx.cancel_async_operation(id)
@@ -644,7 +646,7 @@ fn preview3_socket_option(
   option : Int32,
   convert : (Int32) -> @runtime_impl.ComponentValue,
 ) -> @runtime_impl.ComponentValue {
-  match @wasi.native_socket_option_get(fd, family, option) {
+  match @host_io.native_socket_option_get(fd, family, option) {
     Some(value) => socket_ok(convert(value))
     None => preview3_socket_error()
   }
@@ -658,10 +660,10 @@ fn preview3_set_socket_option(
   value : Int32,
 ) -> @runtime_impl.ComponentValue {
   for clamped = value {
-    if @wasi.native_socket_option_set(fd, family, option, clamped) {
+    if @host_io.native_socket_option_set(fd, family, option, clamped) {
       break socket_ok_void()
     }
-    let error = @wasi.native_last_errno_to_wasi()
+    let error = @host_io.native_last_errno_to_wasi()
     // The WIT accepts every positive value for these settings. Kernel limits
     // vary by OS; reduce a rejected value while retaining genuine failures.
     if option is (1 | 2 | 3 | 5 | 6) &&
@@ -841,7 +843,7 @@ fn add_preview3_tcp(
         raise HostCallError("expected TCP address family")
       }
       let family = preview3_socket_family(family_value)
-      match @wasi.native_socket_create(family, 1) {
+      match @host_io.native_socket_create(family, 1) {
         Some(fd) =>
           [
             socket_ok(
@@ -870,7 +872,7 @@ fn add_preview3_tcp(
       if !preview3_socket_address_allowed(host, address) {
         return [preview3_socket_error_code(0)]
       }
-      if @wasi.native_socket_bind(state.fd, address.native) {
+      if @host_io.native_socket_bind(state.fd, address.native) {
         state.phase.val = Bound
         [socket_ok_void()]
       } else {
@@ -946,7 +948,7 @@ fn add_preview3_tcp(
         return [preview3_socket_error_code(5)]
       }
       [
-        match @wasi.native_socket_address(state.fd, peer) {
+        match @host_io.native_socket_address(state.fd, peer) {
           Some(address) => socket_ok(encode_socket_address(address))
           None => preview3_socket_error()
         },
@@ -1055,7 +1057,7 @@ fn add_preview3_udp(
         raise HostCallError("expected UDP address family")
       }
       let family = preview3_socket_family(family_value)
-      match @wasi.native_socket_create(family, 2) {
+      match @host_io.native_socket_create(family, 2) {
         Some(fd) =>
           [socket_ok(U32(preview3_new_udp_socket(host, table, fd, family)))]
         None => [preview3_socket_error()]
@@ -1080,7 +1082,7 @@ fn add_preview3_udp(
       if !preview3_socket_address_allowed(host, address) {
         return [preview3_socket_error_code(0)]
       }
-      if @wasi.native_socket_bind(state.fd, address.native) {
+      if @host_io.native_socket_bind(state.fd, address.native) {
         state.phase.val = UdpBound
         [socket_ok_void()]
       } else {
@@ -1103,7 +1105,7 @@ fn add_preview3_udp(
       if !preview3_socket_address_allowed(host, address) {
         return [preview3_socket_error_code(0)]
       }
-      if @wasi.native_socket_connect(state.fd, address.native) == 0 {
+      if @host_io.native_socket_connect(state.fd, address.native) == 0 {
         state.phase.val = UdpBound
         state.remote.val = Some(address.native)
         [socket_ok_void()]
@@ -1120,7 +1122,7 @@ fn add_preview3_udp(
       if state.remote.val is None {
         return [preview3_socket_error_code(5)]
       }
-      if @wasi.native_socket_disconnect(state.fd) {
+      if @host_io.native_socket_disconnect(state.fd) {
         state.remote.val = None
         [socket_ok_void()]
       } else {
@@ -1160,11 +1162,11 @@ fn add_preview3_udp(
           return preview3_ready_future([preview3_socket_error_code(2)])
       }
       preview3_udp_async_future(host, state, 0x04, () => {
-        let sent = @wasi.native_socket_send_to(state.fd, data, destination)
+        let sent = @host_io.native_socket_send_to(state.fd, data, destination)
         if sent == data.length().to_int64() {
           state.phase.val = UdpBound
           Some(socket_ok_void())
-        } else if sent < 0L && @wasi.native_last_errno_to_wasi() == 6 {
+        } else if sent < 0L && @host_io.native_last_errno_to_wasi() == 6 {
           None
         } else {
           Some(preview3_socket_error())
@@ -1181,7 +1183,7 @@ fn add_preview3_udp(
         return preview3_ready_future([preview3_socket_error_code(5)])
       }
       preview3_udp_async_future(host, state, 0x01, () => {
-        match @wasi.native_socket_recv_from(state.fd, 65535) {
+        match @host_io.native_socket_recv_from(state.fd, 65535) {
           Some(datagram) =>
             Some(
               socket_ok(
@@ -1192,7 +1194,7 @@ fn add_preview3_udp(
               ),
             )
           None =>
-            if @wasi.native_last_errno_to_wasi() == 6 {
+            if @host_io.native_last_errno_to_wasi() == 6 {
               None
             } else {
               Some(preview3_socket_error())
@@ -1214,7 +1216,7 @@ fn add_preview3_udp(
         return [preview3_socket_error_code(5)]
       }
       [
-        match @wasi.native_socket_address(state.fd, peer) {
+        match @host_io.native_socket_address(state.fd, peer) {
           Some(address) => socket_ok(encode_socket_address(address))
           None => preview3_socket_error()
         },
@@ -1270,8 +1272,9 @@ fn preview3_resolve_addresses_future(
     (policy == LoopbackOnly && !loopback_name_allowed(name)) {
     return preview3_ready_future([preview3_lookup_error(0)])
   }
-  guard @wasi.native_resolver_start(name) is Some(resolver) else {
-    let error = if @wasi.native_errno_to_wasi(@wasi.native_get_errno()) == 6 {
+  guard @host_io.native_resolver_start(name) is Some(resolver) else {
+    let error = if @host_io.native_errno_to_wasi(@host_io.native_get_errno()) ==
+      6 {
       3
     } else {
       5
@@ -1289,7 +1292,7 @@ fn preview3_resolve_addresses_future(
     operation.val = None
     if !done.val {
       done.val = true
-      @wasi.native_resolver_drop(resolver.handle)
+      @host_io.native_resolver_drop(resolver.handle)
     }
   }
   HostFuture(
@@ -1304,7 +1307,7 @@ fn preview3_resolve_addresses_future(
         None => ()
       }
       while true {
-        match @wasi.native_resolver_next(resolver.handle) {
+        match @host_io.native_resolver_next(resolver.handle) {
           Address(address) =>
             if policy != LoopbackOnly || native_address_is_loopback(address) {
               addresses.push(encode_ip_address(address))

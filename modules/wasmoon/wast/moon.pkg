@@ -1,7 +1,5 @@
 import {
   "Milky2018/wasmoon/wast/core" @core_wast,
-  "Milky2018/wasmoon/wast/core/spectest",
-  "Milky2018/wasmoon/wast/core/assertions",
   "Milky2018/wasmoon/jit/execution" @core_jit,
   "Milky2018/wasm_core/wat",
   "Milky2018/wasm_core/types",
@@ -10,6 +8,7 @@ import {
   "Milky2018/wasm_core/parser",
   "Milky2018/wasm_core/validator",
   "Milky2018/wasmoon_jit",
+  "Milky2018/wasmoon/host_io",
   "Milky2018/wasmoon/wasi",
 }
 

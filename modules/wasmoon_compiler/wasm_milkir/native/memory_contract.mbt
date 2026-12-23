@@ -252,7 +252,7 @@ fn validate_memory_extension(
 
 ///|
 fn lower_projection(
-  context : @adapter.InstructionContext,
+  context : @milkir_native.InstructionContext,
   environment : Environment,
   projection : Projection,
   validation : @wasm_milkir.WasmValidationContext,

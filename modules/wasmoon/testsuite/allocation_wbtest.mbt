@@ -37,8 +37,8 @@ async test "fd_allocate reserves disk space in both execution engines" {
       let path = dir + "/file"
       @async_fs.write_binary(path, b"x".repeat(131072), sync=Full)
       defer @async.protect_from_cancel(() => @async_fs.remove(path))
-      let fd = @wasi.native_open(path, [ReadWrite], 0).unwrap()
-      defer @wasi.native_close(fd) |> ignore
+      let fd = @host_io.native_open(path, [ReadWrite], 0).unwrap()
+      defer @host_io.native_close(fd) |> ignore
       if sparse {
         assert_true(punch_hole(fd))
       }

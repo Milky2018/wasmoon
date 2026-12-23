@@ -167,7 +167,7 @@ pub fn HttpHost::add_service_base(
     let wake = self.wake
     let task = spawn(async fn() {
       while true {
-        let remaining = deadline - @wasi.native_clock_gettime_monotonic()
+        let remaining = deadline - @host_io.native_clock_gettime_monotonic()
         if remaining <= 0L {
           break
         }

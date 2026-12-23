@@ -64,7 +64,7 @@ pub fn HostResourceDestructor::destroy(
 
 ///|
 #derive(Debug)
-struct TaskReturnContract {
+priv struct TaskReturnContract {
   result : ValType?
   types : Array[TypeDef?]
   resources : CanonResources
@@ -208,7 +208,7 @@ pub(all) struct StreamEndpoint {
 
 ///|
 #derive(Debug)
-struct PendingStreamRead {
+priv struct PendingStreamRead {
   // Memory where the read buffer lives (from the canonical options of stream.read).
   // Writes can come from a different component instance/memory, so we must keep
   // enough info to write into the *reader* memory.
@@ -231,7 +231,7 @@ struct PendingStreamRead {
 
 ///|
 #derive(Debug)
-struct PendingStreamWrite {
+priv struct PendingStreamWrite {
   // Resource table of the writer component instance (used to transfer `own` resources).
   writer_table : ResourceTable
   // Lifted values retain the writer type environment until rendezvous.
@@ -433,7 +433,7 @@ struct FutureEndpoint {
 
 ///|
 #derive(Debug)
-struct PendingFutureRead {
+priv struct PendingFutureRead {
   // Memory where the read pointer lives (from the canonical options of future.read).
   // Writes can come from a different component instance/memory.
   payload_type : CanonicalPayloadType
@@ -451,7 +451,7 @@ struct PendingFutureRead {
 
 ///|
 #derive(Debug)
-struct PendingFutureWrite {
+priv struct PendingFutureWrite {
   // The writable endpoint that initiated this pending write.
   writer_component_id : Int32
   writer_handle : Int32
@@ -500,7 +500,7 @@ impl Debug for HostFutureValue with fn to_repr(_self) {
 
 ///|
 #derive(Debug, Eq)
-enum GuestThreadPhase {
+priv enum GuestThreadPhase {
   NotStarted
   Suspended
   Completed
@@ -526,15 +526,15 @@ struct GuestThread {
 
 ///|
 #derive(Debug, Eq)
-enum SubtaskPhase {
+priv enum SubtaskPhase {
   Starting
   Started
   Returned
 }
 
 ///|
-#derive(Debug, Eq)
-enum TaskStep {
+#derive(Eq)
+priv enum TaskStep {
   Blocked
   Progressed
   Done
@@ -548,7 +548,7 @@ priv enum TaskCorePoll {
 
 ///|
 #derive(Debug)
-struct CallbackTask {
+priv struct CallbackTask {
   func : ComponentFunc
   args : Array[ComponentValue]
   // The component instance id whose handle numbering `args` currently uses.
@@ -572,14 +572,14 @@ struct CallbackTask {
 
 ///|
 #derive(Debug)
-struct SyncLowerState {
+priv struct SyncLowerState {
   task_id : Int64
   task : CallbackTask
 }
 
 ///|
 #derive(Debug)
-struct Subtask {
+priv struct Subtask {
   id : Int32
   // Detached subtasks are internal background tasks (spawned by sync-lowering)
   // that are never exposed as waitables; they are auto-cleaned up on return.
@@ -1682,14 +1682,11 @@ fn pop_waitable_event(async_state : AsyncState, ws_key : Int64) -> WaitEvent? {
 
 ///|
 #derive(Debug)
-enum TaskSuspension {
+priv enum TaskSuspension {
   Yield(Bool)
   Suspend(Bool)
   Wait(Bool)
 }
-
-///|
-pub extend TaskSuspension with Debug::{to_repr}
 
 ///|
 fn TaskSuspension::is_cancellable(self : TaskSuspension) -> Bool {
