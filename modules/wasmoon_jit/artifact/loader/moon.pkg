@@ -1,7 +1,7 @@
 import {
-  "Milky2018/wasmoon_jit/native/exec_memory",
-  "Milky2018/wasmoon_jit/native/layout" @context_layout,
-  "Milky2018/wasmoon_jit/artifact",
+  "Milky2018/wasmoon_jit/native/ffi" @jit_ffi,
+  "Milky2018/wasmoon_compiler/native/layout" @context_layout,
+  "Milky2018/wasmoon_compiler/artifact",
   "Milky2018/milkir/native_types" @native,
   "Milky2018/milkir/code_object",
   "moonbitlang/core/hashset",

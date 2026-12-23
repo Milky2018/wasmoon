@@ -61,7 +61,7 @@ pub fn ArtifactLoadError::native_preparation_failed(
 /// reside only in the file until explicitly requested through artifact().
 pub struct LoadedArtifact {
   metadata : @artifact.Artifact
-  file : @exec_memory.CodeFile?
+  file : @jit_ffi.CodeFile?
   layout : @artifact.ImageLayout
   context_layout : @context_layout.ContextLayout?
   code_objects : Array[@code_object.UnlinkedCodeObject]
@@ -528,7 +528,7 @@ fn build_verified_code_objects(
 fn verify_file(
   decoded : @artifact.Artifact,
   layout : @artifact.ImageLayout,
-  file : @exec_memory.CodeFile,
+  file : @jit_ffi.CodeFile,
 ) -> Unit raise @code_object.CodeObjectVerifyError {
   let image = file.size().to_int() - layout.size
   for i, function in decoded.functions {
@@ -569,7 +569,7 @@ fn verify_image(
   decoded : @artifact.Artifact,
   expected : ArtifactCompatibility,
   layout : @artifact.ImageLayout,
-  file : @exec_memory.CodeFile?,
+  file : @jit_ffi.CodeFile?,
   limits : @artifact.DecodeLimits,
 ) -> LoadedArtifact raise ArtifactLoadError {
   verify_artifact_compatibility(decoded, expected) catch {
@@ -611,7 +611,7 @@ pub fn load_artifact_file(
   if path.contains("\u0000") {
     return None
   }
-  let file = @exec_memory.CodeFile::open(path, limits.max_artifact_bytes)
+  let file = @jit_ffi.CodeFile::open(path, limits.max_artifact_bytes)
   if !file.available() {
     return None
   }

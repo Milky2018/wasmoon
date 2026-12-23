@@ -1,5 +1,4 @@
 import {
-  "Milky2018/wasmoon/host_io/wasi" @native_io,
   "Milky2018/wasmoon/host_io",
   "Milky2018/wasm_core/types",
   "Milky2018/wasmoon/runtime",

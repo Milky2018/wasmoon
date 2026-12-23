@@ -1,6 +1,6 @@
 # Native WASI host ABI
 
-This package re-exports platform operations from `host_io` for Wasmoon's WASI host.
+This package provides native platform operations for Wasmoon's WASI host.
 Guest-memory decoding, rights policy, and engine dispatch belong to the caller.
 The MoonBit wrappers check array extents and output capacities before calling
 private raw externs.
@@ -37,7 +37,7 @@ translation unit.
 
 JIT guest calls use the same host through the hostcall bridge. VMContext contains
 no duplicate WASI argument, environment, descriptor, preopen, or stdio state.
-Only host exit status transport remains in [the JIT context](../../../wasmoon_jit/native/ffi/host_exit.c).
+Only host exit status transport remains in [the JIT context](../../wasmoon_jit/native/ffi/host_exit.c).
 The fixed-offset prefix accessed by generated code is unchanged.
 
 ## Native API migration

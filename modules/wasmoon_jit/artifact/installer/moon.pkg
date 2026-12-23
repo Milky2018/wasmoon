@@ -1,7 +1,6 @@
 import {
-  "Milky2018/wasmoon_jit/native/exec_memory",
   "Milky2018/wasmoon_jit/native/ffi" @jit_ffi,
-  "Milky2018/wasmoon_jit/artifact",
+  "Milky2018/wasmoon_compiler/artifact",
   "Milky2018/wasmoon_jit/artifact/loader",
   "Milky2018/milkir/code_object",
   "Milky2018/milkir/aarch64" @aarch64_target,

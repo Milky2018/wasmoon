@@ -9,9 +9,9 @@ import {
   "Milky2018/wasm_core/parser",
   "Milky2018/wasm_core/validator",
   "Milky2018/wasmoon/wast",
-  "Milky2018/wasmoon_jit/artifact",
+  "Milky2018/wasmoon_compiler/artifact",
   "Milky2018/wasmoon_jit",
-  "Milky2018/wasmoon_jit/perf",
+  "Milky2018/wasmoon_compiler/perf",
   "Milky2018/wasmoon/wasi",
   "Milky2018/wasmoon/host_io",
   "moonbitlang/core/env",
@@ -27,12 +27,12 @@ import {
 
 import {
   "moonbitlang/core/json",
-  "Milky2018/wasmoon_jit/wasm_milkir/optimize" @wasm_optimize,
-  "Milky2018/wasmoon_jit/wasm_milkir/frontend" @wasm_frontend,
+  "Milky2018/wasmoon_compiler/wasm_milkir/optimize" @wasm_optimize,
+  "Milky2018/wasmoon_compiler/wasm_milkir/frontend" @wasm_frontend,
   "Milky2018/wasmoon",
   "Milky2018/wasmoon_jit/native_test_support",
   "Milky2018/wasm_core/encoder",
-  "Milky2018/wasmoon_jit/wasm_milkir",
+  "Milky2018/wasmoon_compiler/wasm_milkir",
   "Milky2018/wasmoon/host_io/test_support/fs" @test_fs,
 } for "wbtest"
 

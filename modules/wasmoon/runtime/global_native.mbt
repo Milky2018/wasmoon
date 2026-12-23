@@ -5,7 +5,7 @@ pub fn Store::prepare_native_global(
   self : Store,
   global : GlobalInstance,
 ) -> NativeGlobalStorage raise RuntimeError {
-  guard @global_cell.NativeGlobalCell::try_alloc() is Some(cell) else {
+  guard @jit_ffi.NativeGlobalCell::try_alloc() is Some(cell) else {
     raise OutOfMemory
   }
   errdefer cell.close()

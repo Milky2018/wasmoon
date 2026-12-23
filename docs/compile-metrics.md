@@ -34,7 +34,7 @@ WASMOON_PERF_METRICS=1 WASMOON_PERF_METRICS_FILE="${TMPDIR:-/tmp}/wasmoon-perf-m
 
 The compiler collects metrics synchronously. The CLI writes the report from its
 async command handler. Embedders using the synchronous compile API can retrieve
-the JSON with `@perf.export_json()` from `Milky2018/wasmoon_jit/perf`.
+the JSON with `@perf.export_json()` from `Milky2018/wasmoon_compiler/perf`.
 
 ### Module-level fields
 

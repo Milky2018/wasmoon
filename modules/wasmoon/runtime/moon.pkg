@@ -11,7 +11,6 @@ import {
 
 #cfg(target="native")
 import {
-  "Milky2018/wasmoon_jit/native/global_cell",
   "Milky2018/wasmoon_jit/native/bridge" @native_bridge,
   "Milky2018/wasmoon_jit/native/ffi" @jit_ffi,
 }

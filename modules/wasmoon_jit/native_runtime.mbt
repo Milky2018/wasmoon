@@ -1,5 +1,5 @@
 ///|
-pub using @global_cell {type NativeGlobalCell}
+pub using @jit_ffi {type NativeGlobalCell}
 
 /// Wasmoon-owned native JIT runtime primitives and managed handles.
 
