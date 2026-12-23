@@ -121,12 +121,12 @@ fn is_locked_dep_name(name : Bytes) -> Bool {
 ///|
 fn validate_name_bytes(name : Bytes) -> Unit raise ComponentValidationError {
   ignore(@utf8.decode(name, ignore_bom=false)) catch {
-    _ => raise InvalidKebabName(name.to_string())
+    _ => raise InvalidKebabName(Show::to_string(name))
   }
   if !is_kebab_case(name) &&
     !is_package_name(name) &&
     !is_bracket_resource_name(name) {
-    raise InvalidKebabName(name.to_string())
+    raise InvalidKebabName(Show::to_string(name))
   }
 }
 
@@ -135,7 +135,7 @@ fn validate_import_name_bytes(
   name : Bytes,
 ) -> Unit raise ComponentValidationError {
   ignore(@utf8.decode(name, ignore_bom=false)) catch {
-    _ => raise InvalidKebabName(name.to_string())
+    _ => raise InvalidKebabName(Show::to_string(name))
   }
   // Component imports allow WIT dependency specifiers like `locked-dep=...`,
   // `unlocked-dep=...`, `url=...`, and `integrity=...`.
@@ -146,7 +146,7 @@ fn validate_import_name_bytes(
     !is_locked_dep_name(name) &&
     !is_url_name(name) &&
     !is_integrity_name(name) {
-    raise InvalidKebabName(name.to_string())
+    raise InvalidKebabName(Show::to_string(name))
   }
 }
 

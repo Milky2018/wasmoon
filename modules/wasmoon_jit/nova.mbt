@@ -22,14 +22,14 @@ fn link_nova_stub(
 }
 
 ///|
-pub struct NativeEntryTable {
-  priv first : Int32
-  priv cells : FixedArray[Int64]
-  priv targets : FixedArray[Int64]
-  priv runtime : RuntimeSymbolResolver
-  priv bridge : InstalledTrampoline
-  priv slow : InstalledTrampoline
-  priv arm : Bool
+struct NativeEntryTable {
+  first : Int32
+  cells : FixedArray[Int64]
+  targets : FixedArray[Int64]
+  runtime : RuntimeSymbolResolver
+  bridge : InstalledTrampoline
+  slow : InstalledTrampoline
+  arm : Bool
 }
 
 ///|

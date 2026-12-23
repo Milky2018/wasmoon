@@ -1,4 +1,4 @@
-// Generated using `moon info`, DON'T EDIT IT
+// Generated file, DON'T EDIT IT
 package "Milky2018/wasmoon/wasi_http"
 
 import {
@@ -76,9 +76,7 @@ type HttpInvocation
 
 type HttpResource
 
-pub struct PreparedHttpService {
-  // private fields
-}
+type PreparedHttpService
 pub fn PreparedHttpService::new(@validator.ValidatedComponent, middleware? : Array[@validator.ValidatedComponent], use_jit? : Bool, formbt? : Bool) -> Self raise
 pub async fn PreparedHttpService::serve_connection(Self, @socket.Tcp, @wasi_component.WasiComponentCtx, network? : String) -> Unit
 

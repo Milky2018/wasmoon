@@ -1,4 +1,4 @@
-// Generated using `moon info`, DON'T EDIT IT
+// Generated file, DON'T EDIT IT
 package "Milky2018/wasmoon_compiler"
 
 import {
@@ -246,9 +246,7 @@ pub fn NativeTarget::equal(Self, Self) -> Bool
 pub fn NativeTarget::not_equal(Self, Self) -> Bool
 pub fn NativeTarget::to_repr(Self) -> @debug.Repr
 
-pub struct NovaCompiler {
-  // private fields
-}
+type NovaCompiler
 pub fn NovaCompiler::compile_entry(Self, Int32, budget? : Int32?, optimize? : Bool, osr_ordinal? : Int32, mutable_callee? : ((Int32) -> Bool)?) -> @artifact.Artifact raise JITCompileError
 pub fn NovaCompiler::compile_function(Self, Int32, budget? : Int32?, mutable_callee? : ((Int32) -> Bool)?) -> @artifact.FunctionCode raise JITCompileError
 pub fn NovaCompiler::entry_from_code(Self, @artifact.CompatibilityManifest, @artifact.FunctionCode) -> @artifact.Artifact raise JITCompileError
