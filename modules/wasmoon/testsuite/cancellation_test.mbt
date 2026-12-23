@@ -22,7 +22,7 @@ test "JIT controlled call cancels at loop safepoint" {
   )
   let jm = @jit.JITModule::load_artifact(
     @wasmoon_jit.verify_compiled_jit_artifact(artifact),
-    @wast.build_func_signatures(mod_),
+    @core_jit.build_func_signatures(mod_),
     function_names=@wasmoon_jit.build_jit_function_names(mod_),
     debug_db~,
   )
@@ -56,7 +56,7 @@ test "JIT controlled call rejects an uninstrumented artifact" {
   )
   let jm = @jit.JITModule::load_artifact(
     @wasmoon_jit.verify_compiled_jit_artifact(artifact),
-    @wast.build_func_signatures(mod_),
+    @core_jit.build_func_signatures(mod_),
     function_names=@wasmoon_jit.build_jit_function_names(mod_),
     debug_db~,
   )

@@ -18,12 +18,12 @@ test "low-level indirect setter honors borrowed Store representation" {
   )
   let jm = @jit.JITModule::load_artifact(
     @wasmoon_jit.verify_compiled_jit_artifact(artifact),
-    @wast.build_func_signatures(module_),
+    @core_jit.build_func_signatures(module_),
     function_names=@wasmoon_jit.build_jit_function_names(module_),
     debug_db~,
   )
   defer jm.close()
-  @wast.register_instance_funcrefs_for_jit(jm, instance, store)
+  @core_jit.register_instance_funcrefs_for_jit(jm, instance, store)
   let context = @wasmoon_jit.NativeJITContext::try_alloc(1).unwrap()
   context.set_func(0, jm.get_func_ptr(0))
   context.set_table_pointers([store.get_jit_table(instance.table_addrs[0])])

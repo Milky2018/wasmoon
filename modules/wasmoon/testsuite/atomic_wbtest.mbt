@@ -1,19 +1,6 @@
 // Tests for atomic (0xFE) instructions
 
 ///|
-fn exported_func_index(mod_ : @types.Module, name : String) -> Int32 {
-  for exp in mod_.exports {
-    if exp.name == name {
-      match exp.desc {
-        Func(idx) => return idx
-        _ => ()
-      }
-    }
-  }
-  abort("Function '\{name}' not found")
-}
-
-///|
 test "atomics: i32.atomic.store + i32.atomic.load (interp & jit)" {
   let bytes : Array[Byte] = [
     // Magic \0asm
@@ -57,17 +44,10 @@ test "atomics: i32.atomic.store + i32.atomic.load (interp & jit)" {
   let (store, instance) = @executor.instantiate_module(mod_)
   let interp = @executor.call_exported_func(store, instance, "run", [])
   inspect(interp[0], content="I32(42)")
-  let func_idx = exported_func_index(mod_, "run")
+  let func_idx = @wasmoon_compiler.find_exported_func_idx(mod_, "run").unwrap()
   let type_idx = mod_.funcs[func_idx]
   let func_type = mod_.validated_func_type_at(type_idx)
-  let jit = run_jit(
-    mod_,
-    "run",
-    func_idx,
-    [],
-    func_type.params,
-    func_type.results,
-  )
+  let jit = run_jit(mod_, func_idx, [], func_type)
   let jit_vals = match jit {
     Ok(v) => v
     Err(e) => return fail("JIT error: \{e}")
@@ -111,17 +91,10 @@ test "atomics: i32.atomic.rmw.add returns old value (interp & jit)" {
   let (store, instance) = @executor.instantiate_module(mod_)
   let interp = @executor.call_exported_func(store, instance, "run", [])
   inspect(interp[0], content="I32(7)")
-  let func_idx = exported_func_index(mod_, "run")
+  let func_idx = @wasmoon_compiler.find_exported_func_idx(mod_, "run").unwrap()
   let type_idx = mod_.funcs[func_idx]
   let func_type = mod_.validated_func_type_at(type_idx)
-  let jit = run_jit(
-    mod_,
-    "run",
-    func_idx,
-    [],
-    func_type.params,
-    func_type.results,
-  )
+  let jit = run_jit(mod_, func_idx, [], func_type)
   let jit_vals = match jit {
     Ok(v) => v
     Err(e) => return fail("JIT error: \{e}")
@@ -173,17 +146,10 @@ test "atomics: i32.atomic.rmw.cmpxchg updates memory (interp & jit)" {
   let (store, instance) = @executor.instantiate_module(mod_)
   let interp = @executor.call_exported_func(store, instance, "run", [])
   inspect(interp[0], content="I32(11)")
-  let func_idx = exported_func_index(mod_, "run")
+  let func_idx = @wasmoon_compiler.find_exported_func_idx(mod_, "run").unwrap()
   let type_idx = mod_.funcs[func_idx]
   let func_type = mod_.validated_func_type_at(type_idx)
-  let jit = run_jit(
-    mod_,
-    "run",
-    func_idx,
-    [],
-    func_type.params,
-    func_type.results,
-  )
+  let jit = run_jit(mod_, func_idx, [], func_type)
   let jit_vals = match jit {
     Ok(v) => v
     Err(e) => return fail("JIT error: \{e}")

@@ -20,7 +20,7 @@ test "loop cast motion preserves zero-trip nulls and field mutations" {
           @testsuite.compare_result_errors_contain(comparison, "cast"),
         )
       } else {
-        assert_true(@testsuite.compare_result_is_match(comparison))
+        assert_true(comparison.matched())
         assert_eq(
           @testsuite.run_interp_only(source, "test", [I32(count)]).unwrap(),
           [I32(count)],

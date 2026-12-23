@@ -214,7 +214,7 @@ test "typed native layouts preserve packed signed loads and subtype prefixes in 
     "run",
     [],
   )
-  assert_true(@testsuite.compare_result_is_match(result))
+  assert_true(result.matched())
 }
 
 ///|

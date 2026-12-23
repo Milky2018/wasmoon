@@ -84,7 +84,7 @@ test "WAST starts dispatch imported host and guest functions to their owners" {
     #|(module (func $start (import "owner" "start")) (start $start))
     #|(assert_return (invoke $owner "count") (i32.const 1))
   for use_jit in [false, true] {
-    let compiler = @wast.JITCompiler(fn(mod_, instance, store) {
+    let compiler = @core_jit.JITCompiler(fn(mod_, instance, store) {
       Ok(prepare_async_jit_context(mod_, instance, store, cooperative=true)) catch {
         error => Err("\{error}")
       }

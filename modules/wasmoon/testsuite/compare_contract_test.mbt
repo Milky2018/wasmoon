@@ -6,7 +6,6 @@ test "success parity rejects parse validation and export lookup failures" {
       "(module (func (export \"other\")))",
     ] {
     let result = @testsuite.compare_jit_interp(source, "test", [])
-    inspect(@testsuite.compare_result_is_match(result), content="false")
     inspect(result.matched(), content="false")
   }
 }

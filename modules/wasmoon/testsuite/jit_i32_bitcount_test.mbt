@@ -13,7 +13,7 @@ test "JIT: i32.clz constant folding uses 32-bit width" {
   let interp = @testsuite.run_interp_only(source, "run", [])
   debug_inspect(interp, content="Ok([I32(31)])")
   let result = @testsuite.compare_jit_interp(source, "run", [])
-  inspect(@testsuite.compare_result_is_match(result), content="true")
+  inspect(result.matched(), content="true")
 }
 
 ///|
@@ -27,5 +27,5 @@ test "JIT: i32.ctz constant folding clamps ctz(0) to 32" {
   let interp = @testsuite.run_interp_only(source, "run", [])
   debug_inspect(interp, content="Ok([I32(32)])")
   let result = @testsuite.compare_jit_interp(source, "run", [])
-  inspect(@testsuite.compare_result_is_match(result), content="true")
+  inspect(result.matched(), content="true")
 }

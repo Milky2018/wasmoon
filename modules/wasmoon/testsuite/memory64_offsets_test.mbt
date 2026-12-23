@@ -61,7 +61,7 @@ test "memory64 unsigned offsets trap before accessing wrapped addresses" {
     #|(assert_trap (invoke "dynamic" (i64.const 1)) "out of bounds memory access")
     #|(assert_return (invoke "last") (i32.const 0))
     #|(assert_return (invoke "read") (i32.const 65))
-  let compiler = @wast.JITCompiler(fn(mod_, instance, store) {
+  let compiler = @core_jit.JITCompiler(fn(mod_, instance, store) {
     Ok(prepare_async_jit_context(mod_, instance, store)) catch {
       error => Err("\{error}")
     }

@@ -5,7 +5,7 @@ fn prepare_async_jit_context(
   store : @runtime.Store,
   cooperative~ : Bool = false,
   local_compile_mask~ : Array[Bool]? = None,
-) -> @wast.JITModuleContext raise {
+) -> @core_jit.JITModuleContext raise {
   let (artifact, debug_db) = @wasmoon_jit.compile_module_to_jit(
     mod_,
     debug=false,
@@ -18,20 +18,20 @@ fn prepare_async_jit_context(
   let loaded = @wasmoon_jit.verify_compiled_jit_artifact(artifact)
   let jit_module = @jit.JITModule::load_with_import_resolver(
     loaded,
-    @wast.build_func_signatures(mod_),
-    @wast.jit_import_resolver(instance, store),
+    @core_jit.build_func_signatures(mod_),
+    @core_jit.jit_import_resolver(instance, store),
     function_names=@wasmoon_jit.build_jit_function_names(mod_),
     debug_db~,
   )
   assert_true(jit_module.set_cooperative_scheduling(cooperative))
-  @wast.register_instance_funcrefs_for_jit(jit_module, instance, store)
+  @core_jit.register_instance_funcrefs_for_jit(jit_module, instance, store)
   jit_module.configure_native_fiber_stack_size(1048576L) |> ignore
-  @wast.init_jit_memories_from_store(instance, store, jit_module) |> ignore
-  let globals_ptr = @wast.init_jit_globals_from_store(
+  @core_jit.init_jit_memories_from_store(instance, store, jit_module) |> ignore
+  let globals_ptr = @core_jit.init_jit_globals_from_store(
     instance, store, jit_module,
   )
-  @wast.bind_instance_tables(instance, store, jit_module)
-  @wast.init_bulk_segments(mod_, jit_module, instance, store)
+  @core_jit.bind_instance_tables(instance, store, jit_module)
+  @core_jit.init_bulk_segments(mod_, jit_module, instance, store)
   JITModuleContext(
     jit_module,
     globals_ptr,

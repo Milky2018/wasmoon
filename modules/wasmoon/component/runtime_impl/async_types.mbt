@@ -533,13 +533,6 @@ enum SubtaskPhase {
 }
 
 ///|
-#derive(Debug)
-enum SubtaskDriver {
-  // Callback-driven: step using callback codes and waitable-set events.
-  CallbackLifted(CallbackTask)
-}
-
-///|
 #derive(Debug, Eq)
 enum TaskStep {
   Blocked
@@ -597,11 +590,9 @@ struct Subtask {
   // Backpressure key: only one in-flight subtask per async-lowered core func.
   bp_key : Int32
   retptr : Int64
-  mem_addr : Int32?
   result_ty : ValType?
-  types : Array[TypeDef?]
   resources : CanonResources
-  driver : SubtaskDriver
+  task : CallbackTask
 }
 
 ///|

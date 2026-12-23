@@ -1,32 +1,21 @@
 // WAST Runner - Execute WAST test scripts
 
-// Reference encoding constants - re-exported from @types for convenience
-
-///|
-pub const NULL_REF : Int64 = @wasm_milkir.NULL_REF
-
-///|
-pub const EXTERNREF_TAG : Int64 = @wasm_milkir.EXTERNREF_TAG
-
-///|
-pub const FUNCREF_TAG : Int64 = @wasm_milkir.FUNCREF_TAG
-
 ///|
 /// WAST execution context
 pub struct WastContext {
   priv mut closed : Bool
-  priv compiled_modules : Array[JITModuleContext]
+  priv compiled_modules : Array[@core_jit.JITModuleContext]
   store : @runtime.Store
   modules : @core_wast.WastModules
   // JIT support
-  jit_modules : Map[String, JITModuleContext]
-  mut current_jit : JITModuleContext?
+  jit_modules : Map[String, @core_jit.JITModuleContext]
+  mut current_jit : @core_jit.JITModuleContext?
   use_jit : Bool
   features : @validator.WasmFeatures
   register_named_modules : Bool
   priv wasmtime_validation : Bool
   // JIT compiler callback (provided by main package)
-  jit_compiler : JITCompiler?
+  jit_compiler : @core_jit.JITCompiler?
   // WASI context (for WASI function support in tests)
   wasi_ctx : @wasi.WasiContext
 }
@@ -36,7 +25,7 @@ pub fn WastContext::WastContext(
   use_jit : Bool,
   features~ : @validator.WasmFeatures = WasmFeatures(),
   nan_canonicalization~ : Bool = false,
-  jit_compiler~ : JITCompiler? = None,
+  jit_compiler~ : @core_jit.JITCompiler? = None,
   register_named_modules~ : Bool = false,
   wasmtime_validation~ : Bool = false,
 ) -> WastContext raise @runtime.RuntimeError {
@@ -124,7 +113,7 @@ fn WastContext::try_compile_jit(
   self : WastContext,
   mod_ : @types.Module,
   instance : @runtime.ModuleInstance,
-) -> Result[JITModuleContext, String] {
+) -> Result[@core_jit.JITModuleContext, String] {
   if !self.use_jit {
     return Err("JIT is disabled")
   }
@@ -153,7 +142,7 @@ pub fn run_wast_commands(
   show_success~ : Bool,
   features~ : @validator.WasmFeatures = WasmFeatures(),
   nan_canonicalization~ : Bool = false,
-  jit_compiler~ : JITCompiler? = None,
+  jit_compiler~ : @core_jit.JITCompiler? = None,
   register_named_modules~ : Bool = false,
   wasmtime_validation~ : Bool = false,
 ) -> WastResult {

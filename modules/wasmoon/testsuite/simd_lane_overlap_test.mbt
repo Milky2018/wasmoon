@@ -16,7 +16,7 @@ test "JIT floating lane replacement preserves aliased scalar inputs" {
           $|      (\{lane_type}.extract_lane \{source_lane} (local.get 1))))
           #|)
         let comparison = @testsuite.compare_jit_interp(source, "run", args)
-        assert_true(@testsuite.compare_result_is_match(comparison))
+        assert_true(comparison.matched())
         let module_ = @wat.parse(source)
         @validator.validate_module(module_)
         let store = @runtime.Store::with_c_heap()

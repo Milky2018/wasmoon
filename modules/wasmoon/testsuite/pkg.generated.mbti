@@ -3,35 +3,26 @@ package "Milky2018/wasmoon/testsuite"
 
 import {
   "Milky2018/wasm_core/types",
-  "Milky2018/wasmoon_compiler",
+  "moonbitlang/core/debug",
 }
 
 // Values
-pub fn compare_jit_interp(String, String, Array[@types.Value], nova? : Bool, osr? : Bool) -> CompareResult
+pub fn compare_jit_interp(String, String, Array[@types.Value], mode? : CompareMode) -> CompareResult
 
 pub fn compare_result_errors_contain(CompareResult, String) -> Bool
 
-pub fn compare_result_is_match(CompareResult) -> Bool
-
-pub fn current_target_arch() -> @wasmoon_compiler.NativeTarget
-
-pub fn jit_results_to_values(Array[Int64], ArrayView[@types.ValueType]) -> Array[@types.Value]
-
 pub fn run_interp_only(String, String, Array[@types.Value]) -> Result[Array[@types.Value], String]
-
-pub fn run_jit(@types.Module, String, Int32, Array[@types.Value], ArrayView[@types.ValueType], ArrayView[@types.ValueType], nova? : Bool, osr? : Bool) -> Result[Array[@types.Value], String]
-
-pub fn value_to_jit_arg(@types.Value) -> Int64
-
-pub fn value_to_jit_arg_typed(@types.Value, @types.ValueType) -> Int64
-
-pub fn values_array_equal(Array[@types.Value], Array[@types.Value]) -> Bool
-
-pub fn values_equal(@types.Value, @types.Value) -> Bool
 
 // Errors
 
 // Types and methods
+#derive(@debug.Debug)
+pub(all) enum CompareMode {
+  Jit
+  Nova
+  Osr
+}
+
 type CompareResult
 pub fn CompareResult::matched(Self) -> Bool
 pub fn CompareResult::output(Self, &Logger) -> Unit

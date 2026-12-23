@@ -122,7 +122,7 @@ test "gc fuzz: directed jit/interpreter comparison" {
   for seed in 1..<129 {
     let source = generate_gc_fuzz_case(seed)
     let compared = @testsuite.compare_jit_interp(source, "test", [])
-    if !@testsuite.compare_result_is_match(compared) {
+    if !compared.matched() {
       fail("gc fuzz mismatch (seed=\{seed}): \{compared}")
     }
   }
@@ -160,7 +160,7 @@ test "gc fuzz: deep live chain jit/interpreter comparison" {
   for depth in [16, 32, 64, 96, 128, 160] {
     let source = generate_gc_deep_live_case(depth)
     let compared = @testsuite.compare_jit_interp(source, "test", [])
-    if !@testsuite.compare_result_is_match(compared) {
+    if !compared.matched() {
       fail("gc deep-live mismatch (depth=\{depth}): \{compared}")
     }
   }
@@ -262,7 +262,7 @@ test "gc fuzz: cycle/table mix jit/interpreter comparison" {
   for seed in 1..<49 {
     let source = generate_gc_cycle_mix_case(seed)
     let compared = @testsuite.compare_jit_interp(source, "test", [])
-    if !@testsuite.compare_result_is_match(compared) {
+    if !compared.matched() {
       fail("gc cycle/table mismatch (seed=\{seed}): \{compared}")
     }
   }

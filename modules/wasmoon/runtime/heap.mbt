@@ -47,6 +47,24 @@ pub impl Show for GCObject with fn output(self, logger) {
 }
 
 ///|
+/// GC statistics
+#derive(Debug)
+pub struct GcStats {
+  /// Total heap slots, including free slots available for reuse
+  total_slots : Int32
+  /// Currently live objects
+  live_objects : Int32
+  /// Free slots available for reuse
+  free_slots : Int32
+  /// Number of GC cycles performed
+  collections : Int32
+  /// Total bytes allocated (if tracked)
+  bytes_allocated : Int64
+  /// Total bytes collected (if tracked)
+  bytes_collected : Int64
+}
+
+///|
 /// GC Heap - manages all GC objects with mark-sweep garbage collection
 #derive(Debug)
 pub struct MarkSweepHeap {
@@ -541,283 +559,6 @@ pub fn MarkSweepHeap::set_threshold(
 /// Check if an object reference is valid and alive
 pub fn MarkSweepHeap::is_valid(self : MarkSweepHeap, idx : Int32) -> Bool {
   self.is_alive(idx)
-}
-
-// ============================================================
-// Trait Implementations for MarkSweepHeap
-// ============================================================
-
-///|
-pub impl GcHeap for MarkSweepHeap with fn alloc_struct(self, type_idx, fields) -> Int32 raise RuntimeError {
-  MarkSweepHeap::alloc_struct(self, type_idx, fields)
-}
-
-///|
-pub impl GcHeap for MarkSweepHeap with fn alloc_array(self, type_idx, elements) -> Int32 raise RuntimeError {
-  MarkSweepHeap::alloc_array(self, type_idx, elements)
-}
-
-///|
-pub impl GcHeap for MarkSweepHeap with fn struct_get(
-  self,
-  struct_idx,
-  field_idx,
-) -> @types.Value {
-  MarkSweepHeap::struct_get(self, struct_idx, field_idx)
-}
-
-///|
-pub impl GcHeap for MarkSweepHeap with fn struct_set(
-  self,
-  struct_idx,
-  field_idx,
-  value,
-) -> Unit {
-  MarkSweepHeap::struct_set(self, struct_idx, field_idx, value)
-}
-
-///|
-pub impl GcHeap for MarkSweepHeap with fn array_len(self, array_idx) -> Int32 {
-  MarkSweepHeap::array_len(self, array_idx)
-}
-
-///|
-pub impl GcHeap for MarkSweepHeap with fn array_get(self, array_idx, elem_idx) -> @types.Value {
-  MarkSweepHeap::array_get(self, array_idx, elem_idx)
-}
-
-///|
-pub impl GcHeap for MarkSweepHeap with fn array_set(
-  self,
-  array_idx,
-  elem_idx,
-  value,
-) -> Unit {
-  MarkSweepHeap::array_set(self, array_idx, elem_idx, value)
-}
-
-///|
-pub impl GcHeap for MarkSweepHeap with fn array_fill(
-  self,
-  array_idx,
-  offset,
-  value,
-  count,
-) -> Unit {
-  MarkSweepHeap::array_fill(self, array_idx, offset, value, count)
-}
-
-///|
-pub impl GcHeap for MarkSweepHeap with fn array_copy(
-  self,
-  dst_idx,
-  dst_offset,
-  src_idx,
-  src_offset,
-  count,
-) -> Unit {
-  MarkSweepHeap::array_copy(
-    self, dst_idx, dst_offset, src_idx, src_offset, count,
-  )
-}
-
-///|
-pub impl GcHeap for MarkSweepHeap with fn get_type_idx(self, idx) -> Int32 {
-  MarkSweepHeap::get_type_idx(self, idx)
-}
-
-///|
-pub impl GcHeap for MarkSweepHeap with fn is_valid(self, idx) -> Bool {
-  MarkSweepHeap::is_valid(self, idx)
-}
-
-// ============================================================
-// GcRuntime Trait Implementation for MarkSweepHeap
-// ============================================================
-
-///|
-pub impl GcRuntime for MarkSweepHeap with fn should_collect(self) -> Bool {
-  MarkSweepHeap::should_collect(self)
-}
-
-///|
-pub impl GcRuntime for MarkSweepHeap with fn collect(self, roots) -> Unit {
-  MarkSweepHeap::collect(self, roots) |> ignore
-}
-
-///|
-pub impl GcRuntime for MarkSweepHeap with fn force_collect(self, roots) -> Unit {
-  MarkSweepHeap::collect(self, roots) |> ignore
-}
-
-///|
-pub impl GcRuntime for MarkSweepHeap with fn write_barrier_pre(
-  _self,
-  _obj_idx,
-  _old_value,
-  _new_value,
-) -> Unit {
-  // No-op for stop-the-world mark-sweep GC
-}
-
-///|
-pub impl GcRuntime for MarkSweepHeap with fn write_barrier_post(
-  _self,
-  _obj_idx,
-  _new_value,
-) -> Unit {
-  // No-op for stop-the-world mark-sweep GC
-}
-
-///|
-pub impl GcRuntime for MarkSweepHeap with fn read_barrier(_self, idx) -> @types.Value {
-  // No-op for stop-the-world GC - just return the reference unchanged
-  StructRef(idx)
-}
-
-///|
-pub impl GcRuntime for MarkSweepHeap with fn stats(self) -> GcStats {
-  MarkSweepHeap::stats(self)
-}
-
-///|
-pub impl GcRuntime for MarkSweepHeap with fn collection_count(self) -> Int32 {
-  self.collections
-}
-
-///|
-pub impl GcRuntime for MarkSweepHeap with fn set_threshold(self, threshold) -> Unit {
-  MarkSweepHeap::set_threshold(self, threshold)
-}
-
-///|
-pub impl GcRuntime for MarkSweepHeap with fn get_threshold(self) -> Int32 {
-  self.gc_threshold
-}
-
-// ============================================================
-// GcManager Trait Implementation for MarkSweepHeap
-// ============================================================
-
-///|
-pub impl GcManager for MarkSweepHeap with fn alloc_struct(
-  self,
-  type_idx,
-  fields,
-) -> Int32 raise RuntimeError {
-  MarkSweepHeap::alloc_struct(self, type_idx, fields)
-}
-
-///|
-pub impl GcManager for MarkSweepHeap with fn alloc_array(
-  self,
-  type_idx,
-  elements,
-) -> Int32 raise RuntimeError {
-  MarkSweepHeap::alloc_array(self, type_idx, elements)
-}
-
-///|
-pub impl GcManager for MarkSweepHeap with fn struct_get(
-  self,
-  struct_idx,
-  field_idx,
-) -> @types.Value {
-  MarkSweepHeap::struct_get(self, struct_idx, field_idx)
-}
-
-///|
-pub impl GcManager for MarkSweepHeap with fn struct_set(
-  self,
-  struct_idx,
-  field_idx,
-  value,
-) -> Unit {
-  MarkSweepHeap::struct_set(self, struct_idx, field_idx, value)
-}
-
-///|
-pub impl GcManager for MarkSweepHeap with fn array_len(self, array_idx) -> Int32 {
-  MarkSweepHeap::array_len(self, array_idx)
-}
-
-///|
-pub impl GcManager for MarkSweepHeap with fn array_get(
-  self,
-  array_idx,
-  elem_idx,
-) -> @types.Value {
-  MarkSweepHeap::array_get(self, array_idx, elem_idx)
-}
-
-///|
-pub impl GcManager for MarkSweepHeap with fn array_set(
-  self,
-  array_idx,
-  elem_idx,
-  value,
-) -> Unit {
-  MarkSweepHeap::array_set(self, array_idx, elem_idx, value)
-}
-
-///|
-pub impl GcManager for MarkSweepHeap with fn array_fill(
-  self,
-  array_idx,
-  offset,
-  value,
-  count,
-) -> Unit {
-  MarkSweepHeap::array_fill(self, array_idx, offset, value, count)
-}
-
-///|
-pub impl GcManager for MarkSweepHeap with fn array_copy(
-  self,
-  dst_idx,
-  dst_offset,
-  src_idx,
-  src_offset,
-  count,
-) -> Unit {
-  MarkSweepHeap::array_copy(
-    self, dst_idx, dst_offset, src_idx, src_offset, count,
-  )
-}
-
-///|
-pub impl GcManager for MarkSweepHeap with fn get_type_idx(self, idx) -> Int32 {
-  MarkSweepHeap::get_type_idx(self, idx)
-}
-
-///|
-pub impl GcManager for MarkSweepHeap with fn is_valid(self, idx) -> Bool {
-  MarkSweepHeap::is_valid(self, idx)
-}
-
-///|
-pub impl GcManager for MarkSweepHeap with fn should_collect(self) -> Bool {
-  MarkSweepHeap::should_collect(self)
-}
-
-///|
-pub impl GcManager for MarkSweepHeap with fn collect(self, roots) -> Unit {
-  MarkSweepHeap::collect(self, roots) |> ignore
-}
-
-///|
-pub impl GcManager for MarkSweepHeap with fn stats(self) -> GcStats {
-  MarkSweepHeap::stats(self)
-}
-
-///|
-pub impl GcManager for MarkSweepHeap with fn write_barrier(
-  _self,
-  _obj_idx,
-  _old_value,
-  _new_value,
-) -> Unit {
-  // No-op for stop-the-world mark-sweep GC
 }
 
 ///|

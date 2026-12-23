@@ -56,18 +56,6 @@ fn gc_stress_every() -> Int32 {
 }
 
 ///|
-/// Label info for tracking block arity during branching
-/// is_loop: true for loops (branch goes to start, uses param arity)
-/// arity: number of values to carry when branching
-/// stack_height: stack depth when the block was entered (for stack unwinding)
-#derive(Debug)
-priv struct LabelInfo {
-  is_loop : Bool
-  arity : Int32
-  stack_height : Int32
-}
-
-///|
 priv struct CancellationPoller {
   callback : () -> Bool
 }
@@ -108,8 +96,6 @@ struct ExecContext {
   execution : Array[ExecutionFrame]
   mut running : Bool
   frames : Array[@runtime.Frame]
-  mut current_frame : Int32
-  labels : Array[LabelInfo] // Stack of labels for tracking branch arities
   gc_stress : Bool
   gc_stress_every : Int32
   mut gc_stress_alloc_count : Int32
@@ -154,8 +140,6 @@ fn ExecContext::ExecContext(
     store,
     instance,
     frames: [],
-    current_frame: 0,
-    labels: [],
     gc_stress: gc_stress_enabled(),
     gc_stress_every: gc_stress_every(),
     gc_stress_alloc_count: 0,
@@ -196,29 +180,11 @@ fn ExecContext::check_cancellation(
 }
 
 ///|
-/// Push a label for a block/loop/if
-fn ExecContext::push_label(
-  self : ExecContext,
-  is_loop : Bool,
-  arity : Int32,
-) -> Unit {
-  self.labels.push({ is_loop, arity, stack_height: self.stack.size(), })
-}
-
-///|
-/// Pop a label when exiting a block/loop/if
-fn ExecContext::pop_label(self : ExecContext) -> Unit {
-  if self.labels.length() > 0 {
-    self.labels.pop() |> ignore
-  }
-}
-
-///|
 /// Get the arity for a branch to the given depth
 fn ExecContext::get_branch_arity(self : ExecContext, depth : Int32) -> Int32 {
-  let label_idx = self.labels.length() - 1 - depth
-  if label_idx >= 0 && label_idx < self.labels.length() {
-    self.labels[label_idx].arity
+  let target = self.execution.length() - 1 - depth
+  if target >= 0 && target < self.execution.length() {
+    self.execution[target].branch_arity
   } else {
     0
   }
@@ -235,36 +201,13 @@ fn ExecContext::restore_stack_to(self : ExecContext, height : Int32) -> Unit {
 }
 
 ///|
-fn ExecContext::push_frame(
-  self : ExecContext,
-  frame : @runtime.Frame,
-) -> Unit raise @runtime.RuntimeError {
-  if self.frames.length() >= self.store.interpreter_limits.max_frames {
-    raise CallStackExhausted
-  }
-  self.frames.push(frame)
-  self.current_frame = self.frames.length() - 1
-}
-
-///|
-fn ExecContext::pop_frame(
-  self : ExecContext,
-) -> Unit raise @runtime.RuntimeError {
-  if self.frames.length() == 0 {
-    raise CallStackExhausted
-  }
-  self.frames.pop() |> ignore
-  self.current_frame = self.frames.length() - 1
-}
-
-///|
 fn ExecContext::get_frame(
   self : ExecContext,
 ) -> @runtime.Frame raise @runtime.RuntimeError {
-  if self.current_frame < 0 || self.current_frame >= self.frames.length() {
+  if self.frames.is_empty() {
     raise CallStackExhausted
   }
-  self.frames[self.current_frame]
+  self.frames[self.frames.length() - 1]
 }
 
 ///|

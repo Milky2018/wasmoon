@@ -829,7 +829,6 @@ fn ExecContext::finish_try_table(
   handlers : ArrayView[@types.CatchHandler],
   stack_height : Int32,
 ) -> Unit raise {
-  self.pop_label()
   match result {
     ExecBlockCompleted => ()
     ExecBlockRaised(ThrowException(tag_addr, values)) => {

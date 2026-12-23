@@ -73,7 +73,7 @@ fn instantiate_canon_waitable_set_wait(
       let sub_key = handle_key(ev.owner_component_id, ev.index)
       if async_state.tasks.read_subtasks(sub_key) is Some(st) &&
         st.result_ty is Some(_) &&
-        st.mem_addr is Some(mem_addr2) {
+        st.resources.mem_addr is Some(mem_addr2) {
         let cancelled = async_state.tasks.read_task_self_cancelled(sub_key)
           is Some(true)
         if cancelled {
@@ -83,14 +83,7 @@ fn instantiate_canon_waitable_set_wait(
           Some(v) => v
           None => []
         }
-        let (ft, ftypes) = match st.driver {
-          CallbackLifted(t) =>
-            match t.func {
-              Host(func_type, types, _)
-              | HostAsync(func_type, types, _)
-              | Lifted(_, func_type, _, types, _, _, _, _) => (func_type, types)
-            }
-        }
+        let (ft, ftypes) = component_func_signature(st.task.func)
         let mem2 = store.get_mem(mem_addr2) catch { _ => return }
         let core_vals = component_results_to_core(
           vals,
@@ -119,7 +112,7 @@ fn instantiate_canon_waitable_set_wait(
       fn mem_dbg() -> String {
         match async_state.tasks.read_subtasks(sub_key) {
           Some(st) =>
-            match st.mem_addr {
+            match st.resources.mem_addr {
               Some(addr) => {
                 let mem2 = store.get_mem(addr) catch { _ => return "" }
                 let n = mem2.load_i32_at(st.retptr) catch { _ => return "" }

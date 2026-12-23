@@ -18,11 +18,7 @@ test "private GC integer boxes preserve loop and branch values across calls" {
     #|   (br_if $loop (i32.lt_s (struct.get $i 0 (local.get $i)) (i32.const 100))))
     #|  (i64.add (struct.get $l 0 (local.get $l))
     #|    (i64.extend_i32_u (struct.get $i 0 (local.get $i))))))
-  assert_true(
-    @testsuite.compare_result_is_match(
-      @testsuite.compare_jit_interp(wat, "test", []),
-    ),
-  )
+  assert_true(@testsuite.compare_jit_interp(wat, "test", []).matched())
   debug_inspect(
     @testsuite.run_interp_only(wat, "test", []),
     content="Ok([I64(150)])",

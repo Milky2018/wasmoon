@@ -24,7 +24,7 @@ fn complete_subtask(
     is Some(true)
   match st.result_ty {
     Some(_) =>
-      if st.mem_addr is Some(mem_addr) {
+      if st.resources.mem_addr is Some(mem_addr) {
         let mem = store.get_mem(mem_addr) catch {
           e => raise CanonCallError(e.to_string())
         }
@@ -42,15 +42,7 @@ fn complete_subtask(
         // value which we store at `retptr`. Indirect results are written
         // by `component_results_to_core` via `retptr`.
         if !cancelled {
-          let (ft, ftypes) = match st.driver {
-            CallbackLifted(t) =>
-              match t.func {
-                Host(func_type, types, _)
-                | HostAsync(func_type, types, _)
-                | Lifted(_, func_type, _, types, _, _, _, _) =>
-                  (func_type, types)
-              }
-          }
+          let (ft, ftypes) = component_func_signature(st.task.func)
           // Subtask results are observed by the caller component instance; if the task ran
           // in a nested component, move stream/future handles into the caller's local space.
           vals = transfer_results_if_needed(

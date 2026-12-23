@@ -59,7 +59,8 @@ test "direct calls preserve callback fuel and quantum boundaries" {
         )
         true
       } catch {
-        @wast.JITCoreCallError::HostInvocation(ExecutionBudgetExceeded) => false
+        @core_jit.JITCoreCallError::HostInvocation(ExecutionBudgetExceeded) =>
+          false
         @runtime.RuntimeError::ExecutionBudgetExceeded => false
         error => fail(error.to_string())
       },
@@ -79,7 +80,7 @@ test "direct calls preserve callback fuel and quantum boundaries" {
     )
     |> ignore
   catch {
-    @wast.JITCoreCallError::HostInvocation(ExecutionCancelled) => ()
+    @core_jit.JITCoreCallError::HostInvocation(ExecutionCancelled) => ()
     error => fail(error.to_string())
   } noraise {
     _ => fail("direct call ignored cancellation")

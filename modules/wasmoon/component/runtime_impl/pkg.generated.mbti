@@ -410,10 +410,6 @@ pub fn StreamTable::to_repr(Self) -> @debug.Repr
 type Subtask
 pub fn Subtask::to_repr(Self) -> @debug.Repr
 
-#derive(@debug.Debug)
-type SubtaskDriver
-pub fn SubtaskDriver::to_repr(Self) -> @debug.Repr
-
 #derive(Eq, @debug.Debug)
 type SubtaskPhase
 pub fn SubtaskPhase::equal(Self, Self) -> Bool

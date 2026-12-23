@@ -9,9 +9,9 @@ test "WAST scripts release stores and every compiled module on success and failu
     #|(module (table 1 funcref) (func (export "f") (result i32) i32.const 9))
     #|(assert_return (invoke "f") (i32.const 9))
   for should_fail in [false, true] {
-    let compiled : Array[@wast.JITModuleContext] = []
+    let compiled : Array[@core_jit.JITModuleContext] = []
     let stores : Array[@runtime.Store] = []
-    let compiler = @wast.JITCompiler(fn(mod_, instance, store) {
+    let compiler = @core_jit.JITCompiler(fn(mod_, instance, store) {
       try {
         let context = prepare_async_jit_context(mod_, instance, store)
         compiled.push(context)

@@ -335,9 +335,6 @@ fn ExecContext::discard_captured_execution(self : ExecContext) -> Unit {
   self.execution.shrink_to_fit()
   self.frames.clear()
   self.frames.shrink_to_fit()
-  self.current_frame = -1
-  self.labels.clear()
-  self.labels.shrink_to_fit()
   self.stack.clear()
 }
 

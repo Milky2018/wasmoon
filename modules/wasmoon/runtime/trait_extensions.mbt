@@ -47,18 +47,6 @@ pub extend GlobalInstance with Debug::{to_repr}
 pub extend MarkSweepHeap with Debug::{to_repr}
 
 ///|
-pub extend MarkSweepHeap with GcManager::{write_barrier}
-
-///|
-pub extend MarkSweepHeap with GcRuntime::{
-  write_barrier_pre,
-  read_barrier,
-  force_collect,
-  collection_count,
-  write_barrier_post,
-}
-
-///|
 pub extend Memory with Debug::{to_repr}
 
 ///|

@@ -51,8 +51,12 @@ fn decode_i31_ref(raw : Int64) -> @types.Value {
 }
 
 ///|
-/// Compare JIT and interpreter execution results
-/// Returns (jit_result, interp_result, match)
+#derive(Debug)
+pub(all) enum CompareMode {
+  Jit
+  Nova
+  Osr
+}
 
 ///|
 /// Result of comparing JIT and interpreter execution
@@ -60,11 +64,6 @@ struct CompareResult {
   jit_result : Result[Array[@types.Value], String]
   interp_result : Result[Array[@types.Value], String]
   match_ : Bool
-}
-
-///|
-pub fn compare_result_is_match(result : CompareResult) -> Bool {
-  result.match_
 }
 
 ///|
@@ -92,7 +91,7 @@ pub impl Show for CompareResult with fn output(self, logger) {
 ///|
 /// Convert JIT Int64 results to @types.Value using result_types
 /// Note: V128 results use 2 Int64 slots (low and high parts)
-pub fn jit_results_to_values(
+fn jit_results_to_values(
   results : Array[Int64],
   result_types : ArrayView[@types.ValueType],
 ) -> Array[@types.Value] {
@@ -207,10 +206,7 @@ pub fn jit_results_to_values(
 /// Convert @types.Value to Int64 for JIT call with type context
 /// Uses JIT encoding for GC types: null=0, i31=(val<<1)|1, struct/array=gc_ref<<1
 /// For funcref/externref: null=0
-pub fn value_to_jit_arg_typed(
-  value : @types.Value,
-  ty : @types.ValueType,
-) -> Int64 {
+fn value_to_jit_arg_typed(value : @types.Value, ty : @types.ValueType) -> Int64 {
   match value {
     ContRef(_) => @wasmoon_jit.value_to_i64(value)
     I32(n) => @types.ToInt64::to_int64_bits(n)
@@ -244,13 +240,6 @@ pub fn value_to_jit_arg_typed(
 }
 
 ///|
-/// Convert a value to the default single-slot JIT argument encoding used without static parameter type context.
-/// Typed call sites use static parameter types so values such as V128 can expand to multiple JIT argument slots.
-pub fn value_to_jit_arg(value : @types.Value) -> Int64 {
-  value_to_jit_arg_typed(value, I64)
-}
-
-///|
 fn append_jit_arg_slots(
   out : Array[Int64],
   value : @types.Value,
@@ -267,7 +256,7 @@ fn append_jit_arg_slots(
 
 ///|
 /// Compare two runtime values for equality
-pub fn values_equal(actual : @types.Value, expected : @types.Value) -> Bool {
+fn values_equal(actual : @types.Value, expected : @types.Value) -> Bool {
   match (actual, expected) {
     (I32(a), I32(e)) => a == e
     (I64(a), I64(e)) => a == e
@@ -295,10 +284,7 @@ pub fn values_equal(actual : @types.Value, expected : @types.Value) -> Bool {
 
 ///|
 /// Compare two Value arrays for equality
-pub fn values_array_equal(
-  a : Array[@types.Value],
-  b : Array[@types.Value],
-) -> Bool {
+fn values_array_equal(a : Array[@types.Value], b : Array[@types.Value]) -> Bool {
   if a.length() != b.length() {
     return false
   }
@@ -319,8 +305,7 @@ pub fn compare_jit_interp(
   source : String,
   func_name : String,
   args : Array[@types.Value],
-  nova~ : Bool = false,
-  osr~ : Bool = false,
+  mode~ : CompareMode = Jit,
 ) -> CompareResult {
   // Parse the WAT source
   let mod_ = @wat.parse(source) catch {
@@ -338,7 +323,7 @@ pub fn compare_jit_interp(
   }
 
   // Find the function index by name
-  let func_idx = find_func_index_by_name(mod_, func_name)
+  let func_idx = @wasmoon_compiler.find_exported_func_idx(mod_, func_name)
   guard func_idx is Some(idx) else {
     let err = "Function '\{func_name}' not found"
     return { jit_result: Err(err), interp_result: Err(err), match_: false, }
@@ -352,8 +337,6 @@ pub fn compare_jit_interp(
   }
   let func_type_idx = mod_.funcs[body_index]
   let func_type = mod_.validated_func_type_at(func_type_idx)
-  let param_types = func_type.params
-  let result_types = func_type.results
 
   // Each backend owns its parsed module graph. Closing an interpreter Store
   // releases arrays retained from that graph, so it must not share them with
@@ -366,17 +349,7 @@ pub fn compare_jit_interp(
   }
   let interp_result = run_interp(interp_mod, func_name, args)
 
-  // Run JIT
-  let jit_result = run_jit(
-    mod_,
-    func_name,
-    idx,
-    args,
-    param_types,
-    result_types,
-    nova~,
-    osr~,
-  )
+  let jit_result = run_jit(mod_, idx, args, func_type, mode~)
 
   // Compare results
   let match_ = match (jit_result, interp_result) {
@@ -387,23 +360,12 @@ pub fn compare_jit_interp(
 }
 
 ///|
-fn find_func_index_by_name(mod_ : @types.Module, name : String) -> Int32? {
-  for exp in mod_.exports {
-    if exp.name == name && exp.desc is Func(idx) {
-      return Some(idx)
-    }
-  }
-  None
-}
-
-///|
 fn run_interp(
   mod_ : @types.Module,
   func_name : String,
   args : Array[@types.Value],
 ) -> Result[Array[@types.Value], String] {
   try {
-    // Convert module to binary for parser - need to use the binary encoder
     let linker = @runtime.Linker()
     defer linker.close()
     let store = linker.get_store()
@@ -416,22 +378,19 @@ fn run_interp(
 }
 
 ///|
-pub fn run_jit(
+fn run_jit(
   mod_ : @types.Module,
-  func_name : String,
   func_idx : Int32,
   args : Array[@types.Value],
-  param_types : ArrayView[@types.ValueType],
-  result_types : ArrayView[@types.ValueType],
-  nova~ : Bool = false,
-  osr~ : Bool = false,
+  func_type : @types.FuncType,
+  mode~ : CompareMode = Jit,
 ) -> Result[Array[@types.Value], String] {
-  func_name |> ignore
   try {
     let store = @runtime.Store::with_c_heap()
     let linker = @runtime.Linker::with_store(store)
     defer linker.close()
-    if nova || osr {
+    if mode is (Nova | Osr) {
+      let osr = mode is Osr
       let (instance, ctx) = @core_jit.instantiate_nova(
         store,
         @validator.ValidatedModule::new(mod_),
@@ -461,8 +420,8 @@ pub fn run_jit(
     ) catch {
       err => return Err("\{err}")
     }
-    let func_signatures = @wast.build_func_signatures(mod_)
-    let resolve_import = @wast.jit_import_resolver(instance, store)
+    let func_signatures = @core_jit.build_func_signatures(mod_)
+    let resolve_import = @core_jit.jit_import_resolver(instance, store)
     let loaded = @wasmoon_jit.verify_compiled_jit_artifact(artifact)
     let jm = @jit.JITModule::load_with_import_resolver(
       loaded,
@@ -482,15 +441,15 @@ pub fn run_jit(
       jm.clear_segments()
       jm.close()
     }
-    @wast.register_instance_funcrefs_for_jit(jm, instance, store)
+    @core_jit.register_instance_funcrefs_for_jit(jm, instance, store)
     jm.configure_native_fiber_stack_size(1048576L) |> ignore
-    let _ = @wast.init_jit_memories_from_store(instance, store, jm) catch {
+    let _ = @core_jit.init_jit_memories_from_store(instance, store, jm) catch {
       error => return Err("JIT memory initialization failed: \{error}")
     }
-    let globals_ptr = @wast.init_jit_globals_from_store(instance, store, jm)
+    let globals_ptr = @core_jit.init_jit_globals_from_store(instance, store, jm)
     let use_subtype_indirect_check = true
-    @wast.bind_instance_tables(instance, store, jm)
-    @wast.init_bulk_segments(mod_, jm, instance, store)
+    @core_jit.bind_instance_tables(instance, store, jm)
+    @core_jit.init_bulk_segments(mod_, jm, instance, store)
     let global_addrs : Array[Int32] = [..instance.global_addrs]
     let table_addrs : Array[Int32] = [..instance.table_addrs]
     let func_addrs : Array[Int32] = [..instance.func_addrs]
@@ -500,7 +459,7 @@ pub fn run_jit(
     ]
     let module_types : Array[@types.SubType] = [..mod_.types]
     let module_rec_groups : Array[Int32] = [..mod_.type_rec_groups]
-    let jit_context = @wast.JITModuleContext(
+    let jit_context = @core_jit.JITModuleContext(
       jm, globals_ptr, global_addrs, table_addrs, func_addrs, func_type_indices,
       canonical_type_indices, module_types, module_rec_groups, use_subtype_indirect_check,
     )
@@ -516,22 +475,15 @@ pub fn run_jit(
     }
     let jit_args : Array[Int64] = []
     for i, arg in args {
-      guard i < param_types.length() else {
+      guard i < func_type.params.length() else {
         return Err("too many JIT arguments")
       }
-      append_jit_arg_slots(jit_args, arg, param_types[i])
+      append_jit_arg_slots(jit_args, arg, func_type.params[i])
     }
     let raw_results = jm.call_with_context(func, jit_args)
-    Ok(jit_results_to_values(raw_results, result_types))
+    Ok(jit_results_to_values(raw_results, func_type.results))
   } catch {
     e => Err("JIT error: \{e}")
-  }
-}
-
-///|
-pub fn current_target_arch() -> @wasmoon_jit.NativeTarget {
-  @wasmoon_jit.host_native_target() catch {
-    _ => abort("unsupported host target")
   }
 }
 
@@ -576,18 +528,10 @@ pub fn run_interp_only(
   func_name : String,
   args : Array[@types.Value],
 ) -> Result[Array[@types.Value], String] {
-  try {
-    let mod_ = @wat.parse(source) catch {
-      e => return Err("Failed to parse WAT: \{e}")
-    }
-    let linker = @runtime.Linker()
-    let store = linker.get_store()
-    let instance = @executor.instantiate_with_linker(linker, "test", mod_)
-    let result = @executor.call_exported_func(store, instance, func_name, args)
-    Ok(result)
-  } catch {
-    e => Err("Interpreter error: \{e}")
+  let mod_ = @wat.parse(source) catch {
+    e => return Err("Failed to parse WAT: \{e}")
   }
+  run_interp(mod_, func_name, args)
 }
 
 ///|
@@ -598,16 +542,11 @@ test "compare_jit_interp: i32 add" {
     #|    (i32.add (local.get 0) (local.get 1))
     #|  )
     #|)
-  // Debug: Only run JIT, not interpreter
   let mod_ = @wat.parse(source) catch { _ => abort("parse failed") }
   let func_idx = 0
   let func_type_idx = mod_.funcs[func_idx]
   let func_type = mod_.validated_func_type_at(func_type_idx)
-  let param_types = func_type.params
-  let result_types = func_type.results
   let args = [@types.Value::I32(3), I32(5)]
-  let jit_result = run_jit(
-    mod_, "add", func_idx, args, param_types, result_types,
-  )
+  let jit_result = run_jit(mod_, func_idx, args, func_type)
   debug_inspect(jit_result, content="Ok([I32(8)])")
 }

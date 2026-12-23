@@ -8,7 +8,7 @@ test "Nova clears the last local when reusing a large frame" {
     #|    i32.const 37 call $swap drop
     #|    i32.const 42 call $swap))
   inspect(
-    @testsuite.compare_jit_interp(wat, "run", [], nova=true),
+    @testsuite.compare_jit_interp(wat, "run", [], mode=Nova),
     content="matched",
   )
 }
@@ -33,7 +33,7 @@ test "Nova distinguishes arithmetic and logical right shifts" {
         wat,
         "run",
         [I64(value), I64(count)],
-        nova=true,
+        mode=Nova,
       ),
       content="matched",
     )
@@ -59,7 +59,7 @@ test "Nova reuses integer operands across spills, shifts and local writes" {
         $|  local.get 0 \{ty}.const 9 \{ty}.const 4 \{ty}.mul local.tee 0 \{ty}.sub
         $|  local.get 0 \{ty}.xor))
       inspect(
-        @testsuite.compare_jit_interp(wat, "run", [], nova=true),
+        @testsuite.compare_jit_interp(wat, "run", [], mode=Nova),
         content="matched",
       )
     }
@@ -78,7 +78,7 @@ test "Nova keeps cached inputs live across destructive and three-register operat
     #|  local.get 0 local.get 1 i64.const 5 i64.shr_u i64.sub
     #|  local.get 0 local.get 1))
   inspect(
-    @testsuite.compare_jit_interp(wat, "run", [I64(-44L), I64(70L)], nova=true),
+    @testsuite.compare_jit_interp(wat, "run", [I64(-44L), I64(70L)], mode=Nova),
     content="matched",
   )
 }
@@ -93,7 +93,7 @@ test "Nova preserves old local aliases and a live tee result across another writ
     #|  local.get 5 i32.const 1 i32.add local.set 5
     #|  local.get 5))
   inspect(
-    @testsuite.compare_jit_interp(wat, "run", [], nova=true),
+    @testsuite.compare_jit_interp(wat, "run", [], mode=Nova),
     content="matched",
   )
 }
@@ -113,7 +113,7 @@ test "Nova masks constant shift counts and preserves logical immediate widths" {
         $|  local.get 0 \{ty}.const 0xff00ff00 \{ty}.\{op}
         $|  local.get 0 \{ty}.const 0xffffffff \{ty}.\{op}
         $|  local.get 0 \{ty}.const \{large} \{ty}.\{op}))
-      let result = @testsuite.compare_jit_interp(wat, "run", [], nova=true)
+      let result = @testsuite.compare_jit_interp(wat, "run", [], mode=Nova)
       guard result.matched() else { fail("\{ty}.\{op}: \{result}") }
     }
   }
@@ -128,7 +128,7 @@ test "Nova distinguishes signed and unsigned division, remainder and comparisons
         $|(module (func (export "run") (result \{result} \{result})
         $|  \{ty}.const -7 \{ty}.const 3 \{ty}.\{op}_s
         $|  \{ty}.const -7 \{ty}.const 3 \{ty}.\{op}_u))
-      let comparison = @testsuite.compare_jit_interp(wat, "run", [], nova=true)
+      let comparison = @testsuite.compare_jit_interp(wat, "run", [], mode=Nova)
       guard comparison.matched() else { fail("\{ty}.\{op}: \{comparison}") }
     }
   }
@@ -146,7 +146,7 @@ test "Nova recursive call" {
     #|      local.get 0 local.get 0 i64.const 1 i64.sub call $fac i64.mul
     #|    end))
   inspect(
-    @testsuite.compare_jit_interp(wat, "run", [I64(12L)], nova=true),
+    @testsuite.compare_jit_interp(wat, "run", [I64(12L)], mode=Nova),
     content="matched",
   )
 }
@@ -167,7 +167,7 @@ test "Nova forwards call operands across overlapping ABI registers and stack arg
     #|    i64.const 6 i64.const 7 local.get 0 call $mix
     #|    i64.const 3 i64.rotl local.get 0 i64.add))
   inspect(
-    @testsuite.compare_jit_interp(wat, "run", [I64(47L)], nova=true),
+    @testsuite.compare_jit_interp(wat, "run", [I64(47L)], mode=Nova),
     content="matched",
   )
 }
@@ -184,7 +184,7 @@ test "Nova publishes live roots while passing computed integers across a call" {
     #|    i32.const 23 i32.const 4 i32.shl call $make
     #|    local.set 0 struct.get $s 0 local.get 0 i32.add))
   inspect(
-    @testsuite.compare_jit_interp(wat, "run", [], nova=true),
+    @testsuite.compare_jit_interp(wat, "run", [], mode=Nova),
     content="matched",
   )
 }
@@ -200,7 +200,7 @@ test "Nova preserves aliased locals and branch operands" {
     #|  end
     #|  local.get 1 i32.add))
   inspect(
-    @testsuite.compare_jit_interp(wat, "run", [I32(42)], nova=true),
+    @testsuite.compare_jit_interp(wat, "run", [I32(42)], mode=Nova),
     content="matched",
   )
 }
@@ -215,14 +215,14 @@ test "Nova memory32 checks the exclusive end across the immediate limit" {
       $|    local.get 0 i64.load16_s offset=\{offset}))
     let last = 65536 - offset - 2
     inspect(
-      @testsuite.compare_jit_interp(wat, "run", [I32(last)], nova=true),
+      @testsuite.compare_jit_interp(wat, "run", [I32(last)], mode=Nova),
       content="matched",
     )
     let trap = @testsuite.compare_jit_interp(
       wat,
       "run",
       [I32(last + 1)],
-      nova=true,
+      mode=Nova,
     )
     assert_true(@testsuite.compare_result_errors_contain(trap, "out of bounds"))
   }
@@ -244,7 +244,7 @@ test "Nova checks uncovered memory32 ranges after changes to address or control 
       wat,
       "run",
       [I32(65535)],
-      nova=true,
+      mode=Nova,
     )
     assert_true(
       @testsuite.compare_result_errors_contain(result, "out of bounds"),
@@ -270,7 +270,7 @@ test "Nova keeps indexed memory32 loads and stores correct across growth and cal
     #|    i32.const 42 i32.store
     #|    local.get 1 i32.load))
   inspect(
-    @testsuite.compare_jit_interp(wat, "run", [I64(4295032824L)], nova=true),
+    @testsuite.compare_jit_interp(wat, "run", [I64(4295032824L)], mode=Nova),
     content="matched",
   )
 }
@@ -289,7 +289,7 @@ test "Nova reloads memory bounds at control joins and after vector spills" {
       $|  (func (export "run") (param i32) (result i32) (local i32 v128)
       $|    \{setup}
       $|    local.get 0 i32.const 65536 i32.add i32.load))
-    let trap = @testsuite.compare_jit_interp(wat, "run", [I32(0)], nova=true)
+    let trap = @testsuite.compare_jit_interp(wat, "run", [I32(0)], mode=Nova)
     assert_true(@testsuite.compare_result_errors_contain(trap, "out of bounds"))
   }
 }
@@ -308,7 +308,7 @@ test "Nova folds scalar displacements and signed loads at the memory boundary" {
     #|    local.get 0 i64.load32_u offset=1
     #|    i32.const 65528 i64.load))
   inspect(
-    @testsuite.compare_jit_interp(wat, "run", [I32(65527)], nova=true),
+    @testsuite.compare_jit_interp(wat, "run", [I32(65527)], mode=Nova),
     content="matched",
   )
 }
@@ -324,10 +324,10 @@ test "Nova uses byte-sized pages for constant bounds proofs and reloads after gr
     #|    i32.const 0 i32.load i32.const 4 i32.load)
     #|  (func (export "trap") (result i32) i32.const 1 i32.load))
   inspect(
-    @testsuite.compare_jit_interp(wat, "run", [], nova=true),
+    @testsuite.compare_jit_interp(wat, "run", [], mode=Nova),
     content="matched",
   )
-  let result = @testsuite.compare_jit_interp(wat, "trap", [], nova=true)
+  let result = @testsuite.compare_jit_interp(wat, "trap", [], mode=Nova)
   assert_true(@testsuite.compare_result_errors_contain(result, "out of bounds"))
 }
 
@@ -337,7 +337,7 @@ test "Nova traps when a memory64 offset plus the access width wraps to a positiv
     #|(module (memory i64 1)
     #|  (func (export "run") (result i32)
     #|    i64.const 1 i32.load offset=18446744073709551615))
-  let result = @testsuite.compare_jit_interp(wat, "run", [], nova=true)
+  let result = @testsuite.compare_jit_interp(wat, "run", [], mode=Nova)
   assert_true(@testsuite.compare_result_errors_contain(result, "out of bounds"))
 }
 
@@ -355,7 +355,7 @@ test "Nova memory growth, globals, table calls and start use one instance" {
     #|    i32.const 65536 i32.const 40 i32.const 20 memory.fill
     #|    i32.const 65538 i32.load8_u i32.const 0 call_indirect (type $t)))
   inspect(
-    @testsuite.compare_jit_interp(wat, "run", [], nova=true),
+    @testsuite.compare_jit_interp(wat, "run", [], mode=Nova),
     content="matched",
   )
 }
@@ -373,7 +373,7 @@ test "Nova lazy bridge preserves scalar arguments, stack arguments and multivalu
     #|    i64.const 5 i64.const 6 i64.const 7 i64.const 8 i64.const 9 call $f
     #|    i32.const -3 i32.popcnt i64.const -2 i64.ctz))
   inspect(
-    @testsuite.compare_jit_interp(wat, "run", [], nova=true),
+    @testsuite.compare_jit_interp(wat, "run", [], mode=Nova),
     content="matched",
   )
 }
@@ -383,7 +383,7 @@ test "Nova traps before wrapping a memory32 address" {
   let wat =
     #|(module (memory 1)
     #|  (func (export "run") (result i32) i32.const -1 i32.load offset=1))
-  let result = @testsuite.compare_jit_interp(wat, "run", [], nova=true)
+  let result = @testsuite.compare_jit_interp(wat, "run", [], mode=Nova)
   assert_true(@testsuite.compare_result_errors_contain(result, "out of bounds"))
 }
 
@@ -399,7 +399,7 @@ test "Nova tail calls cycle through different stack argument areas" {
     #|  (func $large (param i32 i32 i32 i32 i32 i32 i32 i32 i32) (result i32)
     #|    local.get 8 i32.const 1 i32.sub return_call $small))
   inspect(
-    @testsuite.compare_jit_interp(wat, "run", [I32(100000)], nova=true),
+    @testsuite.compare_jit_interp(wat, "run", [I32(100000)], mode=Nova),
     content="matched",
   )
 }
@@ -414,7 +414,7 @@ test "Nova passes the result area through the lazy resolver" {
     #|  (func (export "run") (result i32 i32 i32 i32 i32 i32 i32 i32 i32 i32)
     #|    call $values))
   inspect(
-    @testsuite.compare_jit_interp(wat, "run", [], nova=true),
+    @testsuite.compare_jit_interp(wat, "run", [], mode=Nova),
     content="matched",
   )
 }
@@ -432,7 +432,7 @@ test "Nova floating min and max preserve signed zero and propagate NaN" {
         $|  \{ty}.const nan \{ty}.const 1 \{ty}.\{op} \{ty}.const 1 \{ty}.ne
         $|  \{ty}.const 1 \{ty}.const nan \{ty}.\{op} \{ty}.const 1 \{ty}.ne))
       inspect(
-        @testsuite.compare_jit_interp(wat, "run", [], nova=true),
+        @testsuite.compare_jit_interp(wat, "run", [], mode=Nova),
         content="matched",
       )
     }
@@ -447,7 +447,7 @@ test "Nova rounds and converts across scalar widths" {
         $|(module (func (export "run") (result \{fp} \{fp})
         $| \{fp}.const -2.5 \{fp}.\{op} \{fp}.const 3.5 \{fp}.\{op}))
       inspect(
-        @testsuite.compare_jit_interp(wat, "run", [], nova=true),
+        @testsuite.compare_jit_interp(wat, "run", [], mode=Nova),
         content="matched",
       )
     }
@@ -461,7 +461,7 @@ test "Nova rounds and converts across scalar widths" {
           $| \{fp}.const inf \{int}.trunc_sat_\{fp}_\{sign}
           $| \{fp}.const -inf \{int}.trunc_sat_\{fp}_\{sign}))
         inspect(
-          @testsuite.compare_jit_interp(wat, "run", [], nova=true),
+          @testsuite.compare_jit_interp(wat, "run", [], mode=Nova),
           content="matched",
         )
       }
@@ -474,7 +474,7 @@ test "Nova rounds and converts across scalar widths" {
     #| f64.const -0.9 i32.trunc_f64_u
     #| f64.const 0x1.8p63 i64.trunc_f64_u))
   inspect(
-    @testsuite.compare_jit_interp(wat, "run", [], nova=true),
+    @testsuite.compare_jit_interp(wat, "run", [], mode=Nova),
     content="matched",
   )
 }
@@ -489,7 +489,7 @@ test "Nova handles multiple memories and mixed address widths" {
     #|   i32.const 0 i32.load
     #|   i64.const 1 memory.grow 1 memory.size 1))
   inspect(
-    @testsuite.compare_jit_interp(wat, "run", [], nova=true),
+    @testsuite.compare_jit_interp(wat, "run", [], mode=Nova),
     content="matched",
   )
 }
@@ -506,7 +506,7 @@ test "Nova tables and callable references" {
     #|   i32.const 1 call_indirect (type $t)
     #|   ref.func $answer call_ref $t))
   inspect(
-    @testsuite.compare_jit_interp(wat, "run", [], nova=true),
+    @testsuite.compare_jit_interp(wat, "run", [], mode=Nova),
     content="matched",
   )
 }
@@ -520,7 +520,7 @@ test "Nova keeps i31 signs and nullable branch arguments" {
     #|   i31.get_s
     #|   i32.const -1 ref.i31 i31.get_u))
   inspect(
-    @testsuite.compare_jit_interp(wat, "run", [], nova=true),
+    @testsuite.compare_jit_interp(wat, "run", [], mode=Nova),
     content="matched",
   )
 }
@@ -542,7 +542,7 @@ test "Nova vector parameters survive lazy calls and branch merges" {
     #|   local.get 0 i32.const 3 i32x4.shl i32x4.extract_lane 0
     #|   local.get 0 local.get 0 i32x4.add i64x2.extract_lane 1))
   inspect(
-    @testsuite.compare_jit_interp(wat, "run", [], nova=true),
+    @testsuite.compare_jit_interp(wat, "run", [], mode=Nova),
     content="matched",
   )
 }
@@ -559,7 +559,7 @@ test "Nova atomic subword operations zero extend and compare truncated values" {
     #|   i32.const 8 i32.atomic.load16_u
     #|   i32.const 8 i64.const 42 i64.atomic.rmw.xchg))
   inspect(
-    @testsuite.compare_jit_interp(wat, "run", [], nova=true),
+    @testsuite.compare_jit_interp(wat, "run", [], mode=Nova),
     content="matched",
   )
 }
@@ -578,7 +578,7 @@ test "Nova preserves GC locals across nested allocations and casts" {
     #|  local.get $arr i32.const 1 array.get $a ref.cast (ref $s) struct.get $s 1
     #|  local.get $arr array.len local.get $s1 ref.test (ref $s)))
   inspect(
-    @testsuite.compare_jit_interp(wat, "run", [], nova=true),
+    @testsuite.compare_jit_interp(wat, "run", [], mode=Nova),
     content="matched",
   )
 }
@@ -596,7 +596,7 @@ test "Nova handles wide aggregate fields and array elements" {
     #|  local.get $arr i32.const 1 i32.const 42 i32x4.splat array.set $a
     #|  local.get $arr i32.const 1 array.get $a i32x4.extract_lane 1))
   inspect(
-    @testsuite.compare_jit_interp(wat, "run", [], nova=true),
+    @testsuite.compare_jit_interp(wat, "run", [], mode=Nova),
     content="matched",
   )
 }
@@ -617,7 +617,7 @@ test "Nova catches and rethrows typed payloads across lazy calls" {
     #|     unreachable)
     #|   local.get $x i32.add))
   inspect(
-    @testsuite.compare_jit_interp(wat, "run", [], nova=true),
+    @testsuite.compare_jit_interp(wat, "run", [], mode=Nova),
     content="matched",
   )
 }
@@ -628,7 +628,7 @@ test "Nova checks wait sharing and effective address alignment" {
     let wat =
       $|(module (memory 1) (func (export "run") (result i32)
       $| i32.const \{addr} i32.const 0 i64.const 0 memory.atomic.wait32))
-    let result = @testsuite.compare_jit_interp(wat, "run", [], nova=true)
+    let result = @testsuite.compare_jit_interp(wat, "run", [], mode=Nova)
     assert_true(@testsuite.compare_result_errors_contain(result, expected))
   }
 }
@@ -640,7 +640,7 @@ test "Nova distinguishes invalid conversions and truncation overflow" {
     let wat =
       $|(module (func (export "run") (result i64)
       $| f64.const \{value} i64.trunc_f64_s))
-    let result = @testsuite.compare_jit_interp(wat, "run", [], nova=true)
+    let result = @testsuite.compare_jit_interp(wat, "run", [], mode=Nova)
     assert_true(@testsuite.compare_result_errors_contain(result, message))
   }
 }
@@ -653,7 +653,7 @@ test "Nova wide arithmetic preserves low and high words" {
     #| i64.const -2 i64.const 3 i64.mul_wide_s
     #| i64.const -2 i64.const 3 i64.mul_wide_u i64.sub128))
   inspect(
-    @testsuite.compare_jit_interp(wat, "run", [], nova=true),
+    @testsuite.compare_jit_interp(wat, "run", [], mode=Nova),
     content="matched",
   )
 }
@@ -674,7 +674,7 @@ test "Nova restores loop locals after calls and preserves the untaken branch" {
     #|  local.get 1 local.get 2))
   for n in [1, 7] {
     inspect(
-      @testsuite.compare_jit_interp(wat, "run", [I32(n)], nova=true),
+      @testsuite.compare_jit_interp(wat, "run", [I32(n)], mode=Nova),
       content="matched",
     )
   }
@@ -696,7 +696,7 @@ test "Nova transfers loop arguments across nested and multi-target backedges" {
     #|    end
     #|  end local.get 1))
   inspect(
-    @testsuite.compare_jit_interp(wat, "run", [], nova=true),
+    @testsuite.compare_jit_interp(wat, "run", [], mode=Nova),
     content="matched",
   )
 }
@@ -712,7 +712,7 @@ test "Nova spills older counter aliases and branches on wrapping i32 arithmetic"
     #|    local.get 0 i32.const 1 i32.add local.tee 0 br_if 0
     #|  end local.get 1))
   inspect(
-    @testsuite.compare_jit_interp(wat, "run", [], nova=true),
+    @testsuite.compare_jit_interp(wat, "run", [], mode=Nova),
     content="matched",
   )
 }
@@ -728,7 +728,7 @@ test "Nova reloads the outer loop register after leaving a try" {
     #|    end
     #|  end local.get 0))
   inspect(
-    @testsuite.compare_jit_interp(wat, "run", [], nova=true),
+    @testsuite.compare_jit_interp(wat, "run", [], mode=Nova),
     content="matched",
   )
 }
@@ -769,16 +769,10 @@ test "Tiered shuffles mixed register and stack values across loop calls" {
       #|     call $mix
       #|     local.get 0 i32.const 1 i32.sub local.tee 0 br_if 0
       #|   end))
-    for (nova, osr) in [(true, false), (false, false), (false, true)] {
-      let result = @testsuite.compare_jit_interp(
-        wat,
-        "run",
-        [I32(5)],
-        nova~,
-        osr~,
-      )
+    for mode in [@testsuite.Nova, Jit, Osr] {
+      let result = @testsuite.compare_jit_interp(wat, "run", [I32(5)], mode~)
       if !result.matched() {
-        fail("seed=\{seed} nova=\{nova} osr=\{osr}: \{result}")
+        fail("seed=\{seed} mode=\{@debug.to_string(mode)}: \{result}")
       }
     }
   }
@@ -793,7 +787,7 @@ test "OSR comparison excludes continuations installed by the start function" {
     #|    loop local.get 0 i32.const 1 i32.sub local.tee 0 br_if 0 end)
     #|  (start $start)
     #|  (func (export "run") (result i32) i32.const 42))
-  let result = @testsuite.compare_jit_interp(wat, "run", [], osr=true)
+  let result = @testsuite.compare_jit_interp(wat, "run", [], mode=Osr)
   inspect(
     result,
     content=(
@@ -819,7 +813,7 @@ test "OSR discards temporaries from an unreachable else arm before a loop" {
     #|  end
     #|  local.get 0))
   inspect(
-    @testsuite.compare_jit_interp(wat, "run", [], osr=true),
+    @testsuite.compare_jit_interp(wat, "run", [], mode=Osr),
     content="matched",
   )
 }
@@ -842,7 +836,7 @@ test "OSR keeps the stack prefix and if result after an else branch to end" {
     #|  i32.add))
   for cond in [0, 1] {
     inspect(
-      @testsuite.compare_jit_interp(wat, "run", [I32(cond)], osr=true),
+      @testsuite.compare_jit_interp(wat, "run", [I32(cond)], mode=Osr),
       content="matched",
     )
   }
@@ -863,7 +857,7 @@ test "OSR preserves memory on a taken br_table" {
     #|   end
     #|   i32.const 0 i32.load))
   inspect(
-    @testsuite.compare_jit_interp(wat, "run", [I32(100)], osr=true),
+    @testsuite.compare_jit_interp(wat, "run", [I32(100)], mode=Osr),
     content="matched",
   )
 }
@@ -877,7 +871,7 @@ test "OSR enters a deeply nested loop and exits to an enclosing block" {
     "end ".repeat(32) +
     "end i32.const 5 i32.add))"
   inspect(
-    @testsuite.compare_jit_interp(wat, "run", [I32(20)], osr=true),
+    @testsuite.compare_jit_interp(wat, "run", [I32(20)], mode=Osr),
     content="matched",
   )
 }

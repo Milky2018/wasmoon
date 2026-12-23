@@ -90,7 +90,7 @@ fn compare_wasi_with_options(
   }
 
   // Get function type
-  let num_imports = @wast.count_func_imports(mod_.imports)
+  let num_imports = @types.count_func_imports(mod_.imports)
   let local_idx = idx - num_imports
   let func_type_idx = mod_.funcs[local_idx]
   let func_type = mod_.validated_func_type_at(func_type_idx)
@@ -320,8 +320,8 @@ fn run_wasi_jit_quiet(
     ) catch {
       err => return (Err("\{err}"), Bytes::from_array([]))
     }
-    let func_signatures = @wast.build_func_signatures(mod_)
-    let resolve_import = @wast.jit_import_resolver(instance, store)
+    let func_signatures = @core_jit.build_func_signatures(mod_)
+    let resolve_import = @core_jit.jit_import_resolver(instance, store)
     let loaded = @wasmoon_jit.verify_compiled_jit_artifact(artifact)
     let jm = @jit.JITModule::load_with_import_resolver(
       loaded,
@@ -337,19 +337,19 @@ fn run_wasi_jit_quiet(
       jm.clear_segments()
       jm.close()
     }
-    @wast.register_instance_funcrefs_for_jit(jm, instance, store)
+    @core_jit.register_instance_funcrefs_for_jit(jm, instance, store)
     jm.configure_native_fiber_stack_size(1048576L) |> ignore
-    let _ = @wast.init_jit_memories_from_store(instance, store, jm) catch {
+    let _ = @core_jit.init_jit_memories_from_store(instance, store, jm) catch {
       error =>
         return (
           Err("JIT memory initialization failed: \{error}"),
           Bytes::from_array([]),
         )
     }
-    let globals_ptr = @wast.init_jit_globals_from_store(instance, store, jm)
+    let globals_ptr = @core_jit.init_jit_globals_from_store(instance, store, jm)
     let use_subtype_indirect_check = true
-    @wast.bind_instance_tables(instance, store, jm)
-    @wast.init_bulk_segments(mod_, jm, instance, store)
+    @core_jit.bind_instance_tables(instance, store, jm)
+    @core_jit.init_bulk_segments(mod_, jm, instance, store)
     let global_addrs : Array[Int32] = [..instance.global_addrs]
     let table_addrs : Array[Int32] = [..instance.table_addrs]
     let func_addrs : Array[Int32] = [..instance.func_addrs]
@@ -359,7 +359,7 @@ fn run_wasi_jit_quiet(
     ]
     let module_types : Array[@types.SubType] = [..mod_.types]
     let module_rec_groups : Array[Int32] = [..mod_.type_rec_groups]
-    let jit_context = @wast.JITModuleContext(
+    let jit_context = @core_jit.JITModuleContext(
       jm, globals_ptr, global_addrs, table_addrs, func_addrs, func_type_indices,
       canonical_type_indices, module_types, module_rec_groups, use_subtype_indirect_check,
     )

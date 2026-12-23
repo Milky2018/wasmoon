@@ -60,7 +60,7 @@ fn instantiate_canon_subtask_cancel(
       ]
     }
     async_state.tasks.write_task_cancelled(key, true)
-    let CallbackLifted(task) = subtask.driver
+    let task = subtask.task
     task.cancelled = true
     if subtask.phase == Starting {
       subtask.phase = Returned

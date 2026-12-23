@@ -66,7 +66,7 @@ fn cooperative_table_reader() -> @types.Module raise {
 
 ///|
 fn finish_table_reader(
-  outcome : @wast.JITCoreCallOutcome,
+  outcome : @core_jit.JITCoreCallOutcome,
 ) -> Array[@types.Value] raise {
   let mut outcome = outcome
   defer (if outcome is NativeCoreSuspended(_, continuation) {

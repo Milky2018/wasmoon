@@ -1,6 +1,6 @@
 ///|
 test "native exception references preserve GC payloads across calls and collection" {
-  let compiler = @wast.JITCompiler(fn(mod_, instance, store) {
+  let compiler = @core_jit.JITCompiler(fn(mod_, instance, store) {
     Ok(prepare_async_jit_context(mod_, instance, store)) catch {
       error => Err("\{error}")
     }

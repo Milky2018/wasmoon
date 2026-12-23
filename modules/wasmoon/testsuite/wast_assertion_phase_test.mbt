@@ -33,7 +33,7 @@ test "WAST quoted module text executes with its original module boundary" {
     #|(assert_return (invoke "run") (i32.const 7))
   for source in [body, implicit_body, "(module)(thread $child " + body + ")"] {
     for use_jit in [false, true] {
-      let compiler = @wast.JITCompiler(fn(mod_, instance, store) {
+      let compiler = @core_jit.JITCompiler(fn(mod_, instance, store) {
         Ok(prepare_async_jit_context(mod_, instance, store, cooperative=true)) catch {
           error => Err("\{error}")
         }
@@ -157,7 +157,7 @@ test "WAST resource imports compare types in their defining modules" {
     #|  (import "rec-group" "t" (tag (type $tag)))
     #|  (func (export "probe") (result i32) i32.const 8))
     #|(assert_return (invoke "probe") (i32.const 8))
-  let compiler = @wast.JITCompiler(fn(mod_, instance, store) {
+  let compiler = @core_jit.JITCompiler(fn(mod_, instance, store) {
     Ok(prepare_async_jit_context(mod_, instance, store)) catch {
       error => Err("\{error}")
     }

@@ -135,7 +135,6 @@ fn ExecContext::finish_block_control(
   arity : Int32,
   stack_height : Int32,
 ) -> Unit raise {
-  self.pop_label()
   match result {
     ExecBlockCompleted => self.finish_result_stack(stack_height, arity)
     ExecBlockRaised(BranchWith(0, values)) => {

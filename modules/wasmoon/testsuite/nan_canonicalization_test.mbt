@@ -34,7 +34,7 @@ test "canonical NaNs are visible inside guest execution and sign operations reta
     #|(assert_return (invoke "constant") (i32.const 0x7fc00001))
     #|(assert_return (invoke "load" (f32.const -nan:0x400001)) (i32.const 0xffc00001))
     #|(assert_return (invoke "vector" (v128.const f64x2 -nan:0x8000000000001 1)) (i64.const 0x7ff8000000000000))
-  let compiler = @wast.JITCompiler(fn(mod_, instance, store) {
+  let compiler = @core_jit.JITCompiler(fn(mod_, instance, store) {
     Ok(prepare_async_jit_context(mod_, instance, store)) catch {
       error => Err("\{error}")
     }

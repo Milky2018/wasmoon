@@ -5,7 +5,7 @@ fn build_resumable_lifecycle_context(
   instance : @runtime.ModuleInstance,
   valid_func_type_indices~ : Bool = true,
   cooperative~ : Bool = false,
-) -> @wast.JITModuleContext raise {
+) -> @core_jit.JITModuleContext raise {
   let (artifact, debug_db) = @wasmoon_jit.compile_module_to_jit(
     mod_,
     debug=false,
@@ -14,13 +14,13 @@ fn build_resumable_lifecycle_context(
   )
   let jm = @jit.JITModule::load_artifact(
     @wasmoon_jit.verify_compiled_jit_artifact(artifact),
-    @wast.build_func_signatures(mod_),
+    @core_jit.build_func_signatures(mod_),
     function_names=@wasmoon_jit.build_jit_function_names(mod_),
     debug_db~,
   )
   assert_true(jm.set_cooperative_scheduling(cooperative))
   jm.configure_native_fiber_stack_size(1024L * 1024L) |> ignore
-  let globals_ptr = @wast.init_jit_globals_from_store(instance, store, jm)
+  let globals_ptr = @core_jit.init_jit_globals_from_store(instance, store, jm)
   let func_type_indices : Array[Int32] = []
   if valid_func_type_indices {
     func_type_indices.append(instance.func_type_indices)

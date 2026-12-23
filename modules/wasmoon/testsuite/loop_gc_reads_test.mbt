@@ -48,7 +48,7 @@ test "loop GC read motion preserves zero-trip nulls traps and alias mutation" {
       $|  (func (export "test") (result i32) \{body})
       #|)
     let result = @testsuite.compare_jit_interp(wat, "test", [])
-    assert_true(@testsuite.compare_result_is_match(result))
+    assert_true(result.matched())
     assert_eq(@testsuite.run_interp_only(wat, "test", []).unwrap(), [
       I32(expected),
     ])
@@ -73,10 +73,7 @@ test "loop length caching keeps first-use null checks and conditional execution"
       $|  local.get $i i32.const 1 i32.add local.set $i
       $|  br $again)) local.get $sum))
     let comparison = @testsuite.compare_jit_interp(wat, "test", [])
-    assert_true(
-      @testsuite.compare_result_is_match(comparison),
-      msg="\{limit}: \{comparison}",
-    )
+    assert_true(comparison.matched(), msg="\{limit}: \{comparison}")
     assert_eq(@testsuite.run_interp_only(wat, "test", []).unwrap(), [
       I32(expected),
     ])
@@ -200,7 +197,7 @@ test "GC array update with a compact header checks both array lengths" {
     if count > src || count > dst {
       assert_true(@testsuite.compare_result_errors_contain(result, "bounds"))
     } else {
-      assert_true(@testsuite.compare_result_is_match(result))
+      assert_true(result.matched())
     }
   }
 }
@@ -232,7 +229,7 @@ test "dynamic GC loops preserve every exit and ordered array update" {
           @testsuite.compare_result_errors_contain(comparison, "bounds"),
         )
       } else {
-        assert_true(@testsuite.compare_result_is_match(comparison))
+        assert_true(comparison.matched())
       }
     }
   }
@@ -261,9 +258,5 @@ test "private reference box SSA carries fresh objects through calls and backedge
   assert_eq(@testsuite.run_interp_only(source, "test", []).unwrap(), [
     I32(566784),
   ])
-  assert_true(
-    @testsuite.compare_result_is_match(
-      @testsuite.compare_jit_interp(source, "test", []),
-    ),
-  )
+  assert_true(@testsuite.compare_jit_interp(source, "test", []).matched())
 }
