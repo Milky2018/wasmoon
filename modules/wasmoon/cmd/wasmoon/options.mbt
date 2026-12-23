@@ -27,8 +27,6 @@ fn resolve_options(
     None if args.flags.get("no-jit") is Some(true) => Interp
     None if command == "run" => Tiered
     None | Some(["eager"]) => Eager
-    Some(["jit"]) =>
-      raise OptionError("--engine jit was renamed to --engine eager")
     Some(["interp"]) => Interp
     Some(["nova"]) => Nova
     Some(["tiered"]) => Tiered

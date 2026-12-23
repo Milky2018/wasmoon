@@ -123,7 +123,10 @@ async fn main {
   let cache = tmp + "/cache"
   let report = tmp + "/cache.json"
   @fs.mkdir(cache)
-  ignore(check(["run", "--engine", "jit", wasm], 2, err_has=["--engine eager"]))
+  ignore(check(
+    ["run", "--engine", "jit", wasm], 2,
+    err_has=["expected --engine tiered, eager, nova or interp"],
+  ))
   for (flags, engine) in [
     ([], "tiered"),
     (["--engine", "tiered"], "tiered"),
@@ -135,7 +138,7 @@ async fn main {
   ] {
     ignore(check(
       ["run", ..flags, "-D", "logging", dir + "references.wat", "--invoke", "indirect",
-       "--", "--engine", "jit"],
+       "--", "--engine", "guest"],
       0, stdout="42\n", err_has=["Engine: " + engine],
     ))
   }

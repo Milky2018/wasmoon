@@ -51,7 +51,6 @@ Options:
 - `--engine tiered` (default) reuses cached JIT code when available.
   Otherwise it starts with [Nova](nova.md) and promotes hot functions and loops.
 - `--engine eager` uses the optimizing compiler up front on a cache miss.
-  Replace the old `--engine jit` spelling with `--engine eager`.
 - `--engine nova` compiles functions on first call without promotion.
 - `--engine interp` runs the interpreter. The equivalent `--no-jit` flag
   conflicts with any explicit `--engine`.
