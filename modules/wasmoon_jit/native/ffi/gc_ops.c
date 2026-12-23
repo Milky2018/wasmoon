@@ -834,6 +834,56 @@ static inline int gc_struct_view_has_prefix(const GcStructViewCache *cached,
     return (cached->shape & mask) == shape;
 }
 
+// Admit and cache a typed non-verifier struct view under the object's actual
+// canonical identity. Returns NULL when TLS resolution, runtime verification,
+// untyped/legacy adapters, or trapping diagnostics require the slow helper.
+static inline void* gc_try_admit_typed_struct_view(jit_runtime_state_t *runtime, GcHeap *heap,
+    int64_t ref, int32_t type_idx, uint64_t shape, int32_t fields) {
+    int32_t target = runtime->callable_local_types &&
+        (uint32_t)type_idx < (uint32_t)runtime->callable_local_type_count
+        ? runtime->callable_local_types[type_idx] : -1;
+    if (target < 0) return NULL;
+    GcStructViewCache *cached = gc_struct_view_entry(heap, ref);
+    if (cached->reference == ref &&
+        gc_struct_view_has_prefix(cached, shape, fields) &&
+        (cached->identity == target ||
+         callable_subtype_registered(runtime, cached->identity, type_idx))) {
+        return cached->payload;
+    }
+    int32_t gc_ref = gc_heap_ref_id(heap, ref);
+    GcHeader *header = gc_access_object_header(heap, gc_ref);
+    if (!header || header->kind != GC_KIND_STRUCT ||
+        (uint32_t)header->reserved < (uint32_t)fields) {
+        return NULL;
+    }
+    int32_t identity = (int32_t)(header->reserved >> 32) - 1;
+    int32_t actual = gc_heap_runtime_type(heap, gc_ref);
+    GcTypeLayout *layout = gc_object_layout(heap, header);
+    uint64_t mask = fields == 16 ? UINT64_MAX : (UINT64_C(1) << (fields * 4)) - 1;
+    if (identity < 0 || actual != identity || !layout ||
+        layout->kind != GC_KIND_STRUCT || layout->count < fields ||
+        (layout->prefix_shape & mask) != shape ||
+        (identity != target &&
+         !callable_subtype_registered(runtime, actual, type_idx))) {
+        return NULL;
+    }
+    void *view = (void *)(uintptr_t)(header + 1);
+    int32_t prefix = layout->count < 16 ? layout->count : 16;
+    if ((uint32_t)prefix > (uint32_t)header->reserved) {
+        prefix = (int32_t)(uint32_t)header->reserved;
+    }
+    uint64_t prefix_mask =
+        prefix == 16 ? UINT64_MAX : (UINT64_C(1) << (prefix * 4)) - 1;
+    *cached = (GcStructViewCache){
+        ref,
+        identity,
+        prefix,
+        layout->prefix_shape & prefix_mask,
+        view,
+    };
+    return view;
+}
+
 // Physical admission belongs to the actual object and heap epoch. Nominal
 // admission belongs to the current requested type and Store registry.
 #if defined(_MSC_VER)
@@ -844,9 +894,8 @@ __attribute__((noinline))
 static void* WASMOON_GUEST_ABI gc_struct_data_slow(jit_context_t *ctx, int64_t ref, int32_t type_idx,
     uint64_t shape, int32_t fields, GcHeap *resolved_heap) {
     if (!ref) { jit_trap_result(WASMOON_TRAP_NULL_REFERENCE); return NULL; }
-    // The explicit-context entry already located the heap and rejected its
-    // exact key. Prefix and subtype admission belong to this complete path.
-    // TLS/verification entries also resolve the heap here.
+    // Handle TLS/verification context resolution, legacy untyped objects,
+    // runtime-type replacements, and all trapping failure paths.
     GcHeap *heap = resolved_heap;
     if (!heap) {
         ctx = resolve_ctx(ctx);
@@ -855,14 +904,14 @@ static void* WASMOON_GUEST_ABI gc_struct_data_slow(jit_context_t *ctx, int64_t r
     if (!heap || !gc_heap_ref_id(heap, ref) || fields < 0 || fields > 16) {
         jit_trap_result(WASMOON_TRAP_UNREACHABLE); return NULL;
     }
+    if (ctx && gc_verify_env_cached == 0) {
+        void *admitted = gc_try_admit_typed_struct_view(
+            ctx_runtime(ctx), heap, ref, type_idx, shape, fields);
+        if (admitted) return admitted;
+    }
     int32_t target = ctx && ctx_runtime(ctx)->callable_local_types && type_idx >= 0 &&
         type_idx < ctx_runtime(ctx)->callable_local_type_count
         ? ctx_runtime(ctx)->callable_local_types[type_idx] : -1;
-    GcStructViewCache *cached = gc_struct_view_entry(heap, ref);
-    if (gc_verify_env_cached == 0 && target >= 0 &&
-        cached->reference == ref && gc_struct_view_has_prefix(cached, shape, fields) &&
-        (cached->identity == target ||
-         callable_subtype_registered(ctx_runtime(ctx), cached->identity, type_idx))) return cached->payload;
     GcHeader *header = gc_access_object_header(heap, gc_heap_ref_id(heap, ref));
     if (!header || header->kind != GC_KIND_STRUCT || (uint32_t)header->reserved < (uint32_t)fields) {
         jit_trap_result(WASMOON_TRAP_UNREACHABLE); return NULL;
@@ -888,39 +937,21 @@ static void* WASMOON_GUEST_ABI gc_struct_data_slow(jit_context_t *ctx, int64_t r
     // select the explicit legacy slot adapter and verification write fallback.
     uintptr_t flags = layout ? 0 : 1;
     if (!layout || gc_verify_env_cached != 0) flags |= 2;
-    void *view = (void *)((uintptr_t)(header + 1) | flags);
-    // Cache physical admission under the actual identity. A subtype hit must
-    // still consult the current registry, so replacing or clearing its parent
-    // relation cannot preserve a previous nominal admission.
-    if (identity >= 0 && actual == identity && layout && gc_verify_env_cached == 0) {
-        int32_t prefix = layout->count < 16 ? layout->count : 16;
-        if ((uint32_t)prefix > (uint32_t)header->reserved) prefix = (int32_t)(uint32_t)header->reserved;
-        uint64_t prefix_mask = prefix == 16 ? UINT64_MAX : (UINT64_C(1) << (prefix * 4)) - 1;
-        *cached = (GcStructViewCache){ref, identity, prefix, layout->prefix_shape & prefix_mask, view};
-    }
-    return view;
+    return (void *)((uintptr_t)(header + 1) | flags);
 }
 
-// Keep exact-key equality in the common leaf. Prefix masks and current subtype
-// walks belong to the complete path, which accepts the already located heap.
-// A hit has admitted the live reference, nominal type and complete field span;
-// malformed keys cannot match. TLS, verification and legacy contexts retain
-// their fallback. The leaf needs neither a call frame nor a subtype loop.
+// Serve exact and registered-subtype cache hits and warm typed misses directly
+// on the explicit-context entry. TLS lookup, runtime verification, legacy slot
+// objects, and trap reporting fall back to `gc_struct_data_slow`.
 void* WASMOON_GUEST_ABI gc_struct_data_impl(jit_context_t *ctx, int64_t ref, int32_t type_idx,
     uint64_t shape, int32_t fields) {
     GcHeap *heap = NULL;
-    if (ctx && ref && gc_verify_env_cached == 0) {
+    if (ctx && ref && gc_verify_env_cached == 0 && (uint32_t)fields <= 16u) {
         heap = (GcHeap *)ctx_gc_heap(ctx);
         if (heap) {
-            GcStructViewCache *cached = gc_struct_view_entry(heap, ref);
-            if (cached->reference == ref && cached->shape == shape && cached->fields == fields) {
-                jit_runtime_state_t *runtime = ctx_runtime(ctx);
-                if (runtime->callable_local_types && type_idx >= 0 &&
-                    type_idx < runtime->callable_local_type_count) {
-                    int32_t target = runtime->callable_local_types[type_idx];
-                    if (target >= 0 && cached->identity == target) return cached->payload;
-                }
-            }
+            void *admitted = gc_try_admit_typed_struct_view(
+                ctx_runtime(ctx), heap, ref, type_idx, shape, fields);
+            if (admitted) return admitted;
         }
     }
     return gc_struct_data_slow(ctx, ref, type_idx, shape, fields, heap);

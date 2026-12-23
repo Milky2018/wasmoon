@@ -43,6 +43,50 @@ fn heap_cast_guard(
 }
 
 ///|
+/// Decode a canonical 1-based GC reference word into its identity-page slot
+/// address after validating tag bits, object bounds, and page presence.
+fn decode_canonical_identity_slot(
+  context : @milkir_native.InstructionContext,
+  heap : @lowering.Value,
+  heap_layout : InlineHeapLayout,
+  pages_offset : Int32,
+  word : @lowering.Value,
+  slow : @lowering.Block,
+) -> @lowering.Value {
+  let disallowed = context.emit(
+      IntBinaryImmediate(And, 0xFFFFFFFF00000001UL),
+      [word],
+      [I64],
+    )[0]
+  view_guard_immediate(context, Equal, disallowed, 0UL, slow)
+  let low = context.emit(Convert(I32WrapI64), [word], [I32])[0]
+  let ref_ = context.emit(IntShiftImmediate(UnsignedShiftRight, 1), [low], [I32])[0]
+  let ordinal = context.emit(IntBinaryImmediate(Sub, 1UL), [ref_], [I32])[0]
+  let objects = heap_load(context, heap, heap_layout.object_count, I32)
+  heap_cast_guard(context, UnsignedLessThan, ordinal, objects, slow)
+  let pages = heap_load(context, heap, pages_offset, Ptr64)
+  view_guard_nonzero(context, pages, slow)
+  let page_index = context.emit(
+      IntShiftImmediate(UnsignedShiftRight, heap_layout.identity_page_bits),
+      [ordinal],
+      [I32],
+    )[0]
+  let slot = context.emit(
+      IntBinaryImmediate(And, (1UL << heap_layout.identity_page_bits) - 1UL),
+      [ordinal],
+      [I32],
+    )[0]
+  let page = heap_load(
+    context,
+    heap_index(context, pages, page_index, 3),
+    0,
+    Ptr64,
+  )
+  view_guard_nonzero(context, page, slow)
+  heap_index(context, page, slot, 2)
+}
+
+///|
 /// Read the authoritative canonical type from the current heap identity page.
 /// No object payload or address survives this instruction. Noncanonical
 /// references, invalid bounds, nonexact matches and legacy bindings retain
@@ -67,45 +111,11 @@ fn inline_exact_heap_cast(
       context.environment(),
       [Ptr64],
     )[0]
-  let disallowed = context.emit(
-      IntBinaryImmediate(And, 0xFFFFFFFF00000001UL),
-      [bits],
-      [I64],
-    )[0]
-  view_guard_immediate(context, Equal, disallowed, 0UL, slow)
-  let bits = context.emit(Convert(I32WrapI64), [bits], [I32])[0]
-  let ref_ = context.emit(IntShiftImmediate(UnsignedShiftRight, 1), [bits], [
-      I32,
-    ])[0]
-  let ordinal = context.emit(IntBinaryImmediate(Sub, 1UL), [ref_], [I32])[0]
   view_guard_nonzero(context, heap, slow)
-  let objects = heap_load(context, heap, heap_layout.object_count, I32)
-  heap_cast_guard(context, UnsignedLessThan, ordinal, objects, slow)
-  let pages = heap_load(context, heap, pages_offset, Ptr64)
-  view_guard_nonzero(context, pages, slow)
-  let page_index = context.emit(
-      IntShiftImmediate(UnsignedShiftRight, heap_layout.identity_page_bits),
-      [ordinal],
-      [I32],
-    )[0]
-  let slot = context.emit(
-      IntBinaryImmediate(And, (1UL << heap_layout.identity_page_bits) - 1UL),
-      [ordinal],
-      [I32],
-    )[0]
-  let page = heap_load(
-    context,
-    heap_index(context, pages, page_index, 3),
-    0,
-    Ptr64,
+  let slot_ptr = decode_canonical_identity_slot(
+    context, heap, heap_layout, pages_offset, bits, slow,
   )
-  view_guard_nonzero(context, page, slow)
-  let actual = heap_load(
-    context,
-    heap_index(context, page, slot, 2),
-    heap_layout.page_types,
-    I32,
-  )
+  let actual = heap_load(context, slot_ptr, heap_layout.page_types, I32)
   let vmctx = context.environment()[0]
   let registry = heap_load(context, vmctx, view_layout.registry_offset, Ptr64)
   view_guard_nonzero(context, registry, slow)

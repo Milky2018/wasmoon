@@ -51,15 +51,15 @@ fn inline_projection_sites(
   }
   let cfg = @milkir.CFG::build(function)
   let loops = cfg.find_loops()
-  // Small acyclic accessors can be called repeatedly by an outer loop. Bound
-  // their expansion independently of local loop detection and allocator work.
-  let small_accessor = function.blocks.length() <= 12 &&
-    candidates.length() <= 3 &&
+  // Small acyclic accessors (including recursive tree/closure evaluators) can
+  // be called repeatedly. Bound their expansion independently of loop detection.
+  let small_accessor = function.blocks.length() <= 16 &&
+    candidates.length() <= 8 &&
     loops.is_empty() &&
     function.blocks.fold(init=0, fn(total, block) {
       total + block.instruction_count()
     }) <=
-    64
+    96
   let mut reserved_struct = None
   let mut smallest_loop = function.blocks.length() + 1
   for (block, id, reference_read) in candidates {

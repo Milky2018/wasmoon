@@ -22,6 +22,7 @@ struct Environment {
   array_views : ArrayViewLayout?
   mut array_projection_budget : Int32
   mut projection_budget : Int32
+  mut call_ref_budget : Int32
   projection_sites : InlineProjectionSites?
   poll_budget_offset : Int32?
   prepared_arrays : Bool
@@ -68,6 +69,7 @@ pub fn Environment::Environment(
     poll_budget_offset,
     prepared_arrays: gc_heap_field is Some(_),
     projection_budget: 8,
+    call_ref_budget: 8,
     projection_sites: None,
     expand_structs: true,
     inline_heap,
@@ -176,22 +178,7 @@ fn untag_callable_reference(
 ) -> @lowering.Value {
   let address = context.emit(GcRefAddress, [reference], [Ptr64])[0]
   let bits = context.emit(Convert(Bitcast(Ptr64, I64)), [address], [I64])[0]
-  context.emit_call_without_roots(
-    NativeCall(
-      External((environment.runtime_symbol)(FuncRefCallTarget)),
-      Signature([Ptr64, I64], [Ptr64]),
-      Platform,
-      CallBehavior(
-        Read,
-        may_trap=true,
-        may_unwind=false,
-        gc_safepoint=false,
-        cancellation_safepoint=false,
-      ),
-    ),
-    [context.environment()[0], bits],
-    [Ptr64],
-  )[0]
+  emit_funcref_call_target(context, environment, bits)
 }
 
 ///|
@@ -206,9 +193,14 @@ fn indirect_reference_call_contract(
   for index in 1..<source_types.length() {
     parameter_types.push(source_types[index])
   }
-  let operands : Array[@lowering.Value] = [
-    untag_callable_reference(context, source_operands[0], environment),
-  ]
+  let target = if environment.indirect_targets is Some(layout) &&
+    environment.call_ref_budget > 0 {
+    environment.call_ref_budget -= 1
+    inline_callable_target(context, environment, layout, source_operands[0])
+  } else {
+    untag_callable_reference(context, source_operands[0], environment)
+  }
+  let operands : Array[@lowering.Value] = [target]
   operands.append(context.environment())
   for index in 1..<source_operands.length() {
     operands.push(source_operands[index])
@@ -336,8 +328,11 @@ fn lower_indirect_call(
     source_index
   }
   let function_pointer = match environment.indirect_targets {
-    Some(layout) if table_index == 0 =>
-      exact_table_target(context, environment, layout, index, type_index)
+    Some({ table0: Some((table_base, table_size)), .. } as layout) if table_index ==
+      0 =>
+      exact_table_target(
+        context, environment, layout, table_base, table_size, index, type_index,
+      )
     _ =>
       resolve_table_target(context, environment, index, type_index, table_index)
   }
@@ -1975,6 +1970,14 @@ pub fn lower_to_sink(
   } else {
     environment
   }
+  let environment = {
+    ..environment,
+    call_ref_budget: if function.blocks.length() <= 64 {
+      8
+    } else {
+      0
+    },
+  }
   fn validate(view : @milkir.ExtensionInstView) -> String? {
     if !cached_polls.is_empty() && decode_cached_poll(view.op) is Some(poll) {
       if (match poll {
@@ -2068,7 +2071,29 @@ pub fn lower_to_sink(
     prefer_scoped_root_site=op => {
       decode_cached_poll(op) is Some(Step(_)) ||
       @wasm_milkir.decode(op) is Some(SafepointPoll) ||
-      (op.effects is Some(effects) && !effects.invalidates_addresses)
+      (op.effects is Some(effects) && !effects.invalidates_addresses) ||
+      (
+        environment.gc_heap_field is Some(_) &&
+        (
+          (
+            @wasm_milkir.decode(op)
+            is Some(StructNew(type_) | StructNewDefault(type_)) &&
+            (
+              environment.direct_struct_allocations ||
+              environment.expand_structs
+            ) &&
+            struct_allocation_layout(validation_context, type_) is Some(_)
+          ) ||
+          (
+            @wasm_milkir.decode(op) is Some(ArrayNew(_) | ArrayNewDefault(_)) &&
+            environment.prepared_arrays
+          )
+        )
+      )
+    },
+    single_scoped_root_call_extension=op => {
+      @wasm_milkir.decode(op)
+      is Some(WasmCall(_) | WasmCallIndirect(_, _) | CallRef(_))
     },
     on_event~,
   )

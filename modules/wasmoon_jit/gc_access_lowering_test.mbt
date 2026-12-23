@@ -227,6 +227,16 @@ test "struct read layout offsets fold without losing write fallbacks" {
               { storage: Value(I64), mutable_: true, defaultable: true, },
             ]),
           )
+        2 =>
+          Some(
+            Struct([
+              { storage: Value(I32), mutable_: true, defaultable: true, },
+              { storage: Packed16, mutable_: true, defaultable: true, },
+              { storage: Packed8, mutable_: true, defaultable: true, },
+              { storage: Packed8, mutable_: true, defaultable: true, },
+              { storage: Value(I64), mutable_: true, defaultable: true, },
+            ]),
+          )
         _ => None
       }
     },
@@ -242,7 +252,8 @@ test "struct read layout offsets fold without losing write fallbacks" {
         (0, 0, false),
         (0, 1, false),
         (0, 2, false),
-        (1, 2, true),
+        (1, 2, false),
+        (2, 4, true),
       ] {
       for write in [false, true] {
         let b = @milkir.FunctionBuilder("equal_field_offsets")

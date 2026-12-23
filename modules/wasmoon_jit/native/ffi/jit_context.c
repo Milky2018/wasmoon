@@ -1158,7 +1158,8 @@ MOONBIT_FFI_EXPORT moonbit_bytes_t wasmoon_codegen_layout(void) {
         sizeof(GcStructViewCache),
         sizeof(wasmoon_gc_function_frame_t), offsetof(wasmoon_gc_function_frame_t, prev),
         offsetof(wasmoon_gc_function_frame_t, roots), offsetof(wasmoon_gc_function_frame_t, mask),
-        offsetof(wasmoon_gc_function_frame_t, slot_count), offsetof(wasmoon_gc_function_frame_t, reserved)
+        offsetof(wasmoon_gc_function_frame_t, slot_count), offsetof(wasmoon_gc_function_frame_t, reserved),
+        sizeof(GcHeader), offsetof(GcHeader, kind), offsetof(GcHeader, reserved), GC_KIND_STRUCT
     };
     size_t prefix = sizeof(native_layout_fields) + sizeof(poll_layout_fields);
     moonbit_bytes_t bytes = moonbit_make_bytes((int32_t)(prefix + sizeof(inline_layout)), 0);

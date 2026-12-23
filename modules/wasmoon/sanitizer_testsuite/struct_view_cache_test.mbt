@@ -335,3 +335,179 @@ test "offset struct projections follow heap and type rebinding" {
   assert_true(original.verify())
   assert_true(replacement.verify())
 }
+
+///|
+test "tableless closure call_ref subtype views and scoped constructor roots verify across collections" {
+  let module_ = @wat.parse(
+    (
+      #|(module
+      #|  (type $tree (sub (struct (field i32))))
+      #|  (type $leaf (sub final $tree (struct (field i32) (field i32))))
+      #|  (type $node (sub final $tree (struct (field i32) (field (ref $tree)) (field (ref $tree)))))
+      #|  (rec
+      #|    (type $apply_fn (func (param (ref $closure) i32) (result i32)))
+      #|    (type $closure (sub (struct (field (ref null $apply_fn)))))
+      #|  )
+      #|  (type $adder (sub final $closure (struct (field (ref null $apply_fn)) (field i32))))
+      #|  (type $wide_leaf (sub final $tree (struct
+      #|    (field i32) (field i32) (field i32) (field i32)
+      #|    (field i32) (field i32) (field i32) (field i32)
+      #|    (field i32) (field i32) (field i32) (field i32)
+      #|    (field i32) (field i32) (field i32) (field i32)
+      #|    (field i32))))
+      #|  (elem declare func $add_bias)
+      #|  (func $add_bias (type $apply_fn) (param $env (ref $closure)) (param $x i32) (result i32)
+      #|    local.get $env
+      #|    ref.cast (ref $adder)
+      #|    struct.get $adder 1
+      #|    local.get $x
+      #|    i32.add)
+      #|  (func $wide_tag (param $t (ref $tree)) (result i32)
+      #|    local.get $t
+      #|    struct.get $tree 0)
+      #|  (func $build (param $depth i32) (param $seed i32) (result (ref $tree))
+      #|    local.get $depth
+      #|    i32.const 0
+      #|    i32.le_s
+      #|    if (result (ref $tree))
+      #|      i32.const 0
+      #|      local.get $seed
+      #|      struct.new $leaf
+      #|    else
+      #|      i32.const 1
+      #|      local.get $depth
+      #|      i32.const 1
+      #|      i32.sub
+      #|      local.get $seed
+      #|      i32.const 1
+      #|      i32.add
+      #|      call $build
+      #|      local.get $depth
+      #|      i32.const 1
+      #|      i32.sub
+      #|      local.get $seed
+      #|      i32.const 2
+      #|      i32.add
+      #|      call $build
+      #|      struct.new $node
+      #|    end)
+      #|  (func $eval (param $t (ref $tree)) (param $f (ref $closure)) (result i32)
+      #|    (local $leaf_ref (ref $leaf))
+      #|    (local $node_ref (ref $node))
+      #|    local.get $t
+      #|    struct.get $tree 0
+      #|    i32.eqz
+      #|    if (result i32)
+      #|      local.get $t
+      #|      ref.cast (ref $leaf)
+      #|      local.tee $leaf_ref
+      #|      drop
+      #|      local.get $f
+      #|      local.get $leaf_ref
+      #|      struct.get $leaf 1
+      #|      local.get $f
+      #|      struct.get $closure 0
+      #|      call_ref $apply_fn
+      #|    else
+      #|      local.get $t
+      #|      ref.cast (ref $node)
+      #|      local.tee $node_ref
+      #|      struct.get $node 1
+      #|      local.get $f
+      #|      call $eval
+      #|      local.get $node_ref
+      #|      struct.get $node 2
+      #|      local.get $f
+      #|      call $eval
+      #|      i32.add
+      #|    end)
+      #|  (func (export "run") (param $rounds i32) (param $use_null i32) (result i32)
+      #|    (local $i i32)
+      #|    (local $acc i32)
+      #|    (local $fn_ref (ref null $apply_fn))
+      #|    local.get $use_null
+      #|    if (result (ref null $apply_fn))
+      #|      ref.null $apply_fn
+      #|    else
+      #|      ref.func $add_bias
+      #|    end
+      #|    local.set $fn_ref
+      #|    i32.const 7
+      #|    i32.const 0
+      #|    i32.const 0
+      #|    i32.const 0
+      #|    i32.const 0
+      #|    i32.const 0
+      #|    i32.const 0
+      #|    i32.const 0
+      #|    i32.const 0
+      #|    i32.const 0
+      #|    i32.const 0
+      #|    i32.const 0
+      #|    i32.const 0
+      #|    i32.const 0
+      #|    i32.const 0
+      #|    i32.const 0
+      #|    i32.const 99
+      #|    struct.new $wide_leaf
+      #|    call $wide_tag
+      #|    local.set $acc
+      #|    block $done
+      #|      loop $again
+      #|        local.get $i
+      #|        local.get $rounds
+      #|        i32.ge_s
+      #|        br_if $done
+      #|        i32.const 6
+      #|        local.get $i
+      #|        call $build
+      #|        local.get $fn_ref
+      #|        i32.const 5
+      #|        struct.new $adder
+      #|        call $eval
+      #|        local.get $acc
+      #|        i32.add
+      #|        local.set $acc
+      #|        local.get $i
+      #|        i32.const 1
+      #|        i32.add
+      #|        local.set $i
+      #|        br $again
+      #|      end
+      #|    end
+      #|    local.get $acc))
+    ),
+  )
+  @validator.validate_module(module_)
+  let store = @runtime.Store::with_c_heap()
+  defer store.close()
+  let instance = @executor.instantiate_module_with_imports(
+    store,
+    module_,
+    Imports(store),
+  )
+  let context = build_gc_root_context(module_, instance, store)
+  defer context.close()
+  let heap = store.native_heap().unwrap()
+  let interp_sum = @executor.call_exported_func(store, instance, "run", [
+    I32(8),
+    I32(0),
+  ])
+  assert_eq(interp_sum, [I32(8967)])
+  set_allocation_budget(heap.get_ptr(), 512L)
+  let collections_before = heap.get_total_collections()
+  let sum = context.call_core_func(store, instance, 4, [I32(8), I32(0)])
+  assert_eq(sum, interp_sum)
+  inspect(heap.get_total_collections() > collections_before, content="true")
+  inspect(heap.verify(), content="true")
+  let run = context.jit_module.get_func(4).unwrap()
+  let trapped = try {
+    context.jit_module.call_with_context(run, [1L, 1L]) |> ignore
+    "no trap"
+  } catch {
+    JITTrap(_, message) => message
+    error => fail(error.to_string())
+  }
+  inspect(trapped.contains("null"), content="true")
+  inspect(heap.verify(), content="true")
+}
