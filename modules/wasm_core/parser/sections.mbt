@@ -435,16 +435,16 @@ fn parse_module_impl(
 /// byte ranges (`[offset_0, len_0, offset_1, len_1, ...]`), `"name"` custom
 /// section slices, and retained `ParseLimits` / work admission budget for
 /// on-demand decoding.
-pub struct ModuleSkeleton {
-  priv module_ : @types.Module
-  priv types_snapshot : Array[@types.SubType]
-  priv bytes : Bytes
-  priv code_ranges : FixedArray[Int32]
-  priv has_data_count : Bool
-  priv name_ranges : Array[(Int32, Int32)]
-  priv remaining_work : Ref[Int64]
-  priv max_depth : Int32
-  priv admit_work : ((Int64) -> Bool)?
+struct ModuleSkeleton {
+  module_ : @types.Module
+  types_snapshot : Array[@types.SubType]
+  bytes : Bytes
+  code_ranges : FixedArray[Int32]
+  has_data_count : Bool
+  name_ranges : Array[(Int32, Int32)]
+  remaining_work : Ref[Int64]
+  max_depth : Int32
+  admit_work : ((Int64) -> Bool)?
 }
 
 ///|

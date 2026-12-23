@@ -1,9 +1,9 @@
 ///|
 /// Pre-validated and optionally JIT-compiled HTTP 0.3 service pipeline.
-pub struct PreparedHttpService {
-  priv component : @component_validator.ValidatedComponent
-  priv middleware : Array[@component_validator.ValidatedComponent]
-  priv prepared_code : @component_native.NativeComponentCode?
+struct PreparedHttpService {
+  component : @component_validator.ValidatedComponent
+  middleware : Array[@component_validator.ValidatedComponent]
+  prepared_code : @component_native.NativeComponentCode?
 }
 
 ///|
