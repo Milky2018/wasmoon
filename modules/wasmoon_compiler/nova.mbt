@@ -1,14 +1,14 @@
 ///|
 /// Share the module snapshot across compilations. Build the optimizing
 /// frontend only when the first function is promoted.
-pub struct NovaCompiler {
-  priv context : @nova.Context
-  priv imports : Array[@artifact.ImportIdentity]
-  priv manifest : @artifact.CompatibilityManifest
-  priv has_source : Bool
-  priv sources : Array[Array[@types.InstructionSource]]
-  priv osr : Map[(Int32, Int32), @types.FuncType]
-  priv mut frontend : (
+struct NovaCompiler {
+  context : @nova.Context
+  imports : Array[@artifact.ImportIdentity]
+  manifest : @artifact.CompatibilityManifest
+  has_source : Bool
+  sources : Array[Array[@types.InstructionSource]]
+  osr : Map[(Int32, Int32), @types.FuncType]
+  mut frontend : (
     @wasm_frontend.TranslationContext,
     @wasm_milkir.WasmValidationContext,
     InlineLeaves,

@@ -1,4 +1,4 @@
-// Generated using `moon info`, DON'T EDIT IT
+// Generated file, DON'T EDIT IT
 package "Milky2018/wasm_core/parser"
 
 import {
@@ -21,9 +21,7 @@ pub fn ParserError::to_string(Self) -> String
 pub impl Show for ParserError
 
 // Types and methods
-pub struct ModuleSkeleton {
-  // private fields
-}
+type ModuleSkeleton
 pub fn ModuleSkeleton::bytes(Self) -> Bytes
 pub fn ModuleSkeleton::declarations(Self) -> @types.Module
 pub fn ModuleSkeleton::decode_all_bodies_with_sources(Self, limits? : ParseLimits, admit_work? : (Int64) -> Bool) -> (@types.Module, Array[Array[@types.InstructionSource]]) raise ParserError

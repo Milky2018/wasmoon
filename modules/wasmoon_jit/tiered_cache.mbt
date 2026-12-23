@@ -38,13 +38,13 @@ pub fn TieredCaches::values(self : TieredCaches) -> Iter[TieredCache] {
 ///|
 /// Aliases share the unlinked image and dirty flag within one command.
 /// Binding each entry still uses the requesting instance's compiler.
-pub struct TieredCache {
-  priv compiler : @compiler.NovaCompiler
-  priv path : String
-  priv manifest : @artifact.CompatibilityManifest
-  priv bodies : Map[Int32, @artifact.FunctionCode]
-  priv imports : Map[Int32, @artifact.ImportIdentity]
-  priv dirty : Ref[Bool]
+struct TieredCache {
+  compiler : @compiler.NovaCompiler
+  path : String
+  manifest : @artifact.CompatibilityManifest
+  bodies : Map[Int32, @artifact.FunctionCode]
+  imports : Map[Int32, @artifact.ImportIdentity]
+  dirty : Ref[Bool]
 }
 
 ///|

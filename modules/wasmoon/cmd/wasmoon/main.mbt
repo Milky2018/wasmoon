@@ -3,7 +3,7 @@
 /// by `scripts/cli_behavior_test.mbtx`. MoonBit gives the program no way
 /// to read its own module manifest, so the manifest stays the single source
 /// of truth and the test is what keeps this copy from drifting.
-const WASMOON_VERSION : String = "0.25.0"
+const WASMOON_VERSION : String = "0.26.0"
 
 ///|
 extern "c" fn apply_priority() -> Int32 = "wasmoon_cli_apply_priority"
