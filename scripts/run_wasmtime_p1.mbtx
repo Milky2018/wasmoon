@@ -317,10 +317,7 @@ async fn run_case(
   if mode == "wasmtime" {
     args.push(wasm)
   } else {
-    if mode == "interp" {
-      args.push("--no-jit")
-    }
-    args.push("--")
+    args.append(["--engine", mode, "--"])
   }
   if name == "p1_cli_much_stdout" {
     args.append(["hello, world!", "10000"])
@@ -390,7 +387,7 @@ async fn main {
     fail("invalid profile")
   }
   let mode = args.values["mode"][0]
-  guard ["both", "interp", "jit", "wasmtime"].contains(mode) else {
+  guard ["both", "interp", "tiered", "eager", "wasmtime"].contains(mode) else {
     fail("invalid mode")
   }
   let filter = args.values["filter"][0]
@@ -487,7 +484,7 @@ async fn main {
     println("Results: " + dir)
   }
   for name in names {
-    for m in (if mode == "both" { ["interp", "jit"] } else { [mode] }) {
+    for m in (if mode == "both" { ["interp", "tiered"] } else { [mode] }) {
       for
         pending in (if name == "p1_poll_oneoff_stdio" {
           [false, true]

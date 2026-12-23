@@ -101,7 +101,7 @@ async fn main {
     )
     let mut all_passed = true
     let rows : Array[Json] = []
-    for engine in ["jit", "interp"] {
+    for engine in ["tiered", "eager", "interp"] {
       let dir = tmp + "/" + engine
       @fs.mkdir(dir)
       let result = @async.with_timeout(30000, () => {

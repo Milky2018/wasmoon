@@ -109,7 +109,7 @@ pub(all) struct RunOptions {
 ///|
 pub(all) enum Engine {
   Interp
-  Jit
+  Eager
   Nova
   Tiered
 }
@@ -146,8 +146,14 @@ pub async fn run_with_options(
   @logger.debug("Loading module: \{wasm_path}")
   let use_jit = !(engine is Interp)
   let use_nova = engine is (Nova | Tiered)
-  let jit_status = if use_jit { "enabled" } else { "disabled" }
-  @logger.debug("JIT: \{jit_status}")
+  @logger.debug(
+    match engine {
+      Interp => "Engine: interp"
+      Nova => "Engine: nova"
+      Tiered => "Engine: tiered"
+      Eager => "Engine: eager"
+    },
+  )
   let wasi = @options.parse_wasi(
     wasi_options,
     grants=!dirs.is_empty() || !readonly_dirs.is_empty() || !envs.is_empty(),
@@ -448,9 +454,9 @@ pub async fn run_with_options(
         return 1
       }
     }
-    if engine is Jit {
+    if engine is Eager {
       match
-        compile_preload(
+        compile_eager_preload(
           input.module_,
           input.validated,
           preload_instance,
@@ -518,16 +524,16 @@ pub async fn run_with_options(
           }
         }
       }
-      Jit => {
+      Eager => {
         if !check_jit_import_support(mod_, instance, store) {
           @logger.error(
-            "JIT mode is not supported for this module (unsupported imports). " +
+            "Eager mode is not supported for this module (unsupported imports). " +
             "Please re-run with --engine interp.",
           )
           return 1
         }
 
-        run_with_jit(
+        run_eager(
           mod_,
           validated,
           instance,
@@ -728,8 +734,8 @@ priv struct RunExploration {
 }
 
 ///|
-/// Run a function using JIT compilation
-async fn run_with_jit(
+/// Compile the module eagerly and invoke its entry point.
+async fn run_eager(
   mod_ : @types.Module,
   validated : @validator.ValidatedModule,
   instance : @runtime.ModuleInstance,

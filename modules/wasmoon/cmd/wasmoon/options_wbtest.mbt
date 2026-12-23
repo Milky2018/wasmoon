@@ -10,7 +10,8 @@ fn switches_for(argv : Array[String]) -> Map[String, Bool] raise {
 ///|
 test "grouped options accept repeated groups and reject conflicts" {
   let flags = switches_for([
-    "run", "-D", "debug-info,logging", "--debug", "dump-on-trap", "m.wat", "--formbt",
+    "run", "--engine", "eager", "-D", "debug-info,logging", "--debug", "dump-on-trap",
+    "m.wat", "--formbt",
   ])
   for key in ["debug-info", "logging", "dump-on-trap", "formbt"] {
     assert_eq(flags.get(key), Some(true))
@@ -20,6 +21,10 @@ test "grouped options accept repeated groups and reject conflicts" {
   for
     bad in [
       ["--no-jit", "-D", "debug-info"],
+      ["--engine", "other"],
+      ["--engine", "eager", "--no-jit"],
+      ["--engine", "tiered", "-D", "dump-on-trap"],
+      ["--engine", "interp", "--explore-output", "report.html"],
       ["-D", "logging,"],
       ["-D", "logging=0"],
       ["-D", "logging", "-D", "logging=n"],

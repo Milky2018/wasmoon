@@ -126,7 +126,7 @@ lldb -- ./wasmoon test path/to/test.wast
 
 ### Exploring Compilation Stages
 
-`explore` and `run --explore-output FILE` use the same validated JIT
+`explore` and `run --engine eager --explore-output FILE` use the same validated JIT
 compiler. The latter captures a live compilation even when a matching cache
 entry exists. For offline inspection use `explore --entry EXPORT` with the
 same host and `--formbt` setting. See the [CLI options](cli.md#explore-compilation)

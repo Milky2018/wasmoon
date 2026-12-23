@@ -36,10 +36,8 @@ int wmain(int argc, wchar_t **argv) {
   if (!wcscmp(argv[1], L"guest")) {
     assert(argc == 4);
     remove_process_privilege();
-    const wchar_t *args[] = {
-        L"wasmoon", L"run",  L"../symlink.wasm",
-        L"--dir",   L".::.", !wcscmp(argv[3], L"interp") ? L"--no-jit" : NULL,
-        NULL};
+    const wchar_t *args[] = {L"wasmoon", L"run", L"--engine", argv[3],
+                             L"../symlink.wasm", L"--dir", L".::.", NULL};
     return (int)_wspawnv(_P_WAIT, argv[2], args);
   }
   if (!wcscmp(argv[1], L"probe")) {

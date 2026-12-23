@@ -159,10 +159,12 @@ $ moonx Milky2018/wasmoon/cmd/wasmoon run examples/hello_wasi.wat --dir . --env 
 Hello, WASI!
 ```
 
-Native Core `run` defaults to `--engine jit`. Use `--engine interp` for the
-interpreter, `--engine nova` for the experimental [Nova compiler](https://github.com/Milky2018/wasmoon/blob/main/docs/nova.md)
-alone, or `--engine tiered` for automatic promotion to the optimizing JIT.
-Experimental stack switching requires Tiered or JIT. Strict Nova reports
+Native Core `run` defaults to `--engine tiered`. It reuses cached code or
+starts with [Nova](https://github.com/Milky2018/wasmoon/blob/main/docs/nova.md)
+and promotes hot functions and loops to the optimizing JIT. Use
+`--engine eager` for the previous default, `--engine nova` for baseline
+compilation alone, or `--engine interp` for the interpreter.
+Experimental stack switching requires Tiered or Eager. Strict Nova reports
 the first reachable stack-switching instruction on demand.
 
 Use `wasmoon run --apply-priority program.wasm` to request higher scheduling
@@ -185,7 +187,7 @@ slot is constant and the local target has the exact expected type. Each
 profile applies its usual inlining policy to the resulting direct calls.
 
 For MoonBit modules built with `--target wasm` (linear memory) or
-`--target wasm-gc`, try `wasmoon run --formbt program.wasm`. On linear-memory
+`--target wasm-gc`, try `wasmoon run --engine eager --formbt program.wasm`. On linear-memory
 modules, the profile inlines small range checks
 in loops, preserving trap behavior. It doubles the
 usual budget for those calls. Loops of up to eight basic blocks keep priority.
@@ -243,7 +245,7 @@ wasmoon test --help
 wasmoon explore examples/add.wat
 wasmoon explore examples/add.wat --func add -s milkir -s opt-milkir
 wasmoon explore examples/add.wat --html -o report.html
-wasmoon run examples/add.wat --invoke add --arg 5 --arg 3 --explore-output run.html
+wasmoon run --engine eager examples/add.wat --invoke add --arg 5 --arg 3 --explore-output run.html
 wasmoon explore --help
 
 # component
@@ -272,7 +274,7 @@ wasmoon disasm --help
 
 ## JIT Trap Debugging
 
-Use these options when diagnosing JIT failures:
+Use `-D logging` with any engine. The remaining diagnostics require `--engine eager`.
 
 - `-D logging` enables diagnostic output.
 - `-D dump-on-trap` dumps MilkIR, Target VCode and machine code on a trap.
@@ -282,13 +284,13 @@ Use these options when diagnosing JIT failures:
 Example:
 
 ```bash
-wasmoon run -D debug-info,logging,dump-on-trap examples/add.wat --invoke add --arg 5 --arg 3
+wasmoon run --engine eager -D debug-info,logging,dump-on-trap examples/add.wat --invoke add --arg 5 --arg 3
 ```
 
 LLDB quick recipe:
 
 ```bash
-lldb -- ./wasmoon run -D debug-info examples/add.wat --invoke add --arg 5 --arg 3
+lldb -- ./wasmoon run --engine eager -D debug-info examples/add.wat --invoke add --arg 5 --arg 3
 (lldb) run
 (lldb) bt
 ```

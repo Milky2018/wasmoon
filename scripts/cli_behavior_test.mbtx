@@ -123,9 +123,31 @@ async fn main {
   let cache = tmp + "/cache"
   let report = tmp + "/cache.json"
   @fs.mkdir(cache)
+  ignore(check(["run", "--engine", "jit", wasm], 2, err_has=["--engine eager"]))
+  for (flags, engine) in [
+    ([], "tiered"),
+    (["--engine", "tiered"], "tiered"),
+    (["--engine", "eager"], "eager"),
+    (["--engine", "nova"], "nova"),
+    (["--engine", "interp"], "interp"),
+    (["--no-jit"], "interp"),
+    (["-D", "debug-info=n,dump-on-trap=n"], "tiered"),
+  ] {
+    ignore(check(
+      ["run", ..flags, "-D", "logging", dir + "references.wat", "--invoke", "indirect",
+       "--", "--engine", "jit"],
+      0, stdout="42\n", err_has=["Engine: " + engine],
+    ))
+  }
+  for flags in [
+    ["--formbt"], ["-D", "debug-info"], ["-D", "dump-on-trap"],
+    ["--explore-output", tmp + "/unused.html"],
+  ] {
+    ignore(check(["run", ..flags, wasm], 2, err_has=["--engine eager"]))
+  }
   for hit in [false, true] {
     ignore(
-      check(["run", wasm, "--invoke", "indirect"], 0, stdout="42\n", env={
+      check(["run", "--engine", "eager", wasm, "--invoke", "indirect"], 0, stdout="42\n", env={
         "WASMOON_JIT_CACHE_DIR": cache,
         "WASMOON_JIT_CACHE_REPORT": report,
       }),
@@ -152,7 +174,7 @@ async fn main {
     #|  (func (export "_start") (result i32) global.get $g))
   ))
   ignore(@process.run(tools, ["wat2wasm", tiered + ".wat", "-o", tiered]))
-  let default_entry = ["run", "--engine", "tiered", tiered]
+  let default_entry = ["run", tiered]
   ignore(check(default_entry, 0, stdout="1\n", env=tiered_env))
   assert_true(@fs.readdir(tiered_cache).is_empty())
   assert_true(@json.parse(@fs.read_text(report)) is {
@@ -191,7 +213,7 @@ async fn main {
     #|    global.get $g))
   ))
   ignore(@process.run(tools, ["wat2wasm", hot + ".wat", "-o", hot]))
-  let hot_args = ["run", "-D", "logging", "--engine", "tiered", hot]
+  let hot_args = ["run", "-D", "logging", hot]
   // A private OSR continuation is not an ordinary entry.
   ignore(check([..hot_args, "--invoke", "spin"], 0, env=tiered_env, err_has=[
     "0 promoted", "1 OSR",
@@ -254,14 +276,14 @@ async fn main {
   ignore(check([..alias_args, "--invoke", "promote"], 0, stdout="300000\n",
     env={ "WASMOON_JIT_CACHE_DIR": tmp + "/promote" }, err_has=["2 promoted", "2 cached"]))
   let named = [tiered, "--invoke", "run"]
-  ignore(check(["run", "--engine", "jit", ..named], 0, stdout="42\n", env=tiered_env))
+  ignore(check(["run", "--engine", "eager", ..named], 0, stdout="42\n", env=tiered_env))
   ignore(check(["run", "--engine", "tiered", ..named], 0, stdout="42\n", env=tiered_env))
   assert_true(@json.parse(@fs.read_text(report)) is {
     "cache_hit": true, "freshly_compiled": false, "cache_write_succeeded": Null, ..
   })
   ignore(check(default_entry, 0, stdout="1\n", env=tiered_env))
   assert_true(@json.parse(@fs.read_text(report)) is { "cache_hit": false, .. })
-  ignore(check(["run", "--engine", "jit", tiered], 0, stdout="1\n", env=tiered_env))
+  ignore(check(["run", "--engine", "eager", tiered], 0, stdout="1\n", env=tiered_env))
   ignore(check(default_entry, 0, stdout="1\n", env=tiered_env))
   assert_true(@json.parse(@fs.read_text(report)) is { "cache_hit": true, .. })
   @fs.remove(report)
@@ -298,7 +320,7 @@ async fn main {
     #|  (func (export "_start") (result i32 i32) memory.size table.size))
   ))
   ignore(@process.run(tools, ["wat2wasm", grow + ".wat", "-o", grow]))
-  for engine in ["jit", "tiered"] {
+  for engine in ["eager", "tiered"] {
     ignore(check(["run", "--engine", engine, grow], 0, stdout="2 2\n", env=tiered_env))
   }
   assert_true(@json.parse(@fs.read_text(report)) is { "cache_hit": true, .. })
@@ -316,7 +338,7 @@ async fn main {
   let start_args = ["--preload", "dep=" + init, imported_start]
   for warm in [false, true] {
     if warm {
-      ignore(check(["run", "--engine", "jit", ..start_args], 0, stdout="42\n", env=tiered_env))
+      ignore(check(["run", "--engine", "eager", ..start_args], 0, stdout="42\n", env=tiered_env))
     }
     ignore(check(
       ["run", "--engine", "tiered", ..start_args],
@@ -347,14 +369,14 @@ async fn main {
   for path in [provider, consumer] {
     ignore(@process.run(tools, ["wat2wasm", path + ".wat", "-o", path]))
   }
-  for engine in ["jit", "tiered"] {
+  for engine in ["eager", "tiered"] {
     ignore(check(
       ["run", "--engine", engine, "--preload", "dep=" + provider, consumer],
       0, stdout="2 2 42 1\n", env=tiered_env,
     ))
   }
   assert_true(@json.parse(@fs.read_text(report)) is { "cache_hit": true, .. })
-  for engine in ["jit", "tiered"] {
+  for engine in ["eager", "tiered"] {
     ignore(check(
       ["run", "--engine", engine, "--preload", "dep=" + tiered, wrapper],
       0, stdout="42\n", env=tiered_env,
@@ -370,7 +392,7 @@ async fn main {
   assert_true(@json.parse(@fs.read_text(report)) is { "cache_hit": false, .. })
   let run_report = tmp + "/run.html"
   let recording = [
-    "run", wasm, "--invoke", "indirect", "--explore-output", run_report,
+    "run", "--engine", "eager", wasm, "--invoke", "indirect", "--explore-output", run_report,
   ]
   ignore(check([..recording, "--no-jit"], 2, stdout=""))
   ignore(
@@ -406,6 +428,8 @@ async fn main {
     check(
       [
         "run",
+        "--engine",
+        "eager",
         memory_consumer,
         "--preload",
         "p=" + memory_provider,
@@ -437,7 +461,7 @@ async fn main {
   )
   ignore(
     check(
-      ["run", "-D", "debug-info", "-W", "gc=n", wasm, "--invoke", "indirect"],
+      ["run", "--engine", "eager", "-D", "debug-info", "-W", "gc=n", wasm, "--invoke", "indirect"],
       0,
       stdout="42\n",
       env={
@@ -449,7 +473,7 @@ async fn main {
   assert_true(@json.parse(@fs.read_text(report)) is { "cache_hit": true, .. })
   ignore(
     check(
-      ["run", "-W", "nan-canonicalization", wasm, "--invoke", "indirect"],
+      ["run", "--engine", "eager", "-W", "nan-canonicalization", wasm, "--invoke", "indirect"],
       0,
       stdout="42\n",
       env={
@@ -557,7 +581,7 @@ async fn main {
   let metrics = tmp + "/compile.json"
   ignore(
     check(
-      ["run", "-D", "dump-on-trap", "--explore-output", "trap.html", "trap.wat"],
+      ["run", "--engine", "eager", "-D", "dump-on-trap", "--explore-output", "trap.html", "trap.wat"],
       1,
       cwd=tmp,
       err_has=["dump=" + dump],
@@ -608,7 +632,7 @@ async fn main {
   ignore(
     check(
       [
-        "run", "--formbt", "--preload", "lib=" + library, "--invoke", "entry", caller,
+        "run", "--engine", "eager", "--formbt", "--preload", "lib=" + library, "--invoke", "entry", caller,
       ],
       1,
       err_has=[

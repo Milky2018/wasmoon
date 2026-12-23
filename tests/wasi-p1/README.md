@@ -21,7 +21,8 @@ moonx scripts/run_wasmtime_p1.mbtx --filter 'p1_poll*' --mode interp
 ```
 
 The runner discovers program packages by name and builds the selected guests
-with MoonBit before running them. Both engines use the same build output.
+with MoonBit before running them. The default `--mode both` runs the same
+build output with `interp` and `tiered`. Use `--mode eager` to test eager compilation.
 `--check` builds every guest. `--list` lists the selection without building.
 To run the same guest with an independent Wasmtime CLI, use
 `--mode wasmtime --wasmtime /path/to/wasmtime`.

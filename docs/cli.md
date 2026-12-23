@@ -16,14 +16,14 @@ For [registry installation](../modules/wasmoon/README.mbt.md#installation) check
 
 Use `-W` for WebAssembly proposals, `-S` for Preview 1 host settings and
 `-D` for diagnostics. Ask the subcommand for its supported keys.
-Use `--formbt` to tune the JIT for MoonBit-generated Wasm. Combining it
-with `--no-jit` or `--engine interp` is a usage error (exit code 2).
+Use `--formbt` to tune the JIT for MoonBit-generated Wasm. On `run`,
+this option requires `--engine eager`.
 
 ```sh
 ./wasmoon run -W help
 ./wasmoon run -S help
 ./wasmoon run -W gc=n,simd=n -S cli=n --invoke add --arg 2 --arg 3 examples/add.wat
-./wasmoon run -D debug-info,logging examples/hello_wasi.wat
+./wasmoon run --engine eager -D debug-info,logging examples/hello_wasi.wat
 ./wasmoon-tools validate -W gc=n examples/add.wat
 ```
 
@@ -48,14 +48,16 @@ Explicitly disabling either prerequisite conflicts with that request. See the
 Execute a WebAssembly module. Supports both binary (.wasm) and text (.wat) formats.
 
 Options:
-- `--engine jit` (default) uses the optimizing compiler.
+- `--engine tiered` (default) reuses cached JIT code when available.
+  Otherwise it starts with [Nova](nova.md) and promotes hot functions and loops.
+- `--engine eager` uses the optimizing compiler up front on a cache miss.
+  Replace the old `--engine jit` spelling with `--engine eager`.
+- `--engine nova` compiles functions on first call without promotion.
 - `--engine interp` runs the interpreter. The equivalent `--no-jit` flag
   conflicts with any explicit `--engine`.
-- `--engine nova` compiles functions on first call. `--engine tiered` uses
-  cached JIT code when available, otherwise it starts with [Nova](nova.md)
-  and promotes hot functions. Both reject `--explore-output` and enabled
-  `debug-info`, `dump-on-trap` and `formbt` switches.
 - `--explore-output FILE` saves an [interactive JIT report](#capturing-a-run).
+  This option and enabled `debug-info`, `dump-on-trap` and `formbt` switches
+  require `--engine eager`. All engines accept `-D logging`.
 - `--apply-priority` requests higher scheduling priority for this run on
   macOS, Linux and Windows. It is off by default. Use `-D logging` to check
   whether the OS accepted all, some or none of the requests. A denial does
@@ -156,7 +158,7 @@ The component test harness enables JIT execution by default. Pass
 ./wasmoon explore examples/algorithms/onetimeauth.wasm --func 50 -s milkir -s opt-milkir
 ./wasmoon explore examples/add.wat --entry add --func add --target x64 -s asm
 ./wasmoon explore examples/algorithms/onetimeauth.wasm --html -o report.html
-./wasmoon run examples/add.wat --invoke add --arg 5 --arg 3 --explore-output run.html
+./wasmoon run --engine eager examples/add.wat --invoke add --arg 5 --arg 3 --explore-output run.html
 ```
 
 Use `explore` to compile offline without loading imports, linking, executing
@@ -210,7 +212,7 @@ index and byte offset and causes a nonzero exit.
 
 #### Capturing a run
 
-`run --explore-output FILE` records the main module's fresh JIT compilation
+`run --engine eager --explore-output FILE` records the main module's fresh JIT compilation
 with the actual entry, preload bindings and memory limits. It bypasses cache
 reads and writes and produces the HTML file before invoking the requested
 export. Program output remains on stdout. A later trap leaves the report

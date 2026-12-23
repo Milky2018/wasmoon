@@ -36,14 +36,14 @@ Arguments:
 
 Options:
   -h, --help                         Show help information.
-  --formbt                           Tune JIT code generation for MoonBit Wasm
+  --formbt                           Tune code generation for MoonBit Wasm (requires --engine eager)
   --apply-priority                   Request higher scheduling priority for this run (best effort)
   --no-jit                           Disable JIT compilation (use interpreter)
   -W, --wasm <wasm>                  Core Wasm features (-W help)
   -D, --debug <debug>                Debug options (-D help)
-  --engine <engine>                  Core execution engine: jit (default), interp, nova or tiered
+  --engine <engine>                  Core execution engine: tiered (default), eager, nova or interp
   --invoke <invoke>                  Function to invoke
-  --explore-output <explore-output>  Write a fresh JIT report for the main module to this HTML file (bypasses cache)
+  --explore-output <explore-output>  Write a fresh HTML report for the main module (requires --engine eager, bypasses cache)
   --arg <arg>                        Arguments to pass to the function (can be repeated)
   --preload <preload>                Preload module as NAME=PATH (can be repeated)
   --dir <dir>                        Grant access to directory (HOST_DIR or HOST_DIR::GUEST_DIR)
@@ -125,14 +125,14 @@ Arguments:
 
 Options:
   -h, --help                         Show help information.
-  --formbt                           Tune JIT code generation for MoonBit Wasm
+  --formbt                           Tune code generation for MoonBit Wasm (requires --engine eager)
   --apply-priority                   Request higher scheduling priority for this run (best effort)
   --no-jit                           Disable JIT compilation (use interpreter)
   -W, --wasm <wasm>                  Core Wasm features (-W help)
   -D, --debug <debug>                Debug options (-D help)
-  --engine <engine>                  Core execution engine: jit (default), interp, nova or tiered
+  --engine <engine>                  Core execution engine: tiered (default), eager, nova or interp
   --invoke <invoke>                  Function to invoke
-  --explore-output <explore-output>  Write a fresh JIT report for the main module to this HTML file (bypasses cache)
+  --explore-output <explore-output>  Write a fresh HTML report for the main module (requires --engine eager, bypasses cache)
   --arg <arg>                        Arguments to pass to the function (can be repeated)
   --preload <preload>                Preload module as NAME=PATH (can be repeated)
   --dir <dir>                        Grant access to directory (HOST_DIR or HOST_DIR::GUEST_DIR)
@@ -471,8 +471,8 @@ Inheritance, --env, --dir and --dir-ro require cli=y.
 run --debug options (defaults shown)
 Repeat -D or use commas. A bare key means y. Values: y, n, true, false.
   logging=n                    Print runtime diagnostics
-  debug-info=n                 Register DWARF information. Requires JIT
-  dump-on-trap=n               Dump IR and machine code on traps. Requires JIT
+  debug-info=n                 Register DWARF information. Requires --engine eager
+  dump-on-trap=n               Dump IR and machine code on traps. Requires --engine eager
 
 == Target Architectures ==
   host     Current machine (default)
@@ -569,13 +569,13 @@ help: remove cli=n or disable inherit-stdin
 $ moonx Milky2018/wasmoon/cmd/wasmoon run --no-jit -D debug-info missing.wasm
 @STDOUT (empty)
 @STDERR
-Error: debug-info=y requires --engine jit
+Error: debug-info=y requires --engine eager
 [2]
 
 $ moonx Milky2018/wasmoon/cmd/wasmoon run -W missing.wasm
 @STDOUT (empty)
 @STDERR
-help: -W now takes Wasm options. Use -D debug-info for DWARF.
+help: -W now takes Wasm options. Use --engine eager -D debug-info for DWARF.
 error: 'file' requires at least 1 values but only 0 were provided
 
 Usage: wasmoon run [options] <file> [args...]
@@ -588,14 +588,14 @@ Arguments:
 
 Options:
   -h, --help                         Show help information.
-  --formbt                           Tune JIT code generation for MoonBit Wasm
+  --formbt                           Tune code generation for MoonBit Wasm (requires --engine eager)
   --apply-priority                   Request higher scheduling priority for this run (best effort)
   --no-jit                           Disable JIT compilation (use interpreter)
   -W, --wasm <wasm>                  Core Wasm features (-W help)
   -D, --debug <debug>                Debug options (-D help)
-  --engine <engine>                  Core execution engine: jit (default), interp, nova or tiered
+  --engine <engine>                  Core execution engine: tiered (default), eager, nova or interp
   --invoke <invoke>                  Function to invoke
-  --explore-output <explore-output>  Write a fresh JIT report for the main module to this HTML file (bypasses cache)
+  --explore-output <explore-output>  Write a fresh HTML report for the main module (requires --engine eager, bypasses cache)
   --arg <arg>                        Arguments to pass to the function (can be repeated)
   --preload <preload>                Preload module as NAME=PATH (can be repeated)
   --dir <dir>                        Grant access to directory (HOST_DIR or HOST_DIR::GUEST_DIR)
@@ -621,14 +621,14 @@ Arguments:
 
 Options:
   -h, --help                         Show help information.
-  --formbt                           Tune JIT code generation for MoonBit Wasm
+  --formbt                           Tune code generation for MoonBit Wasm (requires --engine eager)
   --apply-priority                   Request higher scheduling priority for this run (best effort)
   --no-jit                           Disable JIT compilation (use interpreter)
   -W, --wasm <wasm>                  Core Wasm features (-W help)
   -D, --debug <debug>                Debug options (-D help)
-  --engine <engine>                  Core execution engine: jit (default), interp, nova or tiered
+  --engine <engine>                  Core execution engine: tiered (default), eager, nova or interp
   --invoke <invoke>                  Function to invoke
-  --explore-output <explore-output>  Write a fresh JIT report for the main module to this HTML file (bypasses cache)
+  --explore-output <explore-output>  Write a fresh HTML report for the main module (requires --engine eager, bypasses cache)
   --arg <arg>                        Arguments to pass to the function (can be repeated)
   --preload <preload>                Preload module as NAME=PATH (can be repeated)
   --dir <dir>                        Grant access to directory (HOST_DIR or HOST_DIR::GUEST_DIR)

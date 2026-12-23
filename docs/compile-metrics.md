@@ -156,6 +156,8 @@ validating preloads. The `validate` phase covers the main module.
 `host_setup_and_preloads` runs next and includes binding the requested
 host imports, instantiating preloads and compiling their exports.
 
+Use `--engine eager` for full-module compilation measurements. The default
+Tiered engine can compile functions during instantiation and invocation.
 The `compile` phase contains fresh artifact construction, including final
 compiler preparation/packaging. `artifact_verify` is separate. Cache hits omit
 `compile`; cache deserialization/verification is included in
