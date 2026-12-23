@@ -64,7 +64,6 @@ test "digit-loop memory SSA hoists physical queries without a GC-specific loop r
     }
   }
   assert_true(verify_gc_borrows(function))
-  let sites = inline_projection_sites(function, reuse_only=true)
   let dominance = cfg.compute_dominance()
   let mut hoisted = 0
   for block in function.blocks {
@@ -77,7 +76,6 @@ test "digit-loop memory SSA hoists physical queries without a GC-specific loop r
           dominance.dominates(block.id, loop_.header)
         }) {
         hoisted += 1
-        assert_true(sites.offset_sites.contains(id))
       }
     }
   }

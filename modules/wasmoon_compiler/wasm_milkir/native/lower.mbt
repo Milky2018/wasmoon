@@ -14,23 +14,17 @@ struct Environment {
   function_table_field : @native_types.EnvironmentField
   indirect_targets : IndirectTargetLayout?
   gc_heap_field : @native_types.EnvironmentField?
-  ordinary_view_publication : Bool
   inline_heap : InlineHeapLayout?
   direct_struct_allocations : Bool
   direct_struct_sites : Map[Int32, Bool]
-  offset_refs : (OffsetRefLayout, InlineHeapLayout)?
   heap_cast_pages : Int32?
   struct_views : StructViewLayout?
   array_views : ArrayViewLayout?
   mut array_projection_budget : Int32
   mut projection_budget : Int32
   projection_sites : InlineProjectionSites?
-  checked_struct_sites : Map[Int32, Bool]
   debit_bound_counter : Bool
-  exclusive_poll_controls : Bool
-  safepoint_poll_layout : SafepointPollLayout?
   poll_budget_offset : Int32?
-  gc_array_regions : Bool
   prepared_arrays : Bool
   expand_structs : Bool
   function_symbol : (Int32) -> @native_types.CodeSymbol
@@ -41,49 +35,27 @@ struct Environment {
 
 ///|
 /// Mutable callees use the current instance's native target table.
-/// An explicit heap field selects the word-sized explicit-heap helper ABI.
-/// It is mutable: each access must observe changes made by host callbacks.
-/// Helpers resolve the actual object layout once. Omitting the heap field
-/// retains the original helper ABI.
+/// An explicit heap field selects the word-sized explicit-heap helper ABI,
+/// expands checked GC operations before generic optimization, and verifies
+/// every physical borrow across the final CFG.
 ///
-/// `gc_array_regions` is the compatibility spelling of the native memory-SSA
-/// opt-in. It expands checked GC operations before generic optimization and
-/// independently verifies every physical borrow across the final CFG.
-/// `prepared_arrays` opts an embedding into the non-collecting try-array
-/// helper ABI. Existing providers keep the collecting allocation ABI by default.
-/// `ordinary_view_publication` promises that checked view helpers publish
-/// only in ordinary mode and the mode cannot change while a view exists.
-/// The allocation fault gate does not govern reads under that contract.
-/// `exclusive_poll_controls` additionally promises that callback bindings and
-/// countdown storage cannot change during guest-only code except at its polls.
-/// Reentry/suspension expires that permission. The native seam can then create
-/// independently budget-verified loop regions; other embeddings keep full polls.
-/// `safepoint_poll_layout` supplies the controls-chain offsets for countdown polls.
-/// With neither layout, each poll calls the embedding's CancelPoll helper.
-/// When supplied, `poll_budget_offset` takes precedence and binds a nullable pointer to the current activation's
-/// callback-free countdown. A null pointer always selects the runtime poll.
+/// When supplied, `poll_budget_offset` binds a nullable pointer to the current
+/// activation's callback-free countdown. A null pointer always selects the
+/// runtime poll; omitting `poll_budget_offset` calls `CancelPoll` directly.
 pub fn Environment::Environment(
   function_symbol : (Int32) -> @native_types.CodeSymbol,
   memory_base_field : (Int32) -> @native_types.EnvironmentField,
   function_table_field : @native_types.EnvironmentField,
-  _table_base_field : (Int32) -> @native_types.EnvironmentField,
-  _table_size_field : (Int32) -> @native_types.EnvironmentField,
   runtime_symbol : (@wasm_milkir.WasmRuntimeHelper) -> @native_types.ExternalSymbol,
   mutable_callee~ : ((Int32) -> Bool)? = None,
   indirect_targets~ : IndirectTargetLayout? = None,
   gc_heap_field~ : @native_types.EnvironmentField? = None,
-  gc_array_regions~ : Bool = false,
   debit_bound_counter~ : Bool = false,
-  exclusive_poll_controls~ : Bool = false,
-  safepoint_poll_layout~ : SafepointPollLayout? = None,
   poll_budget_offset~ : Int32? = None,
-  prepared_arrays~ : Bool = false,
   inline_heap~ : InlineHeapLayout? = None,
-  offset_refs~ : OffsetRefLayout? = None,
   heap_cast_pages~ : Int32? = None,
   struct_views~ : StructViewLayout? = None,
   array_views~ : ArrayViewLayout? = None,
-  ordinary_view_publication~ : Bool = false,
   global_cell_field~ : ((Int32) -> @native_types.EnvironmentField)? = None,
 ) -> Environment {
   {
@@ -95,26 +67,15 @@ pub fn Environment::Environment(
     global_cell_field,
     runtime_symbol,
     gc_heap_field,
-    gc_array_regions,
-    ordinary_view_publication,
     debit_bound_counter,
-    exclusive_poll_controls,
-    safepoint_poll_layout,
     poll_budget_offset,
-    prepared_arrays,
+    prepared_arrays: gc_heap_field is Some(_),
     projection_budget: 8,
     projection_sites: None,
-    checked_struct_sites: Map([]),
     expand_structs: true,
     inline_heap,
     direct_struct_allocations: true,
     direct_struct_sites: Map([]),
-    // Projection needs the heap ABI even when allocation inlining is
-    // disabled for this function by the allocation expansion budget.
-    offset_refs: match (offset_refs, inline_heap) {
-      (Some(offsets), Some(heap)) => Some((offsets, heap))
-      _ => None
-    },
     heap_cast_pages,
     struct_views,
     array_views,
@@ -1659,13 +1620,7 @@ fn lower_extension(
       None
     }
     RefEq => {
-      if environment.offset_refs is Some(_) {
-        let left = canonical_reference_bits(context, context.operands()[0])
-        let right = canonical_reference_bits(context, context.operands()[1])
-        context.finish_operation(IntCompare(Equal), [left, right])
-      } else {
-        context.finish_operation(ReferenceCompare(Equal), context.operands())
-      }
+      context.finish_operation(ReferenceCompare(Equal), context.operands())
       None
     }
     RefTest(type_index, nullable) => {
@@ -1946,14 +1901,12 @@ pub fn lower_to_sink(
   verify_input~ : Bool = true,
   on_event~ : (@milkir_native.NativeLowerEvent) -> Unit = fn(_) { () },
 ) -> Unit raise @milkir_native.NativeLowerError {
-  let features = if environment.gc_array_regions &&
-    environment.gc_heap_field is Some(_) {
+  let features = if environment.gc_heap_field is Some(_) {
     prepare_memory_for_lowering(
       function,
       validation_context,
       verify_input~,
       on_event~,
-      split_array_payload=environment.offset_refs is Some(_),
     ) catch {
       error =>
         raise @milkir_native.NativeLowerError::invalid_milkir(error.to_string())
@@ -1962,14 +1915,7 @@ pub fn lower_to_sink(
     { heap: true, polls: false, }
   }
   let poll_cache = if features.polls &&
-    environment.exclusive_poll_controls &&
-    (
-      environment.poll_budget_offset is Some(_) ||
-      (
-        environment.safepoint_poll_layout is Some(layout) &&
-        layout.budget_offset >= 0
-      )
-    ) {
+    environment.poll_budget_offset is Some(_) {
     prepare_poll_cache(
       function,
       prefer_bound_counter=environment.debit_bound_counter,
@@ -2003,15 +1949,8 @@ pub fn lower_to_sink(
     )
     let struct_views = structs && environment.struct_views is Some(_)
     let projection_sites = if struct_views ||
-      (arrays && environment.array_views is Some(_)) ||
-      environment.offset_refs is Some(_) {
-      Some(
-        inline_projection_sites(
-          function,
-          reserve_struct=struct_views,
-          reuse_only=environment.offset_refs is Some(_),
-        ),
-      )
+      (arrays && environment.array_views is Some(_)) {
+      Some(inline_projection_sites(function, reserve_struct=struct_views))
     } else {
       None
     }
@@ -2044,72 +1983,7 @@ pub fn lower_to_sink(
   } else {
     environment
   }
-  let admission = if features.heap &&
-    environment.inline_heap is Some(_) &&
-    environment.offset_refs is Some(_) {
-    let sites = if environment.direct_struct_allocations {
-      let sites : Map[Int32, Bool] = Map([])
-      for block in function.blocks {
-        for id in function.block_instruction_ids(block) {
-          if @wasm_milkir.decode_opcode(
-              function.instruction_by_id(id).unwrap().opcode,
-            )
-            is Some(StructNew(_) | StructNewDefault(_)) {
-            sites[id] = true
-          }
-        }
-      }
-      sites
-    } else {
-      environment.direct_struct_sites
-    }
-    prepare_allocation_admission(function, validation_context, sites) catch {
-      error =>
-        raise @milkir_native.NativeLowerError::invalid_milkir(error.to_string())
-    }
-  } else {
-    None
-  }
-  defer (if admission is Some(edit) { (edit.restore)() })
-  let admitted = match admission {
-    Some(edit) => edit.operations
-    None => Map([])
-  }
   fn validate(view : @milkir.ExtensionInstView) -> String? {
-    if !admitted.is_empty() &&
-      decode_allocation_admission(view.op) is Some(operation) {
-      let valid = match operation {
-        Acquire(_) =>
-          view.operand_types.is_empty() && view.result_types is [Ptr]
-        New(type_, default_) => {
-          guard validation_context.struct_fields(type_) is Some(fields) else {
-            return Some("invalid allocation admission type")
-          }
-          let count = if default_ { 0 } else { fields.length() }
-          view.result_types is [Ref] &&
-          view.operand_types.length() == count + 1 &&
-          view.operand_types[count] == Ptr &&
-          (if default_ {
-            fields.all(field => field.defaultable)
-          } else {
-            let mut valid = true
-            for index, field in fields {
-              let type_ = match field.storage {
-                Packed8 | Packed16 => @milkir.Type::I32
-                Value(type_) => type_
-              }
-              valid = valid && view.operand_types[index] == type_
-            }
-            valid
-          })
-        }
-      }
-      return if valid {
-        None
-      } else {
-        Some("invalid allocation admission signature")
-      }
-    }
     if !cached_polls.is_empty() && decode_cached_poll(view.op) is Some(poll) {
       if (match poll {
           Step(true) =>
@@ -2124,17 +1998,6 @@ pub fn lower_to_sink(
     }
     validate_memory_extension(view, validation_context, function.results)
   }
-  let environment = if features.heap &&
-    environment.gc_array_regions &&
-    environment.offset_refs is Some(_) &&
-    environment.ordinary_view_publication {
-    {
-      ..environment,
-      checked_struct_sites: checked_struct_projection_sites(function),
-    }
-  } else {
-    environment
-  }
   let cast_views = if features.heap {
     adjacent_cast_views(function, environment)
   } else {
@@ -2145,29 +2008,6 @@ pub fn lower_to_sink(
     context : @adapter.InstructionContext,
     extension : @milkir.ExtOp,
   ) -> String? {
-    if decode_allocation_admission(extension) is Some(operation) {
-      if admitted.get(context.instruction_id()) != Some(operation) {
-        return Some("unverified allocation admission")
-      }
-      match operation {
-        Acquire(type_) =>
-          lower_struct_admission(
-            context, environment, validation_context, type_,
-          )
-        New(type_, default_) =>
-          if !lower_fast_struct(
-              context,
-              environment,
-              validation_context,
-              type_,
-              default_,
-              admission=Some(context.operands().last().unwrap()),
-            ) {
-            return Some("admitted allocation lost its complete layout")
-          }
-      }
-      return None
-    }
     if decode_cached_poll(extension) is Some(poll) {
       if cached_polls.get(context.instruction_id()) != Some(poll) {
         return Some(
@@ -2225,12 +2065,9 @@ pub fn lower_to_sink(
     resolve_context_field,
     sink,
     call_abi?,
-    verify_input=verify_input ||
-      !cached_polls.is_empty() ||
-      !admitted.is_empty(),
+    verify_input=verify_input || !cached_polls.is_empty(),
     root_free_extension=op => {
       decode_cached_poll(op) is Some(Publish) ||
-      decode_allocation_admission(op) is Some(Acquire(_)) ||
       (
         @wasm_milkir.decode(op) is Some(WasmCall(index)) &&
         validation_context.function_is_noncollecting(index)

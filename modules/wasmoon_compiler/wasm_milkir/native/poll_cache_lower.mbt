@@ -20,15 +20,12 @@ fn publish_cached_budget(
   // activation. The loop verifier requires publication before every possible
   // change of execution, including faulting instructions and calls.
   let vmctx = context.environment()[0]
-  if environment.poll_budget_offset is Some(offset) {
-    let address = load_poll_budget_address(context, vmctx, offset)
-    heap_store(context, address, 0, budget, I32)
-  } else {
-    let layout = environment.safepoint_poll_layout.unwrap()
-    let execution = heap_load(context, vmctx, layout.execution_offset, Ptr64)
-    let controls = heap_load(context, execution, layout.controls_offset, Ptr64)
-    heap_store(context, controls, layout.budget_offset, budget, I32)
-  }
+  let address = load_poll_budget_address(
+    context,
+    vmctx,
+    environment.poll_budget_offset.unwrap(),
+  )
+  heap_store(context, address, 0, budget, I32)
 }
 
 ///|
@@ -94,40 +91,13 @@ fn lower_cached_poll(
         context.switch_to_block(acquire)
       }
       let vmctx = context.environment()[0]
-      let budget = if environment.poll_budget_offset is Some(offset) {
-        let address = load_poll_budget_address(context, vmctx, offset)
-        require_poll_pointer(context, address, slow)
-        heap_load(context, address, 0, I32)
-      } else {
-        let layout = environment.safepoint_poll_layout.unwrap()
-        let execution = heap_load(
-          context,
-          vmctx,
-          layout.execution_offset,
-          Ptr64,
-        )
-        require_poll_pointer(context, execution, slow)
-        let controls = heap_load(
-          context,
-          execution,
-          layout.controls_offset,
-          Ptr64,
-        )
-        require_poll_pointer(context, controls, slow)
-        let callback = heap_load(context, controls, layout.callback_offset, I64)
-        let ready = context.create_block([])
-        context.branch_int_compare_immediate(
-          Equal,
-          callback,
-          0UL,
-          ready,
-          [],
-          slow,
-          [],
-        )
-        context.switch_to_block(ready)
-        heap_load(context, controls, layout.budget_offset, I32)
-      }
+      let address = load_poll_budget_address(
+        context,
+        vmctx,
+        environment.poll_budget_offset.unwrap(),
+      )
+      require_poll_pointer(context, address, slow)
+      let budget = heap_load(context, address, 0, I32)
       let boundary = context.create_block([])
       context.branch_int_compare_immediate(
         SignedGreaterThan,

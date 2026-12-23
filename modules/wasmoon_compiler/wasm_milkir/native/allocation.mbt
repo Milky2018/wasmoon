@@ -27,48 +27,6 @@ fn struct_allocation_layout(
 }
 
 ///|
-fn lower_struct_admission(
-  context : @adapter.InstructionContext,
-  environment : Environment,
-  validation : @wasm_milkir.WasmValidationContext,
-  type_ : Int32,
-) -> Unit {
-  let cell = context.emit(StackAddress(context.create_stack_object(4, 4)), [], [
-      Ptr64,
-    ])[0]
-  refresh_struct_admission(context, environment, validation, type_, cell)
-  context.forward_results([cell])
-}
-
-///|
-fn refresh_struct_admission(
-  context : @adapter.InstructionContext,
-  environment : Environment,
-  validation : @wasm_milkir.WasmValidationContext,
-  type_ : Int32,
-  cell : @lowering.Value,
-) -> Unit {
-  let (widths, _, shape, total) = struct_allocation_layout(validation, type_).unwrap()
-  let slow = context.create_block([])
-  let ready = context.create_block([I32])
-  let (_, _, identity) = inline_struct_admission(
-    context,
-    environment,
-    environment.inline_heap.unwrap(),
-    type_,
-    widths.length(),
-    shape,
-    total,
-    slow,
-  )
-  context.jump(ready, [heap_add(context, identity, 1, I32)])
-  context.switch_to_block(slow)
-  context.jump(ready, [i32_immediate(context, 0)])
-  context.switch_to_block(ready)
-  heap_store(context, cell, 0, context.block_parameters(ready)[0], I32)
-}
-
-///|
 /// The shared no-GC reservation owns quotas and identity publication. Between
 /// successful reservation and initialized header/payload this expansion emits
 /// only stores: no helper, root update, poll or reentrant edge is admitted.
@@ -78,7 +36,6 @@ fn lower_fast_struct(
   validation : @wasm_milkir.WasmValidationContext,
   type_index : Int32,
   default_ : Bool,
-  admission~ : @lowering.Value? = None,
 ) -> Bool {
   let direct = environment.inline_heap is Some(_) &&
     (
@@ -95,10 +52,6 @@ fn lower_fast_struct(
   }
   let fields = context.operands()
   let field_types = context.operand_types()
-  if admission is Some(_) {
-    fields.pop() |> ignore
-    field_types.pop() |> ignore
-  }
   if !default_ && widths.length() != fields.length() {
     return false
   }
@@ -116,7 +69,6 @@ fn lower_fast_struct(
       shape,
       total,
       slow,
-      admission~,
     )
   } else {
     let ticket = context.create_stack_object(16, 8)
@@ -178,15 +130,9 @@ fn lower_fast_struct(
       }
     }
   }
-  let layout_flag = if environment.offset_refs is Some(_) {
-    OFFSET_STRUCT_LAYOUT << 8
-  } else {
-    0UL
-  }
   let header = context.emit(
       I64Const(
         1UL |
-        layout_flag |
         ((type_index.to_uint64() & 65535UL) << 16) |
         (total.to_uint64() << 32),
       ),
@@ -232,9 +178,6 @@ fn lower_fast_struct(
   let reference = context.emit(GcRefFromBits, [word], [GcRef64])[0]
   context.jump(join, [reference])
   context.switch_to_block(slow)
-  if admission is Some(cell) {
-    heap_store(context, cell, 0, i32_immediate(context, 0), I32)
-  }
   let slow_word = if default_ {
     let null = context.emit(NullPtr, [], [Ptr64])[0]
     emit_gc_allocation(
@@ -257,9 +200,6 @@ fn lower_fast_struct(
       type_index,
       fields=Some((fields, field_types)),
     )
-  }
-  if admission is Some(cell) {
-    refresh_struct_admission(context, environment, validation, type_index, cell)
   }
   let slow_reference = context.emit(GcRefFromBits, [slow_word], [GcRef64])[0]
   context.jump(join, [slow_reference])

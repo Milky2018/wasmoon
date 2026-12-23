@@ -53,8 +53,6 @@ pub fn is_funcref_ptr(Int64) -> Bool
 
 pub fn is_null_ref(Int64) -> Bool
 
-pub fn offset_references_enabled() -> Bool
-
 pub fn tag_funcref_ptr(Int64) -> Int64
 
 pub fn untag_funcref_ptr(Int64) -> Int64
@@ -150,12 +148,6 @@ pub(all) enum NativeLayoutField {
   CallableRegistry
   RegistryParents
   RegistryTypeCount
-  HeapOffsetIds
-  HeaderFlags
-  HeaderReserved
-  HeaderSize
-  HeapOffsetViewIds
-  OffsetStructBindings
   RegistryFunctionOrigin
   RegistryDirectSpan
   RegistryFunctionPositions
@@ -168,8 +160,6 @@ pub fn NativeLayoutField::offset(Self) -> Int32
 pub(all) enum PollLayoutField {
   Execution
   Controls
-  Callback
-  Budget
   FrameHead
   PollBudget
 }
