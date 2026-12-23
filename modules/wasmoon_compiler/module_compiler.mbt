@@ -172,6 +172,18 @@ fn append_i64_identity_bytes(bytes : Array[Byte], value : Int64) -> Unit {
 }
 
 ///|
+const JIT_FEATURE_TAG_FORMBT : Byte = b'\x05'
+
+///|
+fn nova_semantic_feature_bytes(formbt~ : Bool) -> Bytes {
+  if formbt {
+    Bytes::from_array([JIT_FEATURE_TAG_FORMBT])
+  } else {
+    b""
+  }
+}
+
+///|
 fn jit_semantic_feature_bytes(
   actual_memory_max : Int32?,
   use_subtype_indirect_check : Bool,
@@ -199,7 +211,7 @@ fn jit_semantic_feature_bytes(
     None => bytes.push(0)
   }
   if formbt {
-    bytes.push(5)
+    bytes.push(JIT_FEATURE_TAG_FORMBT)
   }
   if closed_table {
     bytes.push(7)
@@ -907,6 +919,7 @@ priv enum InlineCandidate {
 ///|
 priv struct InlineLeaves {
   pending : Map[Int32, InlineCandidate]
+  by_type : Map[Int32, Array[Int32]]
   templates : Map[Int32, @milkir.Function]
   osr : Map[Int32, @milkir.Function]
 }
@@ -918,11 +931,26 @@ fn InlineLeaves::collect(
   module_ : @types.Module,
   imports : Int32,
   promotion~ : Bool,
+  formbt~ : Bool,
 ) -> InlineLeaves {
   let pending : Map[Int32, InlineCandidate] = Map([])
+  let by_type : Map[Int32, Array[Int32]] = Map([])
   for i, code in module_.codes {
-    if promotion && @wasm_frontend.scalar_callee_candidate(module_, i) {
-      pending[imports + i] = Scalar
+    if promotion &&
+      @wasm_frontend.scalar_callee_candidate(
+        module_,
+        i,
+        include_void_leaves=formbt,
+      ) {
+      let index = imports + i
+      pending[index] = Scalar
+      let type_index = module_.funcs[i]
+      if module_.validated_func_type_at(type_index).results.length() == 1 {
+        match by_type.get(type_index) {
+          Some(group) => group.push(index)
+          None => by_type[type_index] = [index]
+        }
+      }
       continue
     }
     // Limb multiplication often exceeds the raw scalar leaf limit.
@@ -942,7 +970,129 @@ fn InlineLeaves::collect(
       pending[imports + i] = Product
     }
   }
-  { pending, templates: Map([]), osr: Map([]), }
+  { pending, by_type, templates: Map([]), osr: Map([]), }
+}
+
+///|
+fn InlineLeaves::prepare(
+  self : InlineLeaves,
+  caller : @milkir.Function,
+  mod_ : @types.Module,
+  num_imports : Int32,
+  translation_ctx : @wasm_frontend.TranslationContext,
+  wasm_validation_context : @wasm_milkir.WasmValidationContext,
+  scalar_callees : Map[Int32, @milkir.Function],
+  instruction_sources : Array[Array[@types.InstructionSource]],
+  promotion~ : Bool,
+  nan_canonicalization~ : Bool,
+  formbt~ : Bool,
+) -> Unit {
+  let worklist : Array[@milkir.Function] = [caller]
+  let call_ref_types : Array[Int32] = []
+  fn materialize_one(index : Int32) -> @milkir.Function? {
+    if scalar_callees.get(index) is Some(existing) {
+      return Some(existing)
+    }
+    guard self.pending.get(index) is Some(kind) else { return None }
+    self.pending.remove(index)
+    let i = index - num_imports
+    let code = mod_.codes[i]
+    let body = @wasm_frontend.translate_function_body(
+      translation_ctx,
+      "inline_\{index}",
+      mod_.validated_func_type_at(mod_.funcs[i]),
+      code.locals,
+      code.body,
+      instruction_sources=instruction_sources.get(i).unwrap_or([]),
+    )
+    if nan_canonicalization {
+      @optimize.canonicalize_nans(body)
+    }
+    if kind is Product {
+      @optimize.optimize(body) |> ignore
+      guard body.blocks is [leaf] &&
+        leaf
+        .instruction_ids()
+        .any(j => {
+          body.instruction_at(j).opcode is Scalar(IntBinary(UnsignedMulHigh))
+        }) else {
+        return None
+      }
+    }
+    scalar_callees[index] = body
+    // Private continuations cannot own allocation stack maps. Filter
+    // translated blocks, including the arms of checked leaves.
+    if promotion &&
+      !body.blocks.any(b => {
+        b
+        .instruction_ids()
+        .any(j => {
+          let opcode = body.instruction_at(j).opcode
+          opcode is Ext(_, _) && @effects.analyze(opcode).allocation
+        })
+      }) {
+      self.osr[index] = body
+    }
+    if promotion && kind is Scalar {
+      worklist.push(body)
+    }
+    Some(body)
+  }
+  fn drain_worklist() -> Unit {
+    while worklist.pop() is Some(current) && !self.pending.is_empty() {
+      for block in current.blocks {
+        for id in block.instruction_ids() {
+          guard current.instruction_at(id).opcode is Ext(ext, _) &&
+            @wasm_milkir.decode(ext) is Some(op) else {
+            continue
+          }
+          match op {
+            WasmCall(i) => materialize_one(i) |> ignore
+            GetFuncRef(i) if promotion => materialize_one(i) |> ignore
+            CallRef(type_index) if promotion &&
+              self.by_type.contains(type_index) &&
+              !call_ref_types.contains(type_index) =>
+              call_ref_types.push(type_index)
+            _ => ()
+          }
+          if self.pending.is_empty() {
+            self.by_type.clear()
+            worklist.clear()
+            return
+          }
+        }
+      }
+    }
+    worklist.clear()
+  }
+  drain_worklist()
+  let mut type_cursor = 0
+  while type_cursor < call_ref_types.length() && !self.pending.is_empty() {
+    let type_index = call_ref_types[type_cursor]
+    type_cursor += 1
+    guard self.by_type.get(type_index) is Some(group) else { continue }
+    self.by_type.remove(type_index)
+    for index in group; admissible = 0 {
+      guard materialize_one(index) is Some(body) else { continue admissible }
+      drain_worklist()
+      if @wasm_optimize.is_guarded_reference_candidate(
+          index,
+          body,
+          scalar_callees,
+          wasm_validation_context,
+          expand_adapters=formbt,
+        ) {
+        if admissible + 1 >= 2 {
+          break
+        }
+        continue admissible + 1
+      }
+      continue admissible
+    }
+  }
+  if self.pending.is_empty() {
+    self.by_type.clear()
+  }
 }
 
 ///|
@@ -1012,6 +1162,7 @@ pub fn CompilationPlan::compile(
       mod_,
       num_imports,
       promotion=promotion is Some(_),
+      formbt~,
     )
     let frontend = (
       ctx,
@@ -1046,65 +1197,6 @@ pub fn CompilationPlan::compile(
     leaves
   } else {
     candidates.templates
-  }
-  fn prepare_candidates(caller : @milkir.Function) -> Unit {
-    for block in caller.blocks {
-      for id in block.instruction_ids() {
-        guard caller.instruction_at(id).opcode is Ext(ext, _) &&
-          @wasm_milkir.decode(ext) is Some(op) else {
-          continue
-        }
-        let index = match op {
-          WasmCall(i) => i
-          GetFuncRef(i) if promotion is Some(_) => i
-          _ => continue
-        }
-        guard candidates.pending.get(index) is Some(kind) else { continue }
-        candidates.pending.remove(index)
-        let i = index - num_imports
-        let code = mod_.codes[i]
-        let body = @wasm_frontend.translate_function_body(
-          translation_ctx,
-          "inline_\{index}",
-          mod_.validated_func_type_at(mod_.funcs[i]),
-          code.locals,
-          code.body,
-          instruction_sources=instruction_sources.get(i).unwrap_or([]),
-        )
-        if nan_canonicalization {
-          @optimize.canonicalize_nans(body)
-        }
-        if kind is Product {
-          @optimize.optimize(body) |> ignore
-          guard body.blocks is [leaf] &&
-            leaf
-            .instruction_ids()
-            .any(j => {
-              body.instruction_at(j).opcode
-              is Scalar(IntBinary(UnsignedMulHigh))
-            }) else {
-            continue
-          }
-        }
-        scalar_callees[index] = body
-        // Private continuations cannot own allocation stack maps. Filter
-        // translated blocks, including the arms of checked leaves.
-        if promotion is Some(_) &&
-          !body.blocks.any(b => {
-            b
-            .instruction_ids()
-            .any(j => {
-              let opcode = body.instruction_at(j).opcode
-              opcode is Ext(_, _) && @effects.analyze(opcode).allocation
-            })
-          }) {
-          candidates.osr[index] = body
-        }
-        if candidates.pending.is_empty() {
-          return
-        }
-      }
-    }
   }
   let mut compiled_count = 0
   let imports : Array[@artifact.ImportIdentity] = []
@@ -1247,7 +1339,18 @@ pub fn CompilationPlan::compile(
       @perf.install_milkir_metrics_sink()
     }
     if !candidates.pending.is_empty() {
-      prepare_candidates(ir_func)
+      candidates.prepare(
+        ir_func,
+        mod_,
+        num_imports,
+        translation_ctx,
+        wasm_validation_context,
+        scalar_callees,
+        instruction_sources,
+        promotion=promotion is Some(_),
+        nan_canonicalization~,
+        formbt~,
+      )
     }
     let _ = @wasm_optimize.optimize(
       ir_func,

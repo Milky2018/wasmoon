@@ -58,6 +58,7 @@ pub async fn run_testsuite(
               instance,
               budget=if engine is Tiered { Some(1) } else { None },
               enable_cancellation=true,
+              formbt=engine is Tiered && formbt,
               source_module=None,
               instruction_sources=[],
             )

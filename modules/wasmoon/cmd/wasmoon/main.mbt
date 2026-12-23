@@ -172,10 +172,7 @@ fn build_command() -> @argparse.Command {
           ),
         ],
         flags=[
-          FlagArg(
-            "formbt",
-            about="Tune code generation for MoonBit Wasm (requires --engine eager)",
-          ),
+          formbt,
           FlagArg(
             "apply-priority",
             about="Request higher scheduling priority for this run (best effort)",

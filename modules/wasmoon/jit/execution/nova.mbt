@@ -8,6 +8,7 @@ pub fn instantiate_nova(
   imports : @runtime.Imports,
   budget~ : Int32? = None,
   enable_cancellation~ : Bool = false,
+  formbt~ : Bool = false,
   source_module~ : Bytes? = None,
   instruction_sources~ : Array[Array[@types.InstructionSource]] = [],
 ) -> (@runtime.ModuleInstance, JITModuleContext) raise @runtime.RuntimeError {
@@ -21,6 +22,7 @@ pub fn instantiate_nova(
       instance,
       budget~,
       enable_cancellation~,
+      formbt~,
       source_module~,
       instruction_sources~,
     )
@@ -38,6 +40,7 @@ pub fn bind_nova(
   instance : @runtime.ModuleInstance,
   budget~ : Int32?,
   enable_cancellation~ : Bool = false,
+  formbt~ : Bool = false,
   source_module~ : Bytes?,
   instruction_sources~ : Array[Array[@types.InstructionSource]],
 ) -> JITModuleContext raise @runtime.RuntimeError {
@@ -60,6 +63,7 @@ pub fn bind_nova(
       instruction_sources~,
       enable_cancellation~,
       nan_canonicalization=store.nan_canonicalization,
+      formbt~,
     )
     let resolve = jit_import_resolver(instance, store)
     let jm = @compiled_jit.JITModule::load_nova(

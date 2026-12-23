@@ -399,6 +399,7 @@ pub async fn run_with_options(
           group.directory,
           closed_store=preloads.is_empty(),
           entry=if preload { None } else { entry },
+          formbt~,
         )
       } else {
         None
@@ -468,6 +469,7 @@ pub async fn run_with_options(
           source_module=bytes,
           instruction_sources=sources,
           budget=if engine is Tiered { Some(32_000_000) } else { None },
+          formbt=engine is Tiered && formbt,
         )
       }
       errdefer close_context(ctx)

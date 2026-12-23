@@ -187,7 +187,7 @@ slot is constant and the local target has the exact expected type. Each
 profile applies its usual inlining policy to the resulting direct calls.
 
 For MoonBit modules built with `--target wasm` (linear memory) or
-`--target wasm-gc`, try `wasmoon run --engine eager --formbt program.wasm`. On linear-memory
+`--target wasm-gc`, try `wasmoon run --formbt program.wasm`. On linear-memory
 modules, the profile inlines small range checks
 in loops, preserving trap behavior. It doubles the
 usual budget for those calls. Loops of up to eight basic blocks keep priority.

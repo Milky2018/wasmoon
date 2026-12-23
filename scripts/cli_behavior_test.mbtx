@@ -142,10 +142,19 @@ async fn main {
     ))
   }
   for flags in [
-    ["--formbt"], ["-D", "debug-info"], ["-D", "dump-on-trap"],
+    ["-D", "debug-info"], ["-D", "dump-on-trap"],
     ["--explore-output", tmp + "/unused.html"],
   ] {
     ignore(check(["run", ..flags, wasm], 2, err_has=["--engine eager"]))
+  }
+  for flags in [["--engine", "interp"], ["--engine", "nova"]] {
+    ignore(
+      check(
+        ["run", ..flags, "--formbt", wasm],
+        2,
+        err_has=["--engine tiered or --engine eager"],
+      ),
+    )
   }
   for hit in [false, true] {
     ignore(
@@ -158,6 +167,32 @@ async fn main {
       actual == Json(hit) else {
       fail("incorrect cache hit report")
     }
+  }
+  // A warm untuned complete cache must miss under --formbt, while a warm
+  // --engine eager --formbt complete cache is reused by default tiered --formbt.
+  ignore(
+    check(["run", "--formbt", wasm, "--invoke", "indirect"], 0, stdout="42\n", env={
+      "WASMOON_JIT_CACHE_DIR": cache,
+      "WASMOON_JIT_CACHE_REPORT": report,
+    }),
+  )
+  guard @json.parse(@fs.read_text(report)) is { "cache_hit": false, .. } else {
+    fail("untuned complete cache hit under --formbt")
+  }
+  ignore(
+    check(["run", "--engine", "eager", "--formbt", wasm, "--invoke", "indirect"], 0, stdout="42\n", env={
+      "WASMOON_JIT_CACHE_DIR": cache,
+      "WASMOON_JIT_CACHE_REPORT": report,
+    }),
+  )
+  ignore(
+    check(["run", "--formbt", wasm, "--invoke", "indirect"], 0, stdout="42\n", env={
+      "WASMOON_JIT_CACHE_DIR": cache,
+      "WASMOON_JIT_CACHE_REPORT": report,
+    }),
+  )
+  guard @json.parse(@fs.read_text(report)) is { "cache_hit": true, .. } else {
+    fail("tiered --formbt missed warm eager --formbt cache")
   }
   // The global observes whether the chosen engine ran start exactly once.
   let tiered = tmp + "/tiered.wasm"
@@ -581,6 +616,18 @@ async fn main {
     ignore(check(
       ["test", "--engine", engine, "modules/wasmoon/cmd/wasmoon/testdata/passing.wast"], 0,
       out_has=["Engine: " + engine, "Passed:  1"],
+    ))
+  }
+  for engine in ["eager", "tiered"] {
+    ignore(check(
+      ["test", "--engine", engine, "--formbt", "modules/wasmoon/cmd/wasmoon/testdata/passing.wast"], 0,
+      out_has=["Engine: " + engine, "Passed:  1"],
+    ))
+  }
+  for engine in ["nova", "interp"] {
+    ignore(check(
+      ["test", "--engine", engine, "--formbt", "modules/wasmoon/cmd/wasmoon/testdata/passing.wast"], 2,
+      err_has=["--engine tiered or --engine eager"],
     ))
   }
   // A start-only module traps before an export can run. Machine-code dumps
