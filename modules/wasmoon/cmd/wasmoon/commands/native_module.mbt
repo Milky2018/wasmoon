@@ -126,7 +126,7 @@ async fn compile_eager_preload(
   instruction_sources : Array[Array[@types.InstructionSource]],
   formbt : Bool,
   dump_on_trap : Bool,
-) -> Result[@core_jit.JITModuleContext, String] {
+) -> Result[@core_jit.JITModuleContext, String] noraise {
   let input = match
     prepare_native_module(
       mod_,
@@ -143,6 +143,7 @@ async fn compile_eager_preload(
     input.validated,
     source_module~,
     instruction_sources~,
+    dump_on_trap~,
     formbt~,
     cache_dir=run_cache_directory(source_module is Some(_), dump_on_trap~),
     actual_memory_max=input.actual_memory_max,
@@ -156,7 +157,13 @@ async fn compile_eager_preload(
     err => return Err("JIT strict mode: compilation failed: \{err}")
   }
   report_cache_write(result.write_result) |> ignore
-  bind_native_module_context(input.lowered, instance, store, result.loaded)
+  bind_native_module_context(
+    input.lowered,
+    instance,
+    store,
+    result.loaded,
+    debug_db=result.debug_db,
+  )
 }
 
 ///|
@@ -205,22 +212,21 @@ fn bind_native_module_context(
   instance : @runtime.ModuleInstance,
   store : @runtime.Store,
   loaded : @wasmoon_jit.LoadedArtifact,
+  debug_db~ : @compiler.JITDebugDB? = None,
   on_loaded? : (Int32) -> Unit,
   use_subtype_indirect_check~ : Bool = true,
 ) -> Result[@core_jit.JITModuleContext, String] {
-  let readonly_signatures = @core_jit.build_readonly_func_signatures(
-    lowered_mod,
-  )
+  let readonly_signatures = @core_jit.build_func_signatures(lowered_mod)
   let explicit_names = @compiler.build_explicit_jit_function_names(lowered_mod)
   let mask = instance.callable_function_mask()
   let resolve_import = @core_jit.jit_import_resolver(instance, store)
   let jm = @jit.JITModule::load_with_import_resolver(
     loaded,
-    [],
+    readonly_signatures,
     resolve_import,
     start=lowered_mod.start,
+    debug_db~,
     name_resolver=Some(fn(idx) { explicit_names.get(idx) }),
-    readonly_signatures=Some(readonly_signatures),
     callable_mask=if mask.is_empty() { None } else { Some(mask) },
     resource_budget=store.resource_budget,
   ) catch {

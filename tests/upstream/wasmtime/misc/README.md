@@ -15,7 +15,7 @@ Run from the repository root.
 moonx scripts/run_wasmtime_misc.mbtx --check
 moonx scripts/run_wasmtime_misc.mbtx --list
 moonx scripts/run_wasmtime_misc.mbtx
-moonx scripts/run_wasmtime_misc.mbtx --mode jit
+moonx scripts/run_wasmtime_misc.mbtx --mode eager
 moonx scripts/run_wasmtime_misc.mbtx --filter 'gc/*' --mode interp
 moonx scripts/run_wasmtime_misc.mbtx --filter add.wast --filter div-rem.wast
 moonx scripts/run_wasmtime_misc.mbtx --output tmp/misc-results --timeout 60
@@ -36,7 +36,7 @@ commands, exit codes, counts, logs and available JIT compilation traces.
 ## Execution contracts
 
 Core scripts execute unchanged through `wasmoon test --wasmtime-validation`,
-with `--no-jit` in the interpreter lane. This explicit profile mirrors Wasmtime's
+with `--engine interp` in the interpreter lane. This explicit profile mirrors Wasmtime's
 `assert_invalid` build acceptance: after successful parsing and Core validation,
 it also checks the typed GC/continuation storage build restriction and its
 expected diagnostic. Ordinary WAST and the portable conformance runner retain

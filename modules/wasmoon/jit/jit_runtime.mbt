@@ -124,10 +124,7 @@ priv struct JITFunctionStore {
   overrides : Map[Int32, JITFunction]
   mut installed : @wasmoon_jit.CompiledImageLease?
   mut nova_callables : @wasmoon_jit.NativeCallableBatch?
-  mut readonly_signatures : FixedArray[@types.FuncType]?
-  mut legacy_signatures : Array[
-    (Array[@types.ValueType], Array[@types.ValueType]),
-  ]
+  mut signatures : FixedArray[@types.FuncType]
   mut function_names : Array[String]
   mut name_resolver : ((Int32) -> String?)?
   mut total_funcs : Int32
@@ -141,8 +138,7 @@ fn JITFunctionStore::new() -> JITFunctionStore {
     overrides: Map([]),
     installed: None,
     nova_callables: None,
-    readonly_signatures: None,
-    legacy_signatures: [],
+    signatures: [],
     function_names: [],
     name_resolver: None,
     total_funcs: 0,
@@ -156,8 +152,7 @@ fn JITFunctionStore::clear(self : JITFunctionStore) -> Unit {
   self.overrides.clear()
   self.installed = None
   self.nova_callables = None
-  self.readonly_signatures = None
-  self.legacy_signatures = []
+  self.signatures = []
   self.function_names = []
   self.name_resolver = None
   self.total_funcs = 0
@@ -170,11 +165,7 @@ fn JITFunctionStore::has_signature(
   self : JITFunctionStore,
   index : Int32,
 ) -> Bool {
-  if self.readonly_signatures is Some(sigs) {
-    index >= 0 && index < sigs.length()
-  } else {
-    index >= 0 && index < self.legacy_signatures.length()
-  }
+  index >= 0 && index < self.signatures.length()
 }
 
 ///|
@@ -182,19 +173,8 @@ fn JITFunctionStore::signature(
   self : JITFunctionStore,
   index : Int32,
 ) -> (ReadOnlyArray[@types.ValueType], ReadOnlyArray[@types.ValueType]) {
-  if self.readonly_signatures is Some(sigs) {
-    if index >= 0 && index < sigs.length() {
-      let ft = sigs[index]
-      return (ft.params, ft.results)
-    }
-    return ([], [])
-  }
-  if index >= 0 && index < self.legacy_signatures.length() {
-    let (params, results) = self.legacy_signatures[index]
-    (ReadOnlyArray::from_array(params), ReadOnlyArray::from_array(results))
-  } else {
-    ([], [])
-  }
+  let ft = self.signatures[index]
+  (ft.params, ft.results)
 }
 
 ///|
@@ -355,10 +335,9 @@ fn module_install_error(
 fn stage_artifact_imports(
   imports : Array[@artifact.ImportIdentity],
   target : @wasmoon_jit.NativeTarget,
-  func_signatures : Array[(Array[@types.ValueType], Array[@types.ValueType])],
+  func_signatures : FixedArray[@types.FuncType],
   external_imports : (@artifact.ImportIdentity) -> @wasmoon_jit.ImportFunctionResolution,
   resource_budget : @runtime.ResourceBudget?,
-  readonly_signatures~ : FixedArray[@types.FuncType]? = None,
 ) -> (Map[String, Int64], @wasmoon_jit.InstalledTrampoline?) raise JITModuleLoadError {
   let targets : Map[String, Int64] = Map([])
   let offsets : Map[String, Int32] = Map([])
@@ -371,23 +350,12 @@ fn stage_artifact_imports(
     match external_imports(import_) {
       DirectImportFunction(pointer) if pointer != 0L => targets[name] = pointer
       HostImportFunctionAddr(address) => {
-        let (params, results) = match readonly_signatures {
-          Some(sigs) =>
-            if index >= 0 && index < sigs.length() {
-              let ft = sigs[index]
-              (ft.params[:].to_owned(), ft.results[:].to_owned())
-            } else {
-              ([], [])
-            }
-          None =>
-            if index >= 0 && index < func_signatures.length() {
-              func_signatures[index]
-            } else {
-              ([], [])
-            }
-        }
+        let ft = func_signatures[index]
         let code = @wasmoon_jit.build_hostcall_import_bytes(
-          params, results, address, target,
+          ft.params[:].to_owned(),
+          ft.results[:].to_owned(),
+          address,
+          target,
         ) catch {
           error =>
             raise ImportTrampolineCompilationFailed(
@@ -426,10 +394,9 @@ fn stage_artifact_imports(
 /// context, function table, executable mapping, or metadata registration.
 pub fn JITModule::load_artifact(
   loaded : @wasmoon_jit.LoadedArtifact,
-  func_signatures : Array[(Array[@types.ValueType], Array[@types.ValueType])],
+  func_signatures : FixedArray[@types.FuncType],
   function_names~ : Array[String] = [],
   name_resolver~ : ((Int32) -> String?)? = None,
-  readonly_signatures~ : FixedArray[@types.FuncType]? = None,
   callable_mask~ : ReadOnlyArray[Bool]? = None,
   debug_db~ : @wasmoon_jit.JITDebugDB? = None,
   resource_budget~ : @runtime.ResourceBudget? = None,
@@ -441,7 +408,6 @@ pub fn JITModule::load_artifact(
     fn(_) { UnsupportedImportFunction },
     function_names~,
     name_resolver~,
-    readonly_signatures~,
     callable_mask~,
     debug_db~,
     resource_budget~,
@@ -455,12 +421,11 @@ pub fn JITModule::load_artifact(
 /// Pass the validated start index when this module will run its own start.
 pub fn JITModule::load_with_import_resolver(
   loaded : @wasmoon_jit.LoadedArtifact,
-  func_signatures : Array[(Array[@types.ValueType], Array[@types.ValueType])],
+  func_signatures : FixedArray[@types.FuncType],
   resolve_import : (@artifact.ImportIdentity) -> @wasmoon_jit.ImportFunctionResolution,
   start~ : Int32? = None,
   function_names~ : Array[String] = [],
   name_resolver~ : ((Int32) -> String?)? = None,
-  readonly_signatures~ : FixedArray[@types.FuncType]? = None,
   callable_mask~ : ReadOnlyArray[Bool]? = None,
   debug_db~ : @wasmoon_jit.JITDebugDB? = None,
   resource_budget~ : @runtime.ResourceBudget? = None,
@@ -474,7 +439,6 @@ pub fn JITModule::load_with_import_resolver(
     debug_db,
     fn(context) { loaded.bind_safepoints(context.ctx) },
     name_resolver~,
-    readonly_signatures~,
     callable_mask~,
     start~,
     resource_budget~,
@@ -485,13 +449,12 @@ pub fn JITModule::load_with_import_resolver(
 ///|
 fn load_with_import_resolver_using_registrar(
   loaded : @wasmoon_jit.LoadedArtifact,
-  func_signatures : Array[(Array[@types.ValueType], Array[@types.ValueType])],
+  func_signatures : FixedArray[@types.FuncType],
   resolve_import : (@artifact.ImportIdentity) -> @wasmoon_jit.ImportFunctionResolution,
   function_names : Array[String],
   debug_db : @wasmoon_jit.JITDebugDB?,
   register_safepoints : (JITContext) -> Bool,
   name_resolver~ : ((Int32) -> String?)? = None,
-  readonly_signatures~ : FixedArray[@types.FuncType]? = None,
   callable_mask~ : ReadOnlyArray[Bool]? = None,
   nova~ : (@compiler.NovaCompiler, Int32?)? = None,
   start~ : Int32? = None,
@@ -499,11 +462,14 @@ fn load_with_import_resolver_using_registrar(
   entry_cache~ : @wasmoon_jit.EntryTrampolineCache = loaded.entry_trampolines(),
 ) -> JITModule raise JITModuleLoadError {
   let artifact = loaded.instance_metadata()
-  let sig_len = match readonly_signatures {
-    Some(sigs) => sigs.length()
-    None => func_signatures.length()
+  let total_funcs = func_signatures.length()
+  // A masked image may omit functions, but every installed entry needs its ABI.
+  guard total_funcs >= artifact.function_count else {
+    raise FunctionMetadataRegistrationFailed(
+      func_idx=artifact.function_count - 1,
+      message="missing function signature",
+    )
   }
-  let total_funcs = artifact.function_count.max(sig_len)
   guard JITContext::try_alloc(
       total_funcs,
       loaded,
@@ -528,7 +494,6 @@ fn load_with_import_resolver_using_registrar(
     func_signatures,
     resolve_import,
     resource_budget,
-    readonly_signatures~,
   )
   jit_module.import_batch = batch
   let installed = loaded.acquire_image(
@@ -594,8 +559,7 @@ fn load_with_import_resolver_using_registrar(
   jit_module.callable_mask = callable_mask
   jit_module.resource_budget = resource_budget
   jit_module.func_store.installed = Some(installed)
-  jit_module.func_store.readonly_signatures = readonly_signatures
-  jit_module.func_store.legacy_signatures = func_signatures
+  jit_module.func_store.signatures = func_signatures
   jit_module.func_store.function_names = function_names
   jit_module.func_store.name_resolver = name_resolver
   jit_module.func_store.total_funcs = func_count
@@ -1826,18 +1790,45 @@ pub fn JITModule::clear_hostcall_callback(self : JITModule) -> Unit {
 }
 
 ///|
-/// Initialize indirect table for call_indirect.
-/// table_size: number of table elements
-/// elem_init: array of (table_idx, func_idx, type_idx) triples
+/// Initialize a standalone table and its callable registry from the same
+/// module types. Each element maps a table index to a function index.
 pub fn JITModule::init_indirect_table(
   self : JITModule,
+  module_ : @types.Module,
   table_size : Int32,
-  elem_init : Array[(Int32, Int32, Int32)],
+  elem_init : Array[(Int32, Int32)],
 ) -> Unit {
-  if self.context is Some(ctx) && ctx.alloc_indirect_table(table_size) {
-    for (table_idx, func_idx, type_idx) in elem_init {
-      ctx.set_indirect(table_idx, func_idx, type_idx)
+  guard self.context is Some(ctx) && ctx.alloc_indirect_table(table_size) else {
+    return
+  }
+  let local_types = @types.compute_canonical_type_indices(
+    module_.types,
+    type_rec_groups=module_.type_rec_groups,
+  )
+  let parents = module_.types.map(ty => {
+    if ty.supertypes.length() > 0 {
+      local_types[ty.supertypes[0]]
+    } else {
+      -1
     }
+  })
+  let functions = []
+  for imp in module_.imports {
+    if imp.desc is Func(index) {
+      functions.push(index)
+    }
+  }
+  functions.append(module_.funcs)
+  let entries = []
+  for i, index in functions {
+    let ptr = self.get_func_ptr(i)
+    if ptr != 0L {
+      entries.push((ptr, local_types[index]))
+    }
+  }
+  self.set_callable_types(local_types, parents, entries, [])
+  for (table_idx, func_idx) in elem_init {
+    ctx.set_indirect(table_idx, func_idx, functions[func_idx])
   }
 }
 

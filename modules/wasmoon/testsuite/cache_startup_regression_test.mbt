@@ -16,7 +16,7 @@ fn bind_cached_jit_instance(
   let mask = instance.callable_function_mask()
   let jm = @jit.JITModule::load_with_import_resolver(
     loaded,
-    [],
+    readonly_signatures,
     @core_jit.jit_import_resolver(instance, store),
     start=validated.start(),
     name_resolver=Some(fn(idx) {
@@ -25,7 +25,6 @@ fn bind_cached_jit_instance(
         None => validated.jit_function_name_opt(idx)
       }
     }),
-    readonly_signatures=Some(readonly_signatures),
     callable_mask=if mask.is_empty() { None } else { Some(mask) },
     resource_budget=store.resource_budget,
   )

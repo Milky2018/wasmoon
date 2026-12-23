@@ -671,3 +671,38 @@ test "Tiered preserves loop locals through polls and charges taken backedges" {
     }
   }
 }
+
+///|
+test "native funcref results reject invalid encodings and unknown Store addresses" {
+  let store = @runtime.Store::with_c_heap()
+  defer store.close()
+  let (instance, ctx) = instantiate_nova(
+    store,
+    nova_input("(module (func) (func))"),
+    Imports(store),
+  )
+  defer ctx.close()
+  fn decode(raw : Int64) -> Array[@types.Value] raise JITCoreCallError {
+    decode_jit_entry_results([raw], [FuncRef], store, ctx.jit_module, instance)
+  }
+  assert_eq(decode(0L), [Null])
+  assert_eq(decode(-1L), [FuncRef(instance.func_addrs[0])])
+  assert_eq(decode(@wasmoon_jit.encode_store_funcref(instance.func_addrs[1])), [
+    FuncRef(instance.func_addrs[1]),
+  ])
+  for
+    invalid in [
+      1L,
+      -3L,
+      -4294967297L,
+      @wasmoon_jit.encode_store_funcref(12345),
+      @wasmoon_jit.tag_funcref_ptr(0L),
+    ] {
+    try decode(invalid) catch {
+      HostInvocation(InvalidHandle) => ()
+      e => fail(e.to_string())
+    } noraise {
+      _ => fail("accepted invalid funcref")
+    }
+  }
+}

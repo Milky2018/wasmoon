@@ -237,9 +237,7 @@ async fn run_case(
     cmd.push("-W")
     cmd.push("stack-switching")
   }
-  if mode == "interp" {
-    cmd.push("--no-jit")
-  }
+  cmd.append(["--engine", mode])
   let out = dir + "/stdout.txt"
   let err = dir + "/stderr.txt"
   record["command"] = Json(cmd)
@@ -336,8 +334,8 @@ async fn main {
     return
   }
   let modes = match args.values["mode"][0] {
-    "both" => ["interp", "jit"]
-    "jit" | "interp" as m => [m]
+    "both" => ["interp", "eager"]
+    "eager" | "interp" as m => [m]
     _ => fail("invalid mode")
   }
   let filters = args.values.get("filter").unwrap_or(["*"])

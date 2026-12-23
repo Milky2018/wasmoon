@@ -19,9 +19,7 @@ pub fn bind_nova(@runtime.Store, @validator.ValidatedModule, @runtime.ModuleInst
 
 pub fn bind_owned_jit_module_context(@types.Module, @jit.JITModule, @runtime.ModuleInstance, @runtime.Store, classify_suspension? : (@runtime.RuntimeError) -> Bool, require_fiber_stack? : Bool, use_subtype_indirect_check? : Bool) -> (JITModuleContext, FuncrefRegistration) raise JITInstanceBindError
 
-pub fn build_func_signatures(@types.Module) -> Array[(Array[@types.ValueType], Array[@types.ValueType])]
-
-pub fn build_readonly_func_signatures(@types.Module) -> FixedArray[@types.FuncType]
+pub fn build_func_signatures(@types.Module) -> FixedArray[@types.FuncType]
 
 pub fn build_validated_readonly_func_signatures(@validator.ValidatedModule) -> FixedArray[@types.FuncType]
 
@@ -98,11 +96,6 @@ pub fn JITCompiler::JITCompiler((@types.Module, @runtime.ModuleInstance, @runtim
 pub(all) enum JITCoreCallOutcome {
   NativeCoreReturned(Array[@types.Value])
   NativeCoreSuspended(@wasmoon_jit.NativeSuspensionReason, JITCoreContinuation)
-}
-
-pub(all) enum JITCoreCallWithExceptionOutcome {
-  Returned(Array[@types.Value])
-  Suspended(@wasmoon_jit.NativeSuspensionReason, JITCoreContinuation)
   Thrown(@runtime.RootedValue)
 }
 
@@ -114,7 +107,6 @@ pub(all) enum JITCoreCallWithExceptionResult {
 type JITCoreContinuation
 pub fn JITCoreContinuation::cancel(Self) -> Unit
 pub fn JITCoreContinuation::continue_execution(Self) -> JITCoreCallOutcome raise JITCoreCallError
-pub fn JITCoreContinuation::continue_execution_with_exception(Self) -> JITCoreCallWithExceptionOutcome raise JITCoreCallError
 
 pub struct JITModuleContext {
   jit_module : @jit.JITModule
@@ -135,7 +127,6 @@ pub fn JITModuleContext::call_core_func(Self, @runtime.Store, @runtime.ModuleIns
 pub async fn JITModuleContext::call_core_func_async(Self, @runtime.Store, @runtime.ModuleInstance, Int32, Array[@types.Value]) -> Array[@types.Value] raise JITCoreCallError
 pub async fn JITModuleContext::call_core_func_async_with_exception(Self, @runtime.Store, @runtime.ModuleInstance, Int32, Array[@types.Value]) -> JITCoreCallWithExceptionResult raise JITCoreCallError
 pub fn JITModuleContext::call_core_func_resumable(Self, @runtime.Store, @runtime.ModuleInstance, Int32, Array[@types.Value]) -> JITCoreCallOutcome raise JITCoreCallError
-pub fn JITModuleContext::call_core_func_resumable_with_exception(Self, @runtime.Store, @runtime.ModuleInstance, Int32, Array[@types.Value]) -> JITCoreCallWithExceptionOutcome raise JITCoreCallError
 pub fn JITModuleContext::call_core_func_with_exception(Self, @runtime.Store, @runtime.ModuleInstance, Int32, Array[@types.Value]) -> JITCoreCallWithExceptionResult raise JITCoreCallError
 pub fn JITModuleContext::close(Self) -> Unit
 pub fn JITModuleContext::install_hostcall_dispatcher(Self, @runtime.Store, @runtime.ModuleInstance, before_dispatch? : () -> Unit raise @runtime.RuntimeError, after_dispatch? : () -> Unit raise @runtime.RuntimeError, classify_suspension? : (@runtime.RuntimeError) -> Bool) -> Unit raise @runtime.RuntimeError

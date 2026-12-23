@@ -132,13 +132,11 @@ fn build_command() -> @argparse.Command {
           OptionArg(
             "engine",
             about="Core execution engine: tiered (default), eager, nova or interp",
-            conflicts_with=["no-jit"],
           ),
           OptionArg("invoke", about="Function to invoke"),
           OptionArg(
             "explore-output",
             about="Write a fresh HTML report for the main module (requires --engine eager, bypasses cache)",
-            conflicts_with=["no-jit"],
           ),
           OptionArg(
             "arg",
@@ -182,19 +180,23 @@ fn build_command() -> @argparse.Command {
             "apply-priority",
             about="Request higher scheduling priority for this run (best effort)",
           ),
-          FlagArg("no-jit", about="Disable JIT compilation (use interpreter)"),
         ],
       ),
       Command(
         "test",
         about="Run WebAssembly test script (.wast format)",
-        options=[wasm],
+        options=[
+          wasm,
+          OptionArg(
+            "engine",
+            about="Core execution engine: eager (default), tiered, nova or interp",
+          ),
+        ],
         positionals=[
           PositionArg("file", about="Path to WAST file", num_args=required),
         ],
         flags=[
           formbt,
-          FlagArg("no-jit", about="Disable JIT compilation (use interpreter)"),
           FlagArg(
             "wasmtime-validation",
             about="Include Wasmtime engine build restrictions in assert_invalid",
@@ -383,9 +385,6 @@ async fn main {
   }
   let matches = build_command().parse(argv~) catch {
     err => {
-      if legacy_debug_hint(argv) is Some(hint) {
-        @logger.plain_error(hint)
-      }
       write_usage(err.to_string())
       @env.exit(2)
       return
@@ -478,7 +477,7 @@ async fn main {
     "test" =>
       @commands.run_testsuite(
         sub.values["file"][0],
-        use_jit~,
+        engine~,
         show_success=sub.flags.get("show-success") is Some(true),
         features~,
         formbt=sub.flags.get("formbt") is Some(true),

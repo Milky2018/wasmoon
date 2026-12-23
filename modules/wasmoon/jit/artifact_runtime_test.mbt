@@ -111,7 +111,7 @@ test "JITModule publishes a complete installed artifact" {
   }
   let jit_module = @jit.JITModule::load_artifact(
     load_runtime_artifact(artifact),
-    [([], [I32])],
+    [FuncType([], [I32])],
     function_names=["answer"],
   )
   guard jit_module.get_func_by_name("answer") is Some(function) else {
@@ -138,7 +138,7 @@ test "JITModule preserves native fiber allocation failure" {
   }
   let jit_module = @jit.JITModule::load_artifact(
     load_runtime_artifact(artifact),
-    [([], [I32])],
+    [FuncType([], [I32])],
     function_names=["answer"],
   )
   guard jit_module.get_func_by_name("answer") is Some(function) else {
@@ -198,7 +198,7 @@ test "JITModule resolves imported Code symbols transactionally" {
   defer host.release()
   let jit_module = @jit.JITModule::load_with_import_resolver(
     load_runtime_artifact(artifact),
-    [([], []), ([], [])],
+    [FuncType([], []), FuncType([], [])],
     single_runtime_import("host", DirectImportFunction(host.entry_address())),
     function_names=["host", "caller"],
   )
@@ -231,7 +231,7 @@ test "JITModule resolves named Wasmoon runtime symbols" {
       artifact,
       runtime_symbols=@wasmoon_jit.wasmoon_runtime_external_symbols(),
     ),
-    [([], [])],
+    [FuncType([], [])],
     function_names=["poller"],
   )
   debug_inspect(
@@ -260,7 +260,7 @@ test "JITModule retains generated hostcall import trampolines" {
   }
   let jit_module = @jit.JITModule::load_with_import_resolver(
     load_runtime_artifact(artifact),
-    [([], [])],
+    [FuncType([], [])],
     single_runtime_import("hostcall", HostImportFunctionAddr(0)),
   )
   debug_inspect(jit_module.get_func_count(), content="1")
@@ -282,7 +282,7 @@ test "failed artifact replacement leaves the previous module executable" {
   }
   let previous = @jit.JITModule::load_artifact(
     load_runtime_artifact(good_artifact),
-    [([], [I32])],
+    [FuncType([], [I32])],
     function_names=["answer"],
   )
   let missing = @artifact.ExternalSymbol("missing.runtime.symbol")
@@ -301,7 +301,7 @@ test "failed artifact replacement leaves the previous module executable" {
   let failed = try
     @jit.JITModule::load_artifact(
       load_runtime_artifact(bad_artifact, runtime_symbols=[missing]),
-      [([], [])],
+      [FuncType([], [])],
     )
   catch {
     error => error

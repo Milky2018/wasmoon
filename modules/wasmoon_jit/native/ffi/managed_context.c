@@ -64,10 +64,6 @@ static void *wrap_jit_context(int64_t ctx_ptr) {
     return payload;
 }
 
-MOONBIT_FFI_EXPORT void *wasmoon_jit_alloc_context_managed(int func_count) {
-    return wrap_jit_context((int64_t)alloc_context_internal(func_count));
-}
-
 MOONBIT_FFI_EXPORT void *wasmoon_jit_null_function_address(void) {
     return NULL;
 }

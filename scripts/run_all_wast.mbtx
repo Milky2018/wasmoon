@@ -13,7 +13,7 @@ import {
 async fn run_suite(
   files : Array[String],
   binary : String,
-  jit~ : Bool,
+  mode~ : String,
   seconds~ : Int32,
   dump~ : Bool,
 ) -> Set[String] {
@@ -22,16 +22,12 @@ async fn run_suite(
   let failed = []
   let mut passed_count = 0
   let mut failed_count = 0
-  let mode = if jit { "JIT" } else { "Interpreter" }
   println(
     "Running \{files.length()} files in \{mode} mode (timeout \{seconds}s)",
   )
   for path in files {
     try {
-      let args = ["test", path]
-      if !jit {
-        args.push("--no-jit")
-      }
+      let args = ["test", "--engine", mode, path]
       let result = @async.with_timeout(seconds * 1000, () => {
         @process.run(
           binary,
@@ -100,12 +96,11 @@ async fn main {
     "run_all_wast",
     flags=[
       FlagArg("rec", long="rec"),
-      FlagArg("jit", long="only-jit", conflicts_with=["interp"]),
-      FlagArg("interp", long="only-interp"),
       FlagArg("dump", long="dump-failures"),
       FlagArg("no-qemu", long="no-qemu-relax"),
     ],
     options=[
+      OptionArg("engine", long="engine"),
       OptionArg("dir", long="dir", default_values=[
         "tests/upstream/core-spec",
       ]),
@@ -160,11 +155,12 @@ async fn main {
   let dump = args.flags.get("dump") == Some(true)
   let mut failed = false
   let mut interp_passed = None
-  for jit in [false, true] {
-    if (jit && args.flags.get("interp") == Some(true)) ||
-      (!jit && args.flags.get("jit") == Some(true)) {
-      continue
+  let modes = args.values.get("engine").unwrap_or(["interp", "eager"])
+  for mode in modes {
+    guard ["interp", "nova", "eager", "tiered"].contains(mode) else {
+      fail("unknown engine " + mode)
     }
+    let jit = mode != "interp"
     let scale = if !relax {
       1.0
     } else if jit {
@@ -173,7 +169,7 @@ async fn main {
       interp_scale
     }
     let seconds = (base.to_double() * scale).round().to_int().max(1)
-    let passed = run_suite(files, binary, jit~, seconds~, dump~)
+    let passed = run_suite(files, binary, mode~, seconds~, dump~)
     if !jit {
       interp_passed = Some(passed)
     } else if interp_passed is Some(previous) {

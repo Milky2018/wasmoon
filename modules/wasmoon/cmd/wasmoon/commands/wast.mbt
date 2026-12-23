@@ -7,7 +7,7 @@ fn is_truthy_env(v : String) -> Bool {
 /// Run a WAST test script
 pub async fn run_testsuite(
   wast_path : String,
-  use_jit~ : Bool,
+  engine~ : Engine,
   show_success~ : Bool,
   features~ : @validator.WasmFeatures = WasmFeatures(),
   nan_canonicalization~ : Bool = false,
@@ -34,20 +34,9 @@ pub async fn run_testsuite(
   // report below it, and a heading with no report reads like a run that was
   // cut short rather than one that never started.
   println("Running WAST script: \{wast_path}")
-  let tiered = use_jit &&
-    is_truthy_env(@env.get_env_var("WASMOON_WAST_TIERED").unwrap_or(""))
-  if tiered && formbt {
-    @logger.error("WASMOON_WAST_TIERED does not support --formbt")
-    return 1
-  }
-  let jit_status = if tiered {
-    "tiered"
-  } else if use_jit {
-    "enabled"
-  } else {
-    "disabled"
-  }
-  println("JIT: \{jit_status}")
+  let use_jit = !(engine is Interp)
+  let use_nova = engine is (Tiered | Nova)
+  println("Engine: \{engine.name()}")
   println("=".repeat(50))
 
   let mut compiled_modules = 0
@@ -59,15 +48,15 @@ pub async fn run_testsuite(
     Some(
       JITCompiler((mod_, instance, store) => {
         attempts += 1
-        if tiered {
-          // Resolve lazily and exhaust the budget on the first backedge
-          // or return. Cooperative WAST threads also require poll sites.
+        if use_nova {
+          // Tiered exercises OSR at the first backedge. Nova never promotes.
+          // Cooperative WAST threads require poll sites in both modes.
           try {
             let ctx = @core_jit.bind_nova(
               store,
               @validator.ValidatedModule::new_with_context(mod_, features~),
               instance,
-              budget=Some(1),
+              budget=if engine is Tiered { Some(1) } else { None },
               enable_cancellation=true,
               source_module=None,
               instruction_sources=[],
@@ -75,7 +64,7 @@ pub async fn run_testsuite(
             compiled_modules += 1
             return Ok(ctx)
           } catch {
-            e => return Err("WAST tiered: \{e}")
+            e => return Err("WAST \{engine.name()}: \{e}")
           }
         }
         compile_native_module_context(
@@ -133,9 +122,9 @@ pub async fn run_testsuite(
       Some(v) => is_truthy_env(v)
       None => false
     }) {
-    if tiered {
+    if use_nova {
       println(
-        "WAST tiered trace: attempts=\{attempts} bound_modules=\{compiled_modules}",
+        "WAST \{engine.name()} trace: attempts=\{attempts} bound_modules=\{compiled_modules}",
       )
     } else {
       println(

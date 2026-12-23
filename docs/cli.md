@@ -16,7 +16,7 @@ For [registry installation](../modules/wasmoon/README.mbt.md#installation) check
 
 Use `-W` for WebAssembly proposals, `-S` for Preview 1 host settings and
 `-D` for diagnostics. Ask the subcommand for its supported keys.
-Use `--formbt` to tune the JIT for MoonBit-generated Wasm. On `run`,
+Use `--formbt` to tune the JIT for MoonBit-generated Wasm. On `run` and `test`,
 this option requires `--engine eager`.
 
 ```sh
@@ -26,10 +26,6 @@ this option requires `--engine eager`.
 ./wasmoon run --engine eager -D debug-info,logging examples/hello_wasi.wat
 ./wasmoon-tools validate -W gc=n examples/add.wat
 ```
-
-Replace standalone `-W` with `-D debug-info` and standalone `-D` or `--debug`
-with `-D logging`. See the [migration table](feature-control.md#migration)
-for the grouped options that replace retired flags.
 
 Explicit settings override the Core baseline. For example,
 `-W all-proposals=n,gc=y` also enables function references and reference types.
@@ -52,8 +48,7 @@ Options:
   Otherwise it starts with [Nova](nova.md) and promotes hot functions and loops.
 - `--engine eager` uses the optimizing compiler up front on a cache miss.
 - `--engine nova` compiles functions on first call without promotion.
-- `--engine interp` runs the interpreter. The equivalent `--no-jit` flag
-  conflicts with any explicit `--engine`.
+- `--engine interp` runs the interpreter.
 - `--explore-output FILE` saves an [interactive JIT report](#capturing-a-run).
   This option and enabled `debug-info`, `dump-on-trap` and `formbt` switches
   require `--engine eager`. All engines accept `-D logging`.
@@ -71,7 +66,8 @@ Options:
 Execute a WAST (WebAssembly Script Test) file. WAST files contain test assertions for WebAssembly modules.
 
 Options:
-- `--no-jit`: Run tests in interpreter-only mode
+- `--engine` selects `eager` (default), `tiered`, `nova` or `interp`.
+  Tiered WAST tests use a budget of one to exercise OSR on the first backedge.
 
 Example:
 ```bash
@@ -215,9 +211,8 @@ index and byte offset and causes a nonzero exit.
 with the actual entry, preload bindings and memory limits. It bypasses cache
 reads and writes and produces the HTML file before invoking the requested
 export. Program output remains on stdout. A later trap leaves the report
-available. Failures before compilation, including an exit during module
-initialization, can prevent report creation. This option conflicts with
-`--no-jit`. Unlike offline exploration, this command executes the program.
+available. The main module compiles before its start function runs. A preload
+failure can prevent report creation. This command executes the program.
 
 To model an embedding offline, use `--formbt` for the MoonBit profile.
 In either profile, `--open-store` disables private table specialization
@@ -262,7 +257,7 @@ Disassemble a binary WebAssembly file to text format.
 moonx scripts/run_all_wast.mbtx --rec
 
 # Run without JIT (interpreter only)
-./wasmoon test --no-jit tests/upstream/core-spec/i32.wast
+./wasmoon test --engine interp tests/upstream/core-spec/i32.wast
 ```
 
 ### Debugging JIT Output

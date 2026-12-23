@@ -38,7 +38,6 @@ Options:
   -h, --help                         Show help information.
   --formbt                           Tune code generation for MoonBit Wasm (requires --engine eager)
   --apply-priority                   Request higher scheduling priority for this run (best effort)
-  --no-jit                           Disable JIT compilation (use interpreter)
   -W, --wasm <wasm>                  Core Wasm features (-W help)
   -D, --debug <debug>                Debug options (-D help)
   --engine <engine>                  Core execution engine: tiered (default), eager, nova or interp
@@ -127,7 +126,6 @@ Options:
   -h, --help                         Show help information.
   --formbt                           Tune code generation for MoonBit Wasm (requires --engine eager)
   --apply-priority                   Request higher scheduling priority for this run (best effort)
-  --no-jit                           Disable JIT compilation (use interpreter)
   -W, --wasm <wasm>                  Core Wasm features (-W help)
   -D, --debug <debug>                Debug options (-D help)
   --engine <engine>                  Core execution engine: tiered (default), eager, nova or interp
@@ -157,10 +155,10 @@ Arguments:
 Options:
   -h, --help             Show help information.
   --formbt               Tune JIT code generation for MoonBit Wasm
-  --no-jit               Disable JIT compilation (use interpreter)
   --wasmtime-validation  Include Wasmtime engine build restrictions in assert_invalid
   --show-success         Print successful assertions (default: only print failures)
   -W, --wasm <wasm>      Core Wasm features (-W help)
+  --engine <engine>      Core execution engine: eager (default), tiered, nova or interp
 "" (escaped)
 [2]
 
@@ -566,7 +564,7 @@ Error: inherit-stdin=y requires -S cli=y
 help: remove cli=n or disable inherit-stdin
 [2]
 
-$ moonx Milky2018/wasmoon/cmd/wasmoon run --no-jit -D debug-info missing.wasm
+$ moonx Milky2018/wasmoon/cmd/wasmoon run --engine interp -D debug-info missing.wasm
 @STDOUT (empty)
 @STDERR
 Error: debug-info=y requires --engine eager
@@ -575,7 +573,6 @@ Error: debug-info=y requires --engine eager
 $ moonx Milky2018/wasmoon/cmd/wasmoon run -W missing.wasm
 @STDOUT (empty)
 @STDERR
-help: -W now takes Wasm options. Use --engine eager -D debug-info for DWARF.
 error: 'file' requires at least 1 values but only 0 were provided
 
 Usage: wasmoon run [options] <file> [args...]
@@ -590,7 +587,6 @@ Options:
   -h, --help                         Show help information.
   --formbt                           Tune code generation for MoonBit Wasm (requires --engine eager)
   --apply-priority                   Request higher scheduling priority for this run (best effort)
-  --no-jit                           Disable JIT compilation (use interpreter)
   -W, --wasm <wasm>                  Core Wasm features (-W help)
   -D, --debug <debug>                Debug options (-D help)
   --engine <engine>                  Core execution engine: tiered (default), eager, nova or interp
@@ -608,7 +604,6 @@ Options:
 $ moonx Milky2018/wasmoon/cmd/wasmoon run --debug missing.wasm
 @STDOUT (empty)
 @STDERR
-help: -D and --debug now take options. Use -D logging for debug output.
 error: 'file' requires at least 1 values but only 0 were provided
 
 Usage: wasmoon run [options] <file> [args...]
@@ -623,7 +618,6 @@ Options:
   -h, --help                         Show help information.
   --formbt                           Tune code generation for MoonBit Wasm (requires --engine eager)
   --apply-priority                   Request higher scheduling priority for this run (best effort)
-  --no-jit                           Disable JIT compilation (use interpreter)
   -W, --wasm <wasm>                  Core Wasm features (-W help)
   -D, --debug <debug>                Debug options (-D help)
   --engine <engine>                  Core execution engine: tiered (default), eager, nova or interp

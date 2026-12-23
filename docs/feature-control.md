@@ -32,7 +32,7 @@ wasmoon run -W help
 | `-S, --wasi` | `cli=y`, `inherit-stdin=y`, `inherit-stdout=y`, `inherit-stderr=y`, `inherit-env=n` | Built-in Preview 1 host in `run` |
 | `-D, --debug` | `logging=n`, `debug-info=n`, `dump-on-trap=n` | Diagnostics and DWARF registration |
 
-Use `--no-jit` to select the interpreter. File names, `--invoke`, `--arg`,
+Use `--engine interp` for Core execution in the interpreter. File names, `--invoke`, `--arg`,
 `--preload`, `--dir`, `--dir-ro`, `--env`, output formats, inspection filters,
 network grants and test harness options remain separate command arguments.
 Core commands and Component execution share the MilkIR optimization pipeline.
@@ -42,8 +42,8 @@ Each execution path retains its required cancellation checks.
 
 | Command | Accepted settings |
 | --- | --- |
-| `run` | All Core `-W` settings, all `-S` and `-D` keys, `--engine` (default `tiered`), `--formbt`, `--no-jit` |
-| `test` | Core proposals, NaN canonicalization, `--formbt`, `--no-jit`. WAST host fixtures and `--wasmtime-validation` remain independent. |
+| `run` | All Core `-W` settings, all `-S` and `-D` keys, `--engine` (default `tiered`), `--formbt` |
+| `test` | Core proposals, NaN canonicalization, `--formbt`, `--engine` (default `eager`). WAST host fixtures and `--wasmtime-validation` remain independent. |
 | `explore` | Core proposals, NaN canonicalization, `-D logging`, `--formbt`, `--enable-cancellation`. Compiles without executing or reading the cache. |
 | `wasmoon-tools validate`, Core `wat2wasm` | Core proposals only. Component text conversion rejects Core flags. |
 | `component --validate`, `--run`, `--invoke`, `component-test`, `serve` | Core proposals for nested modules and middleware, plus `-W component-implements`. Execution accepts `--formbt`. |
@@ -89,7 +89,7 @@ remaining arguments unchanged, including `-W` and `-D`.
 | `--dir`, `--dir-ro`, `--env` in Core `run` | none | Require `cli=y`. |
 | `-D debug-info`, `dump-on-trap` | n | Enabling either requires `--engine eager`. Other engines reject these settings with exit code 2. |
 | `-D logging` | n | Independent of DWARF. On `component` it requires `--run --http`. |
-| `--formbt` | off | Enables MoonBit-specific JIT optimizations (closure/adapter specialization, unused GC struct elision, balanced RC and adjacent memory folds). Requires `--engine eager` for `run`. Combining it with `--no-jit` exits with 2. |
+| `--formbt` | off | Enables MoonBit-specific JIT optimizations (closure/adapter specialization, unused GC struct elision, balanced RC and adjacent memory folds). Requires `--engine eager` for Core `run` and `test`. |
 | `--enable-cancellation` | off | Models cancellation safepoints in `explore`. Execution retains required checks. |
 
 ### Reading a diagnostic
@@ -120,25 +120,6 @@ top-level instruction. Nested component errors include the path to the Core
 module, such as `component[0] / core module[1]`. For HTTP middleware, the file
 name identifies the failing input. Component commands retain their output and
 guest status conventions. Use `settings` to inspect the defaults.
-
-### Migration
-
-Use the grouped options below in place of the retired flags.
-
-| Retired spelling | Replacement |
-| --- | --- |
-| Standalone `-W`, `--dwarf` | `--engine eager -D debug-info` |
-| Standalone `-D`, `--debug` | `-D logging` |
-| `--dump-on-trap` | `--engine eager -D dump-on-trap` |
-| `--canonicalize-nans` | `-W nan-canonicalization` |
-| `--stack-switching` | `-W stack-switching` |
-| `--no-bulk-memory` | `-W bulk-memory=n` |
-| `--no-component-implements` | `-W component-implements=n` |
-
-The WASI parser now rejects unknown keys and invalid values. In particular,
-`n` disables inheritance. Previously any value other than the literal `false`
-could enable it. The [P1 runner](../scripts/run_wasmtime_p1.mbtx) uses Wasmoon's
-`-S common` shorthand for inheriting standard streams.
 
 ## Core feature policy
 

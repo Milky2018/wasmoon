@@ -12,7 +12,7 @@ on:
         description: Execution mode
         default: both
         type: choice
-        options: [both, interp, jit]
+        options: [both, interp, eager]
 
 permissions:
   contents: read

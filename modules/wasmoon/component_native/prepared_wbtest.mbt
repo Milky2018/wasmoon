@@ -503,7 +503,7 @@ test "failed global binding publishes neither cells nor callable registrations" 
     let (store, instance) = @executor.instantiate_module(module_)
     defer store.close()
     fn load() -> @jit.JITModule raise {
-      @jit.JITModule::load_artifact(loaded, [([], [I32])])
+      @jit.JITModule::load_artifact(loaded, [FuncType([], [I32])])
     }
     let jm = load()
     let candidate = jm.get_func_ptr(0)
@@ -586,7 +586,7 @@ test "rollback and both close orders return bound JIT code reservations" {
     fn bind() -> @core_jit.JITModuleContext raise {
       let jm = @jit.JITModule::load_artifact(
         loaded,
-        [([], [I32])],
+        [FuncType([], [I32])],
         resource_budget=Some(budget),
       )
       @core_jit.bind_owned_jit_module_context(module_, jm, instance, store, classify_suspension=fn(

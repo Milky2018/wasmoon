@@ -12,7 +12,12 @@ test "folded bulk lengths keep both complete bounds checks and source offsets" {
   }
   let jit = @jit.JITModule::load_artifact(
     verify_compiled_jit_artifact(artifact),
-    [([], [I32]), ([I32, I32], []), ([I32, I32], []), ([I32], [I32])],
+    [
+      FuncType([], [I32]),
+      FuncType([I32, I32], []),
+      FuncType([I32, I32], []),
+      FuncType([I32], [I32]),
+    ],
   )
   defer jit.close()
   assert_false(jit.alloc_guarded_memory(1, Some(1)).is_null())

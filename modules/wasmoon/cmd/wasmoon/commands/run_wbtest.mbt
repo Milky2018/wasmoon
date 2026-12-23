@@ -449,10 +449,10 @@ test "CLI JIT signatures follow function indices with mixed imports" {
       #| (func (result f32) f32.const 1))
     ),
   )
-  debug_inspect(
-    @core_jit.build_func_signatures(code),
-    content="[([I32], [I64]), ([], [F32])]",
-  )
+  assert_eq(@core_jit.build_func_signatures(code), [
+    FuncType([I32], [I64]),
+    FuncType([], [F32]),
+  ])
 }
 
 ///|
@@ -868,13 +868,13 @@ async test "validated JIT cache persists and reuses large scalar functions acros
   // Function 0 ($mix) is reused from its .cwasm.func entry; only wrapper function 1 translates.
   debug_inspect(translated_b, content="[1]")
   let mod_a = @jit.JITModule::load_artifact(loaded_a, [
-    ([I64], [I64]),
-    ([I64], [I64]),
+    FuncType([I64], [I64]),
+    FuncType([I64], [I64]),
   ])
   defer mod_a.close()
   let mod_b = @jit.JITModule::load_artifact(loaded_b, [
-    ([I64], [I64]),
-    ([I64], [I64]),
+    FuncType([I64], [I64]),
+    FuncType([I64], [I64]),
   ])
   defer mod_b.close()
   let out_a = mod_a.call_with_context(mod_a.get_func(1).unwrap(), [42L])
@@ -958,7 +958,7 @@ test "formbt expands loop checks and preserves the failing call's source" {
     assert_eq(calls.length(), expected_calls)
     let module_ = @jit.JITModule::load_artifact(
       verify_compiled_jit_artifact(@artifact.decode(@artifact.encode(artifact))),
-      [([I32, I32, I32], []), ([I32, I32], [])],
+      [FuncType([I32, I32, I32], []), FuncType([I32, I32], [])],
     )
     defer module_.close()
     let scan = module_.get_func(1).unwrap()
@@ -1133,7 +1133,7 @@ test "stripped array_length preserves a yielded argument and the faulting load's
   let artifact = compile_module(bytes, enable_cancellation=true, formbt=true)
   let module_ = @jit.JITModule::load_artifact(
     verify_compiled_jit_artifact(artifact),
-    [([I32], [I32]), ([I32], [I32])],
+    [FuncType([I32], [I32]), FuncType([I32], [I32])],
   )
   defer module_.close()
   assert_false(module_.alloc_guarded_memory(1, Some(1)).is_null())
@@ -1187,7 +1187,10 @@ test "slow polls preserve floating-point and full vector arguments across a yiel
   let artifact = compile_module(bytes, enable_cancellation=true)
   let m = @jit.JITModule::load_artifact(
     verify_compiled_jit_artifact(artifact),
-    [(Array::make(9, V128) + [F64], [I64]), ([], [I64])],
+    [
+      FuncType((Array::make(9, @types.ValueType::V128) + [F64])[:], [I64]),
+      FuncType([], [I64]),
+    ],
   )
   defer m.close()
   assert_true(m.set_cooperative_scheduling(true, quantum=1))
@@ -1216,7 +1219,7 @@ test "slow loop polls preserve a loop-carried value after its input dies" {
   let artifact = compile_module(bytes, enable_cancellation=true)
   let m = @jit.JITModule::load_artifact(
     verify_compiled_jit_artifact(artifact),
-    [([I32, I32], [I32])],
+    [FuncType([I32, I32], [I32])],
   )
   defer m.close()
   let ticks = Ref(0)
