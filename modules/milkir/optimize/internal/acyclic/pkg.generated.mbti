@@ -4,9 +4,12 @@ package "Milky2018/milkir/optimize/internal/acyclic"
 import {
   "Milky2018/milkir",
   "Milky2018/milkir/optimize/internal/analysis",
+  "moonbitlang/core/ref",
 }
 
 // Values
+pub fn fold_linear_constants(@milkir.Function, @ref.Ref[Bool]) -> Bool
+
 pub fn run_acyclic_optimization_with_budget_and_analysis(@milkir.Function, Int32, @analysis.FunctionAnalysis) -> AcyclicOptimizeStats
 
 // Errors

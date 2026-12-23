@@ -8,8 +8,9 @@ fn fold_pure_integer_binary(
   let a = sign_extend_integer(a, width)
   let b = sign_extend_integer(b, width)
   let amount = normalized_shift(b, width)
-  let unsigned = a.reinterpret_as_uint64() &
-    integer_mask(width).reinterpret_as_uint64()
+  let mask = integer_mask(width).reinterpret_as_uint64()
+  let unsigned = a.reinterpret_as_uint64() & mask
+  let unsigned_b = b.reinterpret_as_uint64() & mask
   let result = match op {
     Add => a + b
     Sub => a - b
@@ -32,9 +33,84 @@ fn fold_pure_integer_binary(
       } else {
         ((unsigned >> amount) | (unsigned << (width - amount))).reinterpret_as_int64()
       }
-    _ => return None
+    SignedDiv =>
+      if width == 32 {
+        let a32 = a.to_int()
+        let b32 = b.to_int()
+        if b32 == 0 || (a32 == -2147483648 && b32 == -1) {
+          return None
+        }
+        (a32 / b32).to_int64()
+      } else {
+        if b == 0L || (a == -9223372036854775808L && b == -1L) {
+          return None
+        }
+        a / b
+      }
+    UnsignedDiv => {
+      if unsigned_b == 0UL {
+        return None
+      }
+      (unsigned / unsigned_b).reinterpret_as_int64()
+    }
+    SignedRem =>
+      if width == 32 {
+        let a32 = a.to_int()
+        let b32 = b.to_int()
+        if b32 == 0 {
+          return None
+        } else if b32 == -1 {
+          0L
+        } else {
+          (a32 % b32).to_int64()
+        }
+      } else if b == 0L {
+        return None
+      } else if b == -1L {
+        0L
+      } else {
+        a % b
+      }
+    UnsignedRem => {
+      if unsigned_b == 0UL {
+        return None
+      }
+      (unsigned % unsigned_b).reinterpret_as_int64()
+    }
+    UnsignedMulHigh | SignedMulHigh => return None
   }
   Some(sign_extend_integer(result, width))
+}
+
+///|
+fn fold_integer_compare(
+  cc : @milkir.IntCC,
+  a : Int64,
+  b : Int64,
+  width : Int32,
+) -> Int64 {
+  let a = sign_extend_integer(a, width)
+  let b = sign_extend_integer(b, width)
+  let mask = integer_mask(width).reinterpret_as_uint64()
+  let ua = a.reinterpret_as_uint64() & mask
+  let ub = b.reinterpret_as_uint64() & mask
+  let matched = match cc {
+    Eq => a == b
+    Ne => a != b
+    Slt => a < b
+    Sle => a <= b
+    Sgt => a > b
+    Sge => a >= b
+    Ult => ua < ub
+    Ule => ua <= ub
+    Ugt => ua > ub
+    Uge => ua >= ub
+  }
+  if matched {
+    1L
+  } else {
+    0L
+  }
 }
 
 ///|
@@ -67,6 +143,130 @@ fn fold_integer_unary(
     PopulationCount => a.popcnt().to_int64()
     ReverseBytes => reverse_integer_bytes(a, width)
   }
+}
+
+///|
+/// Linear constant-folding pass sharing the exact integer and float rules of
+/// the acyclic optimizer. Also records whether any `Scalar(Copy)` exists.
+pub fn fold_linear_constants(
+  func : @milkir.Function,
+  has_copy : Ref[Bool],
+) -> Bool {
+  let known = FixedArray::make(func.next_value_id, false)
+  let bits = FixedArray::make(func.next_value_id, 0UL)
+  let mut changed = false
+  for block in func.blocks {
+    for inst_id in block.instruction_ids() {
+      let inst = func.instruction_at(inst_id)
+      match inst.opcode {
+        Scalar(Copy) => {
+          has_copy.val = true
+          continue
+        }
+        Scalar(IntConst(v)) => {
+          if inst.first_result() is Some(r) && integer_width(r.ty) is Some(w) {
+            known[r.id] = true
+            bits[r.id] = sign_extend_integer(v, w).reinterpret_as_uint64()
+          }
+          continue
+        }
+        Scalar(FloatConst32(v)) => {
+          if inst.first_result() is Some(r) {
+            known[r.id] = true
+            bits[r.id] = v.to_uint64()
+          }
+          continue
+        }
+        Scalar(FloatConst64(v)) => {
+          if inst.first_result() is Some(r) {
+            known[r.id] = true
+            bits[r.id] = v
+          }
+          continue
+        }
+        _ => ()
+      }
+      guard inst.first_result() is Some(res) else { continue }
+      let folded : (@milkir.Opcode, UInt64)? = match inst.opcode {
+        Scalar(IntBinary(op)) =>
+          if inst.operands is [a, b] &&
+            known[a.id] &&
+            known[b.id] &&
+            integer_width(a.ty) is Some(w) &&
+            fold_pure_integer_binary(
+              op,
+              bits[a.id].reinterpret_as_int64(),
+              bits[b.id].reinterpret_as_int64(),
+              w,
+            )
+            is Some(v) {
+            Some((Scalar(IntConst(v)), v.reinterpret_as_uint64()))
+          } else {
+            None
+          }
+        Scalar(IntUnary(op)) =>
+          if inst.operands is [a] &&
+            known[a.id] &&
+            integer_width(a.ty) is Some(w) {
+            let v = fold_integer_unary(op, bits[a.id].reinterpret_as_int64(), w)
+            Some((Scalar(IntConst(v)), v.reinterpret_as_uint64()))
+          } else {
+            None
+          }
+        Scalar(IntCompare(cc)) =>
+          if inst.operands is [a, b] &&
+            known[a.id] &&
+            known[b.id] &&
+            integer_width(a.ty) is Some(w) {
+            let v = fold_integer_compare(
+              cc,
+              bits[a.id].reinterpret_as_int64(),
+              bits[b.id].reinterpret_as_int64(),
+              w,
+            )
+            Some((Scalar(IntConst(v)), v.reinterpret_as_uint64()))
+          } else {
+            None
+          }
+        Scalar(FloatBinary(op)) =>
+          if inst.operands is [a, b] &&
+            known[a.id] &&
+            known[b.id] &&
+            fold_float_binary_bits(op, bits[a.id], bits[b.id], a.ty) is Some(fb) {
+            let op_const : @milkir.Opcode = if res.ty == F32 {
+              Scalar(FloatConst32(fb.to_uint()))
+            } else {
+              Scalar(FloatConst64(fb))
+            }
+            Some((op_const, fb))
+          } else {
+            None
+          }
+        Scalar(FloatUnary(op)) =>
+          if inst.operands is [a] &&
+            known[a.id] &&
+            fold_float_unary_bits(op, bits[a.id], a.ty) is Some(fb) {
+            let op_const : @milkir.Opcode = if res.ty == F32 {
+              Scalar(FloatConst32(fb.to_uint()))
+            } else {
+              Scalar(FloatConst64(fb))
+            }
+            Some((op_const, fb))
+          } else {
+            None
+          }
+        _ => None
+      }
+      if folded is Some((new_op, raw_bits)) {
+        known[res.id] = true
+        bits[res.id] = raw_bits
+        inst.set_opcode(new_op)
+        inst.operands.clear()
+        changed = true
+      }
+    }
+  }
+  changed
 }
 
 ///|

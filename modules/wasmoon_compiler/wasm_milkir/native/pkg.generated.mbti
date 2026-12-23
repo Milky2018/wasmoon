@@ -25,7 +25,7 @@ pub(all) struct ArrayViewLayout {
 }
 
 type Environment
-pub fn Environment::Environment((Int32) -> @native_types.CodeSymbol, (Int32) -> @native_types.EnvironmentField, @native_types.EnvironmentField, (@wasm_milkir.WasmRuntimeHelper) -> @native_types.ExternalSymbol, mutable_callee? : ((Int32) -> Bool)?, indirect_targets? : IndirectTargetLayout?, gc_heap_field? : @native_types.EnvironmentField?, debit_bound_counter? : Bool, poll_budget_offset? : Int32?, inline_heap? : InlineHeapLayout?, heap_cast_pages? : Int32?, struct_views? : StructViewLayout?, array_views? : ArrayViewLayout?, global_cell_field? : ((Int32) -> @native_types.EnvironmentField)?) -> Self
+pub fn Environment::Environment((Int32) -> @native_types.CodeSymbol, (Int32) -> @native_types.EnvironmentField, @native_types.EnvironmentField, (@wasm_milkir.WasmRuntimeHelper) -> @native_types.ExternalSymbol, mutable_callee? : ((Int32) -> Bool)?, indirect_targets? : IndirectTargetLayout?, gc_heap_field? : @native_types.EnvironmentField?, poll_budget_offset? : Int32?, inline_heap? : InlineHeapLayout?, heap_cast_pages? : Int32?, struct_views? : StructViewLayout?, array_views? : ArrayViewLayout?, global_cell_field? : ((Int32) -> @native_types.EnvironmentField)?) -> Self
 
 pub(all) struct IndirectTargetLayout {
   table_base : Int32

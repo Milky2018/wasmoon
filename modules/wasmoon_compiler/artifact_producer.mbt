@@ -8,7 +8,7 @@ pub const WASMOON_JIT_ABI_VERSION : Int32 = 10
 /// Advance this value whenever compiler changes can alter emitted code while
 /// preserving the artifact format and JIT ABI. Persistent caches use it as part
 /// of their compatibility identity.
-pub const WASMOON_CODEGEN_REVISION : String = "direct-vcode-96"
+pub const WASMOON_CODEGEN_REVISION : String = "direct-vcode-97"
 
 ///|
 let native_codegen_revision : String = codegen_revision(
@@ -1115,84 +1115,6 @@ fn collect_x64_function_feature_usage(
 }
 
 ///|
-fn collect_body_callees(
-  body : ReadOnlyArray[@types.Instruction],
-  num_imports : Int32,
-  num_codes : Int32,
-  pending_tables : Map[Int32, Map[Int32, Int32]],
-  reachable : Array[Bool],
-  worklist : Array[Int32],
-) -> Unit {
-  for instruction in body[:] {
-    match instruction {
-      Block(_, inner) | Loop(_, inner) | TryTable(_, _, inner) =>
-        collect_body_callees(
-          inner, num_imports, num_codes, pending_tables, reachable, worklist,
-        )
-      If(_, yes, no) => {
-        collect_body_callees(
-          yes, num_imports, num_codes, pending_tables, reachable, worklist,
-        )
-        collect_body_callees(
-          no, num_imports, num_codes, pending_tables, reachable, worklist,
-        )
-      }
-      Call(func_idx) | ReturnCall(func_idx) | RefFunc(func_idx) => {
-        let callee = func_idx - num_imports
-        if callee >= 0 && callee < num_codes && !reachable[callee] {
-          reachable[callee] = true
-          worklist.push(callee)
-        }
-      }
-      CallIndirect(_, t) | ReturnCallIndirect(_, t) =>
-        if pending_tables.remove_and_get(t) is Some(slots) {
-          for target in slots.values() {
-            let callee = target - num_imports
-            if callee >= 0 && callee < num_codes && !reachable[callee] {
-              reachable[callee] = true
-              worklist.push(callee)
-            }
-          }
-        }
-      _ => ()
-    }
-  }
-}
-
-///|
-fn reachable_compiled_codes(
-  mod_ : @types.Module,
-  local_compile_mask : Array[Bool]?,
-  closed_table~ : Bool = false,
-) -> Array[Bool] {
-  let num_codes = mod_.codes.length()
-  let roots = match local_compile_mask {
-    Some(mask) if mask.length() == num_codes && mask.any(b => b) => mask
-    _ => return Array::make(num_codes, true)
-  }
-  let reachable = roots.copy()
-  let worklist : Array[Int32] = []
-  for i, included in reachable {
-    if included {
-      worklist.push(i)
-    }
-  }
-  let num_imports = @types.count_func_imports(mod_.imports)
-  let pending_tables = if closed_table { private_tables(mod_) } else { Map([]) }
-  while worklist.pop() is Some(code_idx) {
-    collect_body_callees(
-      mod_.codes[code_idx].body,
-      num_imports,
-      num_codes,
-      pending_tables,
-      reachable,
-      worklist,
-    )
-  }
-  reachable
-}
-
-///|
 /// Select optional host features only for code reachable from the compiled
 /// functions on the requested target. Cross-target compilation never records
 /// host features from a different architecture.
@@ -1458,13 +1380,9 @@ pub fn artifact_function_from_code_object(
 struct NativeCompiler {
   mutable_callee : ((Int32) -> Bool)?
   on_stage : ((Int32, CompileStage) -> Unit)?
-  countdown_leaves : Set[Int32]
-  countdown_callers : Set[Int32]
-  countdown_entries : Set[@native.CodeSymbol]
   backend : NativeBackend
   context_layout : VMContextLayout
   mut default_environment : (WasmoonNativeEnvironment, @vcode.LoweringContext)?
-  mut countdown_environment : (WasmoonNativeEnvironment, @vcode.LoweringContext)?
 }
 
 ///|
@@ -1544,13 +1462,9 @@ fn native_compiler(
   {
     mutable_callee: None,
     on_stage: None,
-    countdown_leaves: Set([]),
-    countdown_callers: Set([]),
-    countdown_entries: Set([]),
     backend: NativeBackend::new(target, lse_atomic_add~, x64_features~),
     context_layout: shaped_vmcontext_layout(context_shape),
     default_environment: None,
-    countdown_environment: None,
   }
 }
 
@@ -1585,44 +1499,13 @@ pub fn NativeCompiler::compile_wasm_body_artifact_function(
   if function_index < 0 {
     raise InvalidFunctionIndex(index=function_index)
   }
-  let leaf = self.countdown_leaves.contains(function_index)
-  let candidate = leaf ||
-    (
-      self.countdown_callers.contains(function_index) &&
-      !self.countdown_entries.is_empty()
-    )
-  fn compile(
-    calls : @aarch64_target.CountdownCalls?,
-  ) -> (@code_object.UnlinkedCodeObject, Int32) raise JitPipelineError {
-    self.compile_wasm_body(
-      function,
-      validation_context,
-      function_index~,
-      countdown_calls?=calls,
-      diagnostics~,
-      record_metrics=@perf.enabled(),
-    )
-  }
-  let (object, frame_size) = if candidate {
-    let calls : @aarch64_target.CountdownCalls = {
-      leaf,
-      binding_offset: PollLayoutField::PollBudget.offset(),
-      accepts: target => self.countdown_entries.contains(target),
-    }
-    try {
-      let result = compile(Some(calls))
-      if leaf {
-        self.countdown_entries.insert(CodeSymbol("wasm.func.\{function_index}"))
-      }
-      result
-    } catch {
-      AArch64CompilationFailed(cause=CountdownConventionDeclined) =>
-        compile(None)
-      error => raise error
-    }
-  } else {
-    compile(None)
-  }
+  let (object, frame_size) = self.compile_wasm_body(
+    function,
+    validation_context,
+    function_index~,
+    diagnostics~,
+    record_metrics=@perf.enabled(),
+  )
   let packaging_tick = detail_metrics_tick(@perf.enabled())
   let result = artifact_function_from_code_object(
     object,

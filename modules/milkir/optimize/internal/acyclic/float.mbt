@@ -55,6 +55,117 @@ fn nearest_even_float(value : Double) -> Double {
 }
 
 ///|
+fn fold_float_unary_bits(
+  op : @milkir.FloatUnaryOp,
+  bits : UInt64,
+  ty : @milkir.Type,
+) -> UInt64? {
+  let sign = if ty == F32 { 0x80000000UL } else { 0x8000000000000000UL }
+  if op == Neg {
+    return Some(bits ^ sign)
+  }
+  if op == Abs {
+    return Some(bits & (sign - 1UL))
+  }
+  let value = if ty == F32 {
+    Float::reinterpret_from_uint(bits.to_uint()).to_double()
+  } else {
+    bits.reinterpret_as_double()
+  }
+  if value.is_nan() {
+    return None
+  }
+  let result = match op {
+    Sqrt => value.sqrt()
+    Ceil => value.ceil()
+    Floor => value.floor()
+    Trunc => value.trunc()
+    Nearest => nearest_even_float(value)
+    _ => return None
+  }
+  if result.is_nan() {
+    return None
+  }
+  Some(
+    if ty == F32 {
+      Float::from_double(result).reinterpret_as_uint().to_uint64()
+    } else {
+      result.reinterpret_as_uint64()
+    },
+  )
+}
+
+///|
+fn fold_float_binary_bits(
+  op : @milkir.FloatBinaryOp,
+  abits : UInt64,
+  bbits : UInt64,
+  ty : @milkir.Type,
+) -> UInt64? {
+  match op {
+    Add | Sub | Mul | Div =>
+      if ty == F32 {
+        let va = Float::reinterpret_from_uint(abits.to_uint())
+        let vb = Float::reinterpret_from_uint(bbits.to_uint())
+        let value = match op {
+          Add => va + vb
+          Sub => va - vb
+          Mul => va * vb
+          Div => va / vb
+          _ => return None
+        }
+        if value.is_nan() {
+          None
+        } else {
+          Some(value.reinterpret_as_uint().to_uint64())
+        }
+      } else {
+        let va = abits.reinterpret_as_double()
+        let vb = bbits.reinterpret_as_double()
+        let value = match op {
+          Add => va + vb
+          Sub => va - vb
+          Mul => va * vb
+          Div => va / vb
+          _ => return None
+        }
+        if value.is_nan() {
+          None
+        } else {
+          Some(value.reinterpret_as_uint64())
+        }
+      }
+    Min | Max => {
+      let av = if ty == F32 {
+        Float::reinterpret_from_uint(abits.to_uint()).to_double()
+      } else {
+        abits.reinterpret_as_double()
+      }
+      let bv = if ty == F32 {
+        Float::reinterpret_from_uint(bbits.to_uint()).to_double()
+      } else {
+        bbits.reinterpret_as_double()
+      }
+      if av.is_nan() || bv.is_nan() {
+        return None
+      }
+      let bits = if av == 0.0 && bv == 0.0 {
+        if op == Min {
+          abits | bbits
+        } else {
+          abits & bbits
+        }
+      } else if (if op == Min { av < bv } else { av > bv }) {
+        abits
+      } else {
+        bbits
+      }
+      Some(bits)
+    }
+  }
+}
+
+///|
 fn OptimizerSession::rewrite_float_unary(
   self : OptimizerSession,
   inst : @milkir.Inst,
@@ -62,42 +173,10 @@ fn OptimizerSession::rewrite_float_unary(
 ) -> Bool {
   guard inst.operands is [source] else { return false }
   if self.float_bits(source) is Some(bits) {
-    let sign = if source.ty == F32 {
-      0x80000000UL
-    } else {
-      0x8000000000000000UL
+    return match fold_float_unary_bits(op, bits, source.ty) {
+      Some(result_bits) => self.replace_float_bits(inst, source.ty, result_bits)
+      None => false
     }
-    if op == Neg {
-      return self.replace_float_bits(inst, source.ty, bits ^ sign)
-    }
-    if op == Abs {
-      return self.replace_float_bits(inst, source.ty, bits & (sign - 1UL))
-    }
-    let value = if source.ty == F32 {
-      Float::reinterpret_from_uint(bits.to_uint()).to_double()
-    } else {
-      bits.reinterpret_as_double()
-    }
-    if value.is_nan() {
-      return false
-    }
-    let result = match op {
-      Sqrt => value.sqrt()
-      Ceil => value.ceil()
-      Floor => value.floor()
-      Trunc => value.trunc()
-      Nearest => nearest_even_float(value)
-      _ => return false
-    }
-    if result.is_nan() {
-      return false
-    }
-    let bits = if source.ty == F32 {
-      Float::from_double(result).reinterpret_as_uint().to_uint64()
-    } else {
-      result.reinterpret_as_uint64()
-    }
-    return self.replace_float_bits(inst, source.ty, bits)
   }
   guard self.definition(source) is Some(inner) &&
     inner.opcode is Scalar(FloatUnary(inner_op)) &&
@@ -116,40 +195,16 @@ fn OptimizerSession::rewrite_float_unary(
 }
 
 ///|
-fn OptimizerSession::rewrite_float_minmax(
+fn OptimizerSession::rewrite_float_binary(
   self : OptimizerSession,
   inst : @milkir.Inst,
   op : @milkir.FloatBinaryOp,
 ) -> Bool {
-  guard op is (Min | Max) &&
-    inst.operands is [a, b] &&
+  guard inst.operands is [a, b] &&
     self.float_bits(a) is Some(abits) &&
-    self.float_bits(b) is Some(bbits) else {
+    self.float_bits(b) is Some(bbits) &&
+    fold_float_binary_bits(op, abits, bbits, a.ty) is Some(bits) else {
     return false
-  }
-  let av = if a.ty == F32 {
-    Float::reinterpret_from_uint(abits.to_uint()).to_double()
-  } else {
-    abits.reinterpret_as_double()
-  }
-  let bv = if b.ty == F32 {
-    Float::reinterpret_from_uint(bbits.to_uint()).to_double()
-  } else {
-    bbits.reinterpret_as_double()
-  }
-  if av.is_nan() || bv.is_nan() {
-    return false
-  }
-  let bits = if av == 0.0 && bv == 0.0 {
-    if op == Min {
-      abits | bbits
-    } else {
-      abits & bbits
-    }
-  } else if (if op == Min { av < bv } else { av > bv }) {
-    abits
-  } else {
-    bbits
   }
   self.replace_float_bits(inst, a.ty, bits)
 }

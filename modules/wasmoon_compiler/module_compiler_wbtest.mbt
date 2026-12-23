@@ -95,7 +95,6 @@ test "diagnostics finish the plan after lowering failures and reject partial res
       compile_planned_functions(
         4,
         1,
-        Some([2, 0, 1, 3]),
         Some([true, false, true, true]),
         Some(diagnostics),
         (body, index, observer) => {
@@ -109,13 +108,13 @@ test "diagnostics finish the plan after lowering failures and reject partial res
         },
       )
     catch {
-      LoweringFailed(3, "native rejection") => ()
+      LoweringFailed(1, "native rejection") => ()
       err => fail(err.to_string())
     } noraise {
       _ => fail("accepted a partial result")
     }
-    assert_eq(attempts, [2, 0, 3])
-    assert_eq(observed, if filter is Some(index) { [index] } else { [3, 1, 4] })
+    assert_eq(attempts, [0, 2, 3])
+    assert_eq(observed, if filter is Some(index) { [index] } else { [1, 3, 4] })
   }
 }
 
@@ -123,7 +122,7 @@ test "diagnostics finish the plan after lowering failures and reject partial res
 test "ordinary compilation stops at the first lowering failure" {
   let attempts = []
   try
-    compile_planned_functions(2, 0, None, None, None, (_, index, _) => {
+    compile_planned_functions(2, 0, None, None, (_, index, _) => {
       attempts.push(index)
       raise LoweringFailed(index, "native rejection")
     })

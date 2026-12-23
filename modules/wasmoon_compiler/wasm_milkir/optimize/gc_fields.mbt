@@ -13,37 +13,45 @@ fn is_dead_formbt_allocation_or_scalar(op : @milkir.Opcode) -> Bool {
 /// reference lookups, and pure scalar copies/constants whose results have no
 /// remaining uses after scalarization and guarded loop specialization.
 fn eliminate_dead_formbt_values(function : @milkir.Function) -> Bool {
-  let mut any_changed = false
-  for _ in 0..<4 {
-    let uses = @generic.compute_use_counts(function)
-    let mut round_changed = false
-    for block in function.blocks {
-      let mut has_dead = false
-      for id in block.instruction_ids() {
-        let inst = function.instruction_by_id(id).unwrap()
-        if inst.results is [res] &&
-          uses.get(res.id).unwrap_or(0) == 0 &&
-          is_dead_formbt_allocation_or_scalar(inst.opcode) {
-          has_dead = true
-          break
+  let uses = @generic.compute_use_counts(function)
+  let dead = FixedArray::make(function.next_inst_id, false)
+  let worklist : Array[@milkir.Inst] = []
+  for block in function.blocks {
+    for id in block.instruction_ids() {
+      let inst = function.instruction_at(id)
+      if inst.results is [res] &&
+        uses[res.id] == 0 &&
+        is_dead_formbt_allocation_or_scalar(inst.opcode) {
+        dead[inst.id] = true
+        worklist.push(inst)
+      }
+    }
+  }
+  if worklist.is_empty() {
+    return false
+  }
+  while worklist.pop() is Some(inst) {
+    for operand in inst.operands {
+      let count = uses[operand.id]
+      if count > 0 {
+        let remaining = count - 1
+        uses[operand.id] = remaining
+        if remaining == 0 &&
+          function.defining_inst(operand) is Some(def) &&
+          !dead[def.id] &&
+          def.results is [res] &&
+          uses[res.id] == 0 &&
+          is_dead_formbt_allocation_or_scalar(def.opcode) {
+          dead[def.id] = true
+          worklist.push(def)
         }
       }
-      if has_dead {
-        block.retain_instruction_ids(id => {
-          let inst = function.instruction_by_id(id).unwrap()
-          !(inst.results is [res] &&
-          uses.get(res.id).unwrap_or(0) == 0 &&
-          is_dead_formbt_allocation_or_scalar(inst.opcode))
-        })
-        round_changed = true
-      }
     }
-    if !round_changed {
-      break
-    }
-    any_changed = true
   }
-  any_changed
+  for block in function.blocks {
+    block.retain_instruction_ids(id => !dead[id])
+  }
+  true
 }
 
 ///|

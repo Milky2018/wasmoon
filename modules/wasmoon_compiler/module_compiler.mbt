@@ -779,14 +779,12 @@ pub fn compile_validated_module_to_jit(
 fn compile_planned_functions(
   body_count : Int32,
   imports : Int32,
-  order : Array[Int32]?,
   mask : Array[Bool]?,
   diagnostics : JitDiagnosticsObserver?,
   compile : (Int32, Int32, JitDiagnosticsObserver?) -> Unit raise JITCompileError,
 ) -> Unit raise JITCompileError {
   let mut first_failure : JITCompileError? = None
-  for pos in 0..<body_count {
-    let body = if order is Some(indices) { indices[pos] } else { pos }
+  for body in 0..<body_count {
     if mask is Some(enabled) && !enabled[body] {
       continue
     }
@@ -1157,17 +1155,7 @@ pub fn CompilationPlan::compile(
     ..NativeCompiler::for_manifest(manifest),
     mutable_callee,
     on_stage: on_progress.map(_ => {
-      // A declined AArch64 countdown convention retries allocation on the same body.
-      let mut last_regalloc = -1
-      fn(index, stage) {
-        if stage is Regalloc {
-          if last_regalloc == index {
-            return
-          }
-          last_regalloc = index
-        }
-        report_function(index, stage, None)
-      }
+      fn(index, stage) { report_function(index, stage, None) }
     }),
   }
   if module_preparation_tick is Some(tick) {
@@ -1176,11 +1164,6 @@ pub fn CompilationPlan::compile(
       preparation_us + @perf.elapsed_us(tick),
     )
   }
-  let order = native_compiler.countdown_compile_order(
-    mod_,
-    enabled=formbt && enable_cancellation,
-    local_compile_mask=compile_mask,
-  )
   fn compile_body(
     i : Int32,
     func_idx : Int32,
@@ -1224,7 +1207,6 @@ pub fn CompilationPlan::compile(
       !closed_table &&
       !dump_on_trap &&
       diagnostics is None &&
-      order is None &&
       translation_ctx.take_scalar_callee(scalar_callees, i) is Some(template) {
       template
     } else {
@@ -1429,16 +1411,10 @@ pub fn CompilationPlan::compile(
     compile_planned_functions(
       mod_.codes.length(),
       num_imports,
-      order,
       compile_mask,
       diagnostics,
       compile_body,
     )
-  }
-  if order is Some(_) {
-    functions.sort_by((a, b) => {
-      a.identity.function_index.compare(b.identity.function_index)
-    })
   }
   if manifest.policy.call_binding is DirectBody &&
     !link_module_functions(functions) {

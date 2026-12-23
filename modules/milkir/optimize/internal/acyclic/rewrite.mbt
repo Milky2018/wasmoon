@@ -531,7 +531,7 @@ fn OptimizerSession::rewrite_inst(
       (conversion == IntReduce && self.rewrite_reduce_expression(inst, prefix))
     Scalar(Select) => self.rewrite_select(inst)
     Scalar(FloatUnary(op)) => self.rewrite_float_unary(inst, op)
-    Scalar(FloatBinary(op)) => self.rewrite_float_minmax(inst, op)
+    Scalar(FloatBinary(op)) => self.rewrite_float_binary(inst, op)
     Vector(op) => self.rewrite_vector(inst, op, prefix)
     _ => false
   }
