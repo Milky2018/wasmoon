@@ -117,7 +117,7 @@ async fn bind_cached_jit(
 }
 
 ///|
-async fn compile_preload(
+async fn compile_eager_preload(
   mod_ : @types.Module,
   prevalidated : @validator.ValidatedModule,
   instance : @runtime.ModuleInstance,

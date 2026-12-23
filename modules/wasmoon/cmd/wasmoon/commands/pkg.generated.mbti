@@ -21,7 +21,7 @@ pub async fn run_with_options(String, RunOptions) -> Int32
 // Types and methods
 pub(all) enum Engine {
   Interp
-  Jit
+  Eager
   Nova
   Tiered
 }

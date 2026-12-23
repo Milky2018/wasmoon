@@ -1,7 +1,7 @@
 ///|
 test "formbt is available on each native compilation command" {
   let cases : Array[Array[String]] = [
-    ["run", "--formbt", "core.wasm"],
+    ["run", "--engine", "eager", "--formbt", "core.wasm"],
     ["explore", "--formbt", "core.wasm"],
     ["test", "--formbt", "core.wast"],
     ["component", "--run", "--formbt", "component.wasm"],
@@ -16,6 +16,7 @@ test "formbt is available on each native compilation command" {
     argv in [
       ["component", "--validate", "--formbt", "component.wasm"],
       ["component", "--formbt", "component.wasm"],
+      ["run", "--formbt", "core.wasm"],
       ["run", "--engine", "tiered", "--formbt", "core.wasm"],
       ["run", "--engine", "nova", "--formbt", "core.wasm"],
     ] {

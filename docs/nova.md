@@ -1,8 +1,8 @@
 # Nova
 
 Nova is Wasmoon's experimental single-pass baseline compiler for AArch64 and x64.
-Use `wasmoon run --engine nova` for Nova alone or `--engine tiered` to
-promote hot functions to the optimizing JIT.
+Native Core `wasmoon run` defaults to `--engine tiered`, which promotes hot
+functions to the optimizing JIT. Use `--engine nova` for Nova alone.
 
 The [Nova performance history](nova-performance-history.md) traces the
 startup measurements, the `randombytes` backedge fix and the AArch64 loop
@@ -14,7 +14,7 @@ A hit runs cached JIT code, including any local start function. An imported
 start uses the exporter's bound entry regardless of the importer's cache hit.
 On a miss, for a text module or for a start-only main module, Tiered uses
 Nova with an initial budget of 32,000,000 per function.
-`--engine jit` populates the complete module cache.
+`--engine eager` populates the complete module cache.
 `--engine nova` always skips the cache.
 
 After a complete image miss, Tiered checks one `.cwasm.tiered` file per
@@ -285,7 +285,5 @@ Separate [compiler time](compile-metrics.md), verification, installation and
 first execution. Record body counts, code bytes, stub and page overhead,
 and peak frame size. Use these results to tune promotion and batching.
 
-Keep `--engine jit` as the default until correctness and startup
-results have been reviewed on both targets.
 Wasm hosts retain the [portable interpreter](portable-interpreter.md).
 Component execution stays unchanged.

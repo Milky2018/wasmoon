@@ -24,29 +24,32 @@ fn resolve_options(
     }
   }
   let engine : @commands.Engine = match args.values.get("engine") {
-    None => if args.flags.get("no-jit") is Some(true) { Interp } else { Jit }
-    Some(["jit"]) => Jit
+    None if args.flags.get("no-jit") is Some(true) => Interp
+    None if command == "run" => Tiered
+    None | Some(["eager"]) => Eager
+    Some(["jit"]) =>
+      raise OptionError("--engine jit was renamed to --engine eager")
     Some(["interp"]) => Interp
     Some(["nova"]) => Nova
     Some(["tiered"]) => Tiered
-    _ => raise OptionError("expected --engine jit, interp, nova or tiered")
+    _ => raise OptionError("expected --engine tiered, eager, nova or interp")
   }
-  if !(engine is Jit) {
+  if !(engine is Eager) {
     if args.flags.get("formbt") is Some(true) {
       raise OptionError(
         if command == "run" {
-          "--formbt requires --engine jit"
+          "--formbt requires --engine eager"
         } else {
           "--formbt requires JIT execution"
         },
       )
     }
     if args.values.contains("explore-output") {
-      raise OptionError("--explore-output requires --engine jit")
+      raise OptionError("--explore-output requires --engine eager")
     }
     for key in ["debug-info", "dump-on-trap"] {
       if args.flags.get(key) is Some(true) {
-        raise OptionError("\{key}=y requires --engine jit")
+        raise OptionError("\{key}=y requires --engine eager")
       }
     }
   }
@@ -73,7 +76,7 @@ fn legacy_debug_hint(argv : ArrayView[String]) -> String? {
       match arg {
         "-W" if argv[0] == "run" =>
           return Some(
-            "help: -W now takes Wasm options. Use -D debug-info for DWARF.",
+            "help: -W now takes Wasm options. Use --engine eager -D debug-info for DWARF.",
           )
         "-D" | "--debug" =>
           return Some(

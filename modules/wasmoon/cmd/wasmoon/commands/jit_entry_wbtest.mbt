@@ -10,7 +10,7 @@ let test_run_options : RunOptions = {
   wasi_options: [],
   debug: false,
   dump_on_trap: false,
-  engine: Jit,
+  engine: Eager,
   enable_dwarf: false,
   explore_output: None,
   features: WasmFeatures(),
@@ -41,7 +41,7 @@ async test "CLI entry preserves Store function identities and abstract array res
     Imports(store),
   )
   let validated = validate_module_for_execution(code)
-  let results = run_with_jit(
+  let results = run_eager(
     code,
     validated,
     instance,
@@ -65,7 +65,7 @@ async test "CLI entry preserves Store function identities and abstract array res
 }
 
 ///|
-async test "CLI JIT invokes the default entry and aliases by export name" {
+async test "CLI eager engine invokes the default entry and aliases by export name" {
   let path = @test_fs.temp_dir() + "/wasmoon-named-entry-\{@env.now()}.wat"
   @fs.write_text(
     path,
@@ -132,7 +132,7 @@ async test "CLI preserves distinct import types for aliases of an immutable glob
       #| (func (export "_start") global.get $b i31.get_s call $exit))
     ),
   )
-  for engine in [Engine::Interp, Jit] {
+  for engine in [Engine::Interp, Eager, Tiered] {
     assert_eq(
       run_with_options(main, {
         ..test_run_options,

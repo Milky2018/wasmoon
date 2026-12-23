@@ -131,13 +131,13 @@ fn build_command() -> @argparse.Command {
           debug,
           OptionArg(
             "engine",
-            about="Core execution engine: jit (default), interp, nova or tiered",
+            about="Core execution engine: tiered (default), eager, nova or interp",
             conflicts_with=["no-jit"],
           ),
           OptionArg("invoke", about="Function to invoke"),
           OptionArg(
             "explore-output",
-            about="Write a fresh JIT report for the main module to this HTML file (bypasses cache)",
+            about="Write a fresh HTML report for the main module (requires --engine eager, bypasses cache)",
             conflicts_with=["no-jit"],
           ),
           OptionArg(
@@ -174,7 +174,10 @@ fn build_command() -> @argparse.Command {
           ),
         ],
         flags=[
-          formbt,
+          FlagArg(
+            "formbt",
+            about="Tune code generation for MoonBit Wasm (requires --engine eager)",
+          ),
           FlagArg(
             "apply-priority",
             about="Request higher scheduling priority for this run (best effort)",

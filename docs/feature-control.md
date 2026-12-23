@@ -15,10 +15,10 @@ requirements for the selected command. The spelling follows a subset of
 additional Wasmoon-specific keys.
 
 ```sh
-wasmoon run -D debug-info,logging --invoke add --arg 5 --arg 3 examples/add.wat
+wasmoon run --engine eager -D debug-info,logging --invoke add --arg 5 --arg 3 examples/add.wat
 wasmoon run -S cli=n -W gc=n,simd=n app.wasm
 wasmoon run -S cli=n -W all-proposals=n app.wasm
-wasmoon run --formbt app.wasm
+wasmoon run --engine eager --formbt app.wasm
 wasmoon run -S cli=y,inherit-stdin=n --dir-ro ./data::/data app.wasm
 wasmoon test -W bulk-memory=n suite.wast
 wasmoon explore -W gc=n --enable-cancellation --stage milkir app.wasm
@@ -42,7 +42,7 @@ Each execution path retains its required cancellation checks.
 
 | Command | Accepted settings |
 | --- | --- |
-| `run` | All Core `-W` settings, all `-S` and `-D` keys, `--formbt`, `--no-jit` |
+| `run` | All Core `-W` settings, all `-S` and `-D` keys, `--engine` (default `tiered`), `--formbt`, `--no-jit` |
 | `test` | Core proposals, NaN canonicalization, `--formbt`, `--no-jit`. WAST host fixtures and `--wasmtime-validation` remain independent. |
 | `explore` | Core proposals, NaN canonicalization, `-D logging`, `--formbt`, `--enable-cancellation`. Compiles without executing or reading the cache. |
 | `wasmoon-tools validate`, Core `wat2wasm` | Core proposals only. Component text conversion rejects Core flags. |
@@ -87,9 +87,9 @@ remaining arguments unchanged, including `-W` and `-D`.
 | `-S inherit-env` | n | Requires `cli=y`. Explicit `--env` values take precedence. |
 | `-S common` | n | Enables all three streams. Explicitly disabling any of them conflicts. |
 | `--dir`, `--dir-ro`, `--env` in Core `run` | none | Require `cli=y`. |
-| `-D debug-info`, `dump-on-trap` | n | Require `--engine jit`. Other engines reject these settings with exit code 2. |
+| `-D debug-info`, `dump-on-trap` | n | Enabling either requires `--engine eager`. Other engines reject these settings with exit code 2. |
 | `-D logging` | n | Independent of DWARF. On `component` it requires `--run --http`. |
-| `--formbt` | off | Enables MoonBit-specific JIT optimizations (closure/adapter specialization, unused GC struct elision, balanced RC and adjacent memory folds). Combining it with `--no-jit` or `--engine interp` exits with 2. |
+| `--formbt` | off | Enables MoonBit-specific JIT optimizations (closure/adapter specialization, unused GC struct elision, balanced RC and adjacent memory folds). Requires `--engine eager` for `run`. Combining it with `--no-jit` exits with 2. |
 | `--enable-cancellation` | off | Models cancellation safepoints in `explore`. Execution retains required checks. |
 
 ### Reading a diagnostic
@@ -127,9 +127,9 @@ Use the grouped options below in place of the retired flags.
 
 | Retired spelling | Replacement |
 | --- | --- |
-| Standalone `-W`, `--dwarf` | `-D debug-info` |
+| Standalone `-W`, `--dwarf` | `--engine eager -D debug-info` |
 | Standalone `-D`, `--debug` | `-D logging` |
-| `--dump-on-trap` | `-D dump-on-trap` |
+| `--dump-on-trap` | `--engine eager -D dump-on-trap` |
 | `--canonicalize-nans` | `-W nan-canonicalization` |
 | `--stack-switching` | `-W stack-switching` |
 | `--no-bulk-memory` | `-W bulk-memory=n` |
@@ -277,5 +277,5 @@ at runtime. NaN canonicalization, cancellation, target, memory limits, code
 selection, profile and table specialization keep their existing roles in
 [artifact identity](../modules/wasmoon_compiler/module_compiler.mbt). DWARF is
 registered on loaded code. Trap dumps, compiler metrics and
-[`run --explore-output FILE`](cli.md#capturing-a-run) bypass the cache.
+[`run --engine eager --explore-output FILE`](cli.md#capturing-a-run) bypass the cache.
 See [command metrics](compile-metrics.md) for host and native heap evidence.

@@ -127,11 +127,15 @@ fn definitions(
     ("run", "debug") =>
       [
         ("logging", Some(false), "Print runtime diagnostics"),
-        ("debug-info", Some(false), "Register DWARF information. Requires JIT"),
+        (
+          "debug-info",
+          Some(false),
+          "Register DWARF information. Requires --engine eager",
+        ),
         (
           "dump-on-trap",
           Some(false),
-          "Dump IR and machine code on traps. Requires JIT",
+          "Dump IR and machine code on traps. Requires --engine eager",
         ),
       ]
     ("explore", "debug") =>
