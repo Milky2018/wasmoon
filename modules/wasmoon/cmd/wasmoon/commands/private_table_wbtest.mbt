@@ -357,7 +357,7 @@ test "inlined wrapper retains the slot across captures but reloads after a write
   )
   defer jit.close()
   assert_false(jit.alloc_guarded_memory(1, Some(1)).is_null())
-  jit.init_indirect_table(2, [(0, 0, m.funcs[0]), (1, 1, m.funcs[1])])
+  jit.init_indirect_table(m, 2, [(0, 0), (1, 1)])
   assert_eq(jit.call_with_context(jit.get_func(3).unwrap(), [41L]), [42L])
   // The high byte of the unaligned store replaces the low byte of the slot.
   assert_eq(jit.call_with_context(jit.get_func(4).unwrap(), [0x01000000L]), [
@@ -432,7 +432,7 @@ test "readonly captures keep both calls direct and polled calls recheck the slot
     defer jit.close()
     let mem = jit.alloc_guarded_memory(1, Some(1))
     assert_false(mem.is_null())
-    jit.init_indirect_table(2, [(0, 0, m.funcs[0]), (1, 1, m.funcs[1])])
+    jit.init_indirect_table(m, 2, [(0, 0), (1, 1)])
     let run = jit.get_func(3).unwrap()
     assert_eq(jit.call_with_context(run, [10L]), [30L])
     if polling {

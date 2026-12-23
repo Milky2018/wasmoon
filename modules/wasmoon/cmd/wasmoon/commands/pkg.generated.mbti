@@ -12,7 +12,7 @@ pub async fn run_explore(String, Int32?, Array[String], html_output~ : Bool, deb
 
 pub fn run_settings() -> Int32
 
-pub async fn run_testsuite(String, use_jit~ : Bool, show_success~ : Bool, features? : @validator.WasmFeatures, nan_canonicalization? : Bool, wasmtime_validation? : Bool, formbt? : Bool) -> Int32
+pub async fn run_testsuite(String, engine~ : Engine, show_success~ : Bool, features? : @validator.WasmFeatures, nan_canonicalization? : Bool, wasmtime_validation? : Bool, formbt? : Bool) -> Int32
 
 pub async fn run_with_options(String, RunOptions) -> Int32
 

@@ -325,18 +325,6 @@ static int64_t WASMOON_GUEST_ABI function_reference_impl(jit_context_t *ctx, int
     return pointer ? pointer | FUNCREF_TAG : -(int64_t)(index + 1);
 }
 
-#if defined(_MSC_VER)
-__declspec(noinline)
-#else
-__attribute__((noinline))
-#endif
-static int64_t WASMOON_GUEST_ABI table_call_target_legacy(jit_context_t *ctx,
-    int64_t value, int32_t actual, int32_t expected) {
-    if (!callable_subtype(ctx, actual, expected))
-        return jit_trap_result(WASMOON_TRAP_INDIRECT_TYPE);
-    return callable_entry_inline(ctx, value);
-}
-
 static int64_t WASMOON_GUEST_ABI table_call_target_impl(jit_context_t *ctx, int32_t table_idx, int64_t index, int32_t expected) {
     void **entry = find_table_entry(ctx, table_idx, index);
     if (!entry) return jit_trap_result(WASMOON_TRAP_TABLE_BOUNDS);
@@ -345,10 +333,6 @@ static int64_t WASMOON_GUEST_ABI table_call_target_impl(jit_context_t *ctx, int3
     int64_t exact = callable_exact_store_target(ctx_runtime(ctx), value, expected);
     if (exact) return exact;
     int32_t actual = callable_type_for_value_inline(ctx, value);
-    if (actual < 0 && !ctx_runtime(ctx)->callable_registry)
-        actual = (int32_t)(intptr_t)entry[1];
-    if (!ctx_runtime(ctx)->callable_local_types)
-        return table_call_target_legacy(ctx, value, actual, expected);
     if (!callable_subtype_registered(ctx_runtime(ctx), actual, expected))
         return jit_trap_result(WASMOON_TRAP_INDIRECT_TYPE);
     return callable_entry_inline(ctx, value);

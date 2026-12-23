@@ -1,5 +1,5 @@
 ///|
-test "JIT signatures skip non-function imports and keep independent type arrays" {
+test "JIT signatures skip non-function imports and preserve shared function types" {
   let m = @wat.parse(
     (
       #|(module
@@ -12,7 +12,9 @@ test "JIT signatures skip non-function imports and keep independent type arrays"
     ),
   )
   let signatures = build_func_signatures(m)
-  signatures[0].0.clear()
-  signatures[0].1.clear()
-  assert_eq(signatures, [([], []), ([F64], []), ([I32], [I32])])
+  assert_eq(signatures[0].params, [I32])
+  assert_eq(signatures[0].results, [I32])
+  assert_eq(signatures[1].params, [F64])
+  assert_true(signatures[1].results.is_empty())
+  assert_eq(signatures[2], signatures[0])
 }

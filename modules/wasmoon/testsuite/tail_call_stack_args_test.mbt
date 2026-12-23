@@ -200,7 +200,7 @@ test "expanded SysV tail calls preserve native helper entry alignment" {
     debug_db~,
   )
   defer jm.close()
-  jm.init_indirect_table(1, [(0, 1, mod_.funcs[0])])
+  jm.init_indirect_table(mod_, 1, [(0, 1)])
   for name in ["normal", "direct", "indirect"] {
     guard jm.get_func_by_name(name) is Some(func) else {
       fail("missing export")

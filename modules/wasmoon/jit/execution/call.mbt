@@ -187,10 +187,12 @@ fn JITModuleContext::clear_async_host_state(
 }
 
 ///|
-/// Result of entering or resuming a stackful native core call.
+/// Result of entering or resuming a stackful native core call. The caller
+/// owns the root in Thrown and must close it when done.
 pub(all) enum JITCoreCallOutcome {
   NativeCoreReturned(Array[@types.Value])
   NativeCoreSuspended(@wasmoon_jit.NativeSuspensionReason, JITCoreContinuation)
+  Thrown(@runtime.RootedValue)
 }
 
 ///|
@@ -213,38 +215,6 @@ pub fn JITModuleContext::call_core_func_with_exception(
   args : Array[@types.Value],
 ) -> JITCoreCallWithExceptionResult raise JITCoreCallError {
   self.call_core_func_impl(store, instance, func_idx, args, true)
-}
-
-///|
-/// A rooted escaping exception or the ordinary resumable call outcome.
-pub(all) enum JITCoreCallWithExceptionOutcome {
-  Returned(Array[@types.Value])
-  Suspended(@wasmoon_jit.NativeSuspensionReason, JITCoreContinuation)
-  Thrown(@runtime.RootedValue)
-}
-
-///|
-fn exception_outcome(
-  outcome : JITCoreCallOutcome,
-) -> JITCoreCallWithExceptionOutcome {
-  match outcome {
-    NativeCoreReturned(values) => Returned(values)
-    NativeCoreSuspended(reason, continuation) => Suspended(reason, continuation)
-  }
-}
-
-///|
-fn legacy_outcome(
-  outcome : JITCoreCallWithExceptionOutcome,
-) -> JITCoreCallOutcome raise JITCoreCallError {
-  match outcome {
-    Returned(values) => NativeCoreReturned(values)
-    Suspended(reason, continuation) => NativeCoreSuspended(reason, continuation)
-    Thrown(exception) => {
-      exception.close()
-      raise UncaughtException
-    }
-  }
 }
 
 ///|
@@ -321,14 +291,6 @@ fn JITCoreContinuation::finish(
 pub fn JITCoreContinuation::continue_execution(
   self : JITCoreContinuation,
 ) -> JITCoreCallOutcome raise JITCoreCallError {
-  legacy_outcome(self.continue_execution_with_exception())
-}
-
-///|
-/// Resume an exception-aware call. The capture mode is fixed at entry.
-pub fn JITCoreContinuation::continue_execution_with_exception(
-  self : JITCoreContinuation,
-) -> JITCoreCallWithExceptionOutcome raise JITCoreCallError {
   if !self.active[0] {
     raise Trap(BackendFailure, "native core continuation is no longer active")
   }
@@ -373,7 +335,7 @@ pub fn JITCoreContinuation::continue_execution_with_exception(
     }
   }
   finish_jit_core_environment(self.context, self.store, gc_active)
-  exception_outcome(self.finish(outcome))
+  self.finish(outcome)
 }
 
 ///|
@@ -400,7 +362,7 @@ fn JITModuleContext::start_core_func_resumable(
   args : Array[@types.Value],
   capture_exceptions~ : Bool = false,
   async_host_driver~ : @runtime.AsyncHostCallDriver? = None,
-) -> JITCoreCallWithExceptionOutcome raise JITCoreCallError {
+) -> JITCoreCallOutcome raise JITCoreCallError {
   self.bind_instance(store, instance) catch {
     error => raise HostInvocation(error)
   }
@@ -472,7 +434,7 @@ fn JITModuleContext::start_core_func_resumable(
         active: [true],
         scope,
       }
-      exception_outcome(continuation.finish(outcome))
+      continuation.finish(outcome)
     }
     JITReturned(raw_results) => {
       self.clear_async_host_state(store, invocation_id)
@@ -482,7 +444,7 @@ fn JITModuleContext::start_core_func_resumable(
           raise ExecutionStateFailure(error)
         }
       }
-      Returned(
+      NativeCoreReturned(
         decode_jit_entry_results(
           raw_results,
           func.result_types,
@@ -503,20 +465,6 @@ pub fn JITModuleContext::call_core_func_resumable(
   func_idx : Int32,
   args : Array[@types.Value],
 ) -> JITCoreCallOutcome raise JITCoreCallError {
-  legacy_outcome(
-    self.start_core_func_resumable(store, instance, func_idx, args),
-  )
-}
-
-///|
-/// Enter on a native fiber, retaining an uncaught exception and its references.
-pub fn JITModuleContext::call_core_func_resumable_with_exception(
-  self : JITModuleContext,
-  store : @runtime.Store,
-  instance : @runtime.ModuleInstance,
-  func_idx : Int32,
-  args : Array[@types.Value],
-) -> JITCoreCallWithExceptionOutcome raise JITCoreCallError {
   self.start_core_func_resumable(
     store,
     instance,
@@ -683,16 +631,16 @@ async fn JITModuleContext::call_core_func_async_impl(
     )
     for ;; {
       match outcome {
-        Returned(values) => return Returned(values)
+        NativeCoreReturned(values) => return Returned(values)
         Thrown(exception) => return Thrown(exception)
-        Suspended(reason, continuation) => {
+        NativeCoreSuspended(reason, continuation) => {
           errdefer continuation.cancel()
           match reason {
             HostCall => driver.wait_pending()
             CooperativeYield => @async.sleep(0)
             AtomicWait => @async.sleep(1)
           }
-          outcome = continuation.continue_execution_with_exception()
+          outcome = continuation.continue_execution()
         }
       }
     }

@@ -27,7 +27,7 @@ test "conditional RC stores keep the entry poll, signed header and trap frames" 
     )
     let m = @jit.JITModule::load_artifact(
       verify_compiled_jit_artifact(artifact),
-      [([I32], []), ([I32, I32], [I32])],
+      [FuncType([I32], []), FuncType([I32, I32], [I32])],
     )
     defer m.close()
     assert_false(m.alloc_guarded_memory(1, Some(1)).is_null())
@@ -152,7 +152,7 @@ test "changed and unrelated lengths trap at the upper check on the first iterati
       let artifact = compile_module(bytes, formbt~)
       let jit = @jit.JITModule::load_artifact(
         verify_compiled_jit_artifact(artifact),
-        [([I32], [])],
+        [FuncType([I32], [])],
       )
       defer jit.close()
       assert_false(jit.alloc_guarded_memory(1, Some(1)).is_null())

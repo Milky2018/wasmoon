@@ -525,7 +525,7 @@ fn assemble_readonly_func_signatures(
 
 ///|
 /// Build borrowed `FuncType` signatures for zero-copy `JITModule` loading.
-pub fn build_readonly_func_signatures(
+pub fn build_func_signatures(
   mod_ : @types.Module,
 ) -> FixedArray[@types.FuncType] {
   assemble_readonly_func_signatures(
@@ -547,41 +547,6 @@ pub fn build_validated_readonly_func_signatures(
     validated.types().length(),
     type_idx => validated.validated_func_type_at(type_idx),
   )
-}
-
-///|
-/// Build func_signatures array for JIT module loading
-/// Returns Array[(param_types, result_types)] for each function
-pub fn build_func_signatures(
-  mod_ : @types.Module,
-) -> Array[(Array[@types.ValueType], Array[@types.ValueType])] {
-  let num_imports = count_func_imports(mod_.imports)
-  let total_funcs = num_imports + mod_.funcs.length()
-  let signatures : Array[(Array[@types.ValueType], Array[@types.ValueType])] = Array(
-    capacity=total_funcs,
-  )
-  fn append_signature(type_idx : Int32) -> Unit {
-    if type_idx < mod_.types.length() {
-      let ft = mod_.validated_func_type_at(type_idx)
-      signatures.push((ft.params[:].to_owned(), ft.results[:].to_owned()))
-    } else {
-      signatures.push(([], []))
-    }
-  }
-  // Only function imports consume indices before the local functions.
-  for imp in mod_.imports {
-    if imp.desc is Func(type_idx) {
-      if type_idx < 0 {
-        signatures.push(([], []))
-      } else {
-        append_signature(type_idx)
-      }
-    }
-  }
-  for type_idx in mod_.funcs {
-    append_signature(type_idx)
-  }
-  signatures
 }
 
 ///|
@@ -639,13 +604,16 @@ fn lookup_store_addr_for_funcref_ptr(
   jit_module : @compiled_jit.JITModule,
   instance : @runtime.ModuleInstance,
 ) -> Int32? {
+  if func_ptr == 0L {
+    return None
+  }
   match registered_funcref_store_addr(store, func_ptr) {
     Some(addr) => return Some(addr)
     None => ()
   }
   match jit_module.find_func_by_pc(func_ptr) {
-    Some((func_idx, _, _)) =>
-      if func_idx >= 0 && func_idx < instance.func_addrs.length() {
+    Some((func_idx, _, offset)) =>
+      if offset == 0 && func_idx >= 0 && func_idx < instance.func_addrs.length() {
         let addr = instance.func_addrs[func_idx]
         return Some(addr)
       }
@@ -669,33 +637,35 @@ fn decode_funcref_to_store_addr(
   store : @runtime.Store,
   jit_module : @compiled_jit.JITModule,
   instance : @runtime.ModuleInstance,
-) -> @types.Value {
+) -> @types.Value raise @runtime.RuntimeError {
   if raw == NULL_REF {
     return Null
   }
   if @wasmoon_jit.decode_store_funcref(raw) is Some(address) {
+    guard store.get_func_inst_opt(address) is Some(_) else {
+      raise InvalidHandle
+    }
     return FuncRef(address)
   }
-  match @wasmoon_jit.decode_funcref_idx(raw) {
-    Some(mod_func_idx) =>
-      if mod_func_idx >= 0 && mod_func_idx < instance.func_addrs.length() {
-        FuncRef(instance.func_addrs[mod_func_idx])
-      } else {
-        Null
-      }
-    None =>
-      if @wasmoon_jit.is_funcref_ptr(raw) {
-        let ptr = @wasmoon_jit.untag_funcref_ptr(raw)
-        match
-          lookup_store_addr_for_funcref_ptr(store, ptr, jit_module, instance) {
-          Some(addr) => FuncRef(addr)
-          None => Null
-        }
-      } else {
-        // Fallback: treat as a store address (best-effort).
-        FuncRef(raw.to_int())
-      }
+  if @wasmoon_jit.decode_funcref_idx(raw) is Some(index) {
+    guard index >= 0 &&
+      index < instance.func_addrs.length() &&
+      @wasmoon_jit.encode_funcref_idx(index) == raw else {
+      raise InvalidHandle
+    }
+    return FuncRef(instance.func_addrs[index])
   }
+  guard @wasmoon_jit.is_funcref_ptr(raw) &&
+    lookup_store_addr_for_funcref_ptr(
+      store,
+      @wasmoon_jit.untag_funcref_ptr(raw),
+      jit_module,
+      instance,
+    )
+    is Some(address) else {
+    raise InvalidHandle
+  }
+  FuncRef(address)
 }
 
 ///|

@@ -264,15 +264,14 @@ ordinary interpreter calls report `UncaughtException`. Native trap-only calls re
 the process merely because the guest has no matching handler.
 
 Prepared native contexts also provide `call_core_func_with_exception`,
-`call_core_func_resumable_with_exception` and
+`call_core_func_resumable` and
 `call_core_func_async_with_exception`. Their `Thrown(RootedValue)` result owns a
 Store-local `ExnRef`, including all references reachable from its payload. Use
 `Store.borrow_rooted_value` followed by `Store.get_exn` to inspect the tag address
 and values; close the root when discarded. Each result reserves one
 `PendingWork` unit until closed (native RC also releases it). Resumable calls
-return `Suspended(reason, continuation)`; resume with
-`continue_execution_with_exception`. The capture mode is fixed at initial
-entry. A foreign Store rejects the root, and closing the root or its Store
+return `NativeCoreReturned(values)`, `NativeCoreSuspended(reason, continuation)`
+or `Thrown(root)`. Resume a suspension with `continue_execution()`. A foreign Store rejects the root, and closing the root or its Store
 invalidates it. Traps, host errors, cancellation and resource failures still
 raise `JITCoreCallError`; failure to admit the delivery root is a resource
 failure, never a partially rooted exception result.

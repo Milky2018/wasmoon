@@ -40,7 +40,7 @@ test "register countdown across leaf calls preserves visible progress" {
     }
     let m = @jit.JITModule::load_artifact(
       verify_compiled_jit_artifact(@artifact.decode(@artifact.encode(artifact))),
-      [([I32], [I32]), ([I32], [I32]), ([], [])],
+      [FuncType([I32], [I32]), FuncType([I32], [I32]), FuncType([], [])],
     )
     defer m.close()
     assert_false(m.alloc_guarded_memory(1, Some(1)).is_null())

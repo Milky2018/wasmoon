@@ -25,14 +25,8 @@ extern "c" fn allocate_context(
 ) -> JITContext = "wasmoon_jit_alloc_context_with_functions_managed"
 
 ///|
-extern "c" fn allocate_legacy_context(count : Int32) -> JITContext = "wasmoon_jit_alloc_context_managed"
-
-///|
 pub fn JITContext::new(func_count : Int32) -> JITContext {
-  if func_count < 0 {
-    // Keep the legacy nullable result for invalid counts.
-    return allocate_legacy_context(func_count)
-  }
+  guard func_count >= 0 else { abort("negative JIT function count") }
   allocate_context(FixedArray::make(func_count, null_function_address()))
   |> install_exception_factory
 }
@@ -108,9 +102,7 @@ pub fn JITContext::new_shaped(
   layout : ContextLayout?,
 ) -> JITContext {
   guard layout is Some(layout) else { return JITContext::new(func_count) }
-  if func_count < 0 {
-    return allocate_legacy_context(-1)
-  }
+  guard func_count >= 0 else { abort("negative JIT function count") }
   allocate_shaped_context(
     FixedArray::make(func_count, null_function_address()),
     layout.words(),

@@ -123,19 +123,21 @@ async fn main {
   let cache = tmp + "/cache"
   let report = tmp + "/cache.json"
   @fs.mkdir(cache)
-  ignore(check(["run", "--engine", "jit", wasm], 2, err_has=["--engine eager"]))
+  ignore(check(
+    ["run", "--engine", "jit", wasm], 2,
+    err_has=["expected --engine tiered, eager, nova or interp"],
+  ))
   for (flags, engine) in [
     ([], "tiered"),
     (["--engine", "tiered"], "tiered"),
     (["--engine", "eager"], "eager"),
     (["--engine", "nova"], "nova"),
     (["--engine", "interp"], "interp"),
-    (["--no-jit"], "interp"),
     (["-D", "debug-info=n,dump-on-trap=n"], "tiered"),
   ] {
     ignore(check(
       ["run", ..flags, "-D", "logging", dir + "references.wat", "--invoke", "indirect",
-       "--", "--engine", "jit"],
+       "--", "--engine", "guest"],
       0, stdout="42\n", err_has=["Engine: " + engine],
     ))
   }
@@ -394,7 +396,6 @@ async fn main {
   let recording = [
     "run", "--engine", "eager", wasm, "--invoke", "indirect", "--explore-output", run_report,
   ]
-  ignore(check([..recording, "--no-jit"], 2, stdout=""))
   ignore(
     check(recording, 0, stdout="42\n", env={
       "WASMOON_JIT_CACHE_DIR": cache,
@@ -573,6 +574,28 @@ async fn main {
       "wasi_snapshot_preview1",
     ]),
   )
+  for command in ["run", "test"] {
+    ignore(check([command, "--no-jit", wasm], 2, stdout=""))
+  }
+  for engine in ["eager", "tiered", "nova", "interp"] {
+    ignore(check(
+      ["test", "--engine", engine, "modules/wasmoon/cmd/wasmoon/testdata/passing.wast"], 0,
+      out_has=["Engine: " + engine, "Passed:  1"],
+    ))
+  }
+  // A start-only module traps before an export can run. Machine-code dumps
+  // prove the main module and preloads both executed their start natively.
+  @fs.write_text(tmp + "/start.wat", "(module (func $init unreachable) (start $init))")
+  @fs.write_text(tmp + "/empty.wat", "(module)")
+  for inputs in [["start.wat"], ["--preload", "dep=start.wat", "empty.wat"]] {
+    let start_dump = "jit-trap-0-init.log"
+    ignore(check(
+      ["run", "--engine", "eager", "-D", "dump-on-trap", ..inputs], 1,
+      cwd=tmp, err_has=["unreachable", "dump=" + start_dump],
+    ))
+    assert_true(@fs.read_text(tmp + "/" + start_dump).contains("== Machine Code =="))
+    @fs.remove(tmp + "/" + start_dump)
+  }
   let dump = "jit-trap-0-fail.log"
   @fs.write_text(
     tmp + "/trap.wat",

@@ -86,7 +86,7 @@ moon test -p <package> -f <file> --update
 moonx scripts/run_all_wast.mbtx --rec
 
 # Run without JIT
-./wasmoon test --no-jit tests/upstream/core-spec/i32.wast
+./wasmoon test --engine interp tests/upstream/core-spec/i32.wast
 ```
 
 ### Writing Tests
@@ -152,7 +152,7 @@ rendering. Both paths honor `VCODE_REGALLOC_VALIDATION`.
 
 # Compare JIT vs interpreter
 ./wasmoon test test.wast          # JIT mode
-./wasmoon test --no-jit test.wast # Interpreter mode
+./wasmoon test --engine interp test.wast # Interpreter mode
 ```
 
 ## Code Style

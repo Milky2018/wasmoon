@@ -58,6 +58,10 @@ fn component_native_outcome(
   outcome : @core_jit.JITCoreCallOutcome,
 ) -> @runtime_impl.CoreExecutionOutcome raise @runtime_impl.ComponentRuntimeError {
   match outcome {
+    Thrown(exception) => {
+      exception.close()
+      raise UncaughtWasmException
+    }
     NativeCoreReturned(results) => {
       context.pending_suspension.val = None
       Returned(results)
@@ -220,6 +224,10 @@ fn native_component_session_with_contexts(
       } else {
         on_execution(RunToReturn)
         match outcome {
+          Thrown(exception) => {
+            exception.close()
+            raise UncaughtWasmException
+          }
           NativeCoreReturned(results) => Returned(results)
           NativeCoreSuspended(_, continuation) => {
             continuation.cancel()

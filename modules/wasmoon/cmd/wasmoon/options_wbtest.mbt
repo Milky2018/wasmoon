@@ -20,9 +20,8 @@ test "grouped options accept repeated groups and reject conflicts" {
   assert_eq(guest.get("logging"), None)
   for
     bad in [
-      ["--no-jit", "-D", "debug-info"],
+      ["--engine", "interp", "-D", "debug-info"],
       ["--engine", "other"],
-      ["--engine", "eager", "--no-jit"],
       ["--engine", "tiered", "-D", "dump-on-trap"],
       ["--engine", "interp", "--explore-output", "report.html"],
       ["-D", "logging,"],
@@ -47,6 +46,8 @@ test "explore accepts standalone cancellation and rejects retired CLI forms" {
   for
     argv in [
       ["config", "show"],
+      ["test", "--no-jit", "test.wast"],
+      ["run", "--no-jit", "m.wat"],
       ["explore", "-C", "enable-cancellation", "m.wat"],
       ["explore", "--codegen=enable-cancellation", "m.wat"],
     ] {

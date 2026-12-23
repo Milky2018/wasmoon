@@ -191,9 +191,8 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 10
         env:
-          WASMOON_WAST_TIERED: "1"
           VCODE_REGALLOC_VALIDATION: "1"
-        run: moonx scripts/run_all_wast.mbtx --dir tests/upstream/core-spec --rec --only-jit
+        run: moonx scripts/run_all_wast.mbtx --dir tests/upstream/core-spec --rec --engine tiered
 
       - name: run core WAST tests
         # Preserve independent core diagnostics after a misc failure.
@@ -306,9 +305,8 @@ jobs:
         if: ${{ !cancelled() && steps.windows_build.outcome == 'success' }}
         timeout-minutes: 10
         env:
-          WASMOON_WAST_TIERED: "1"
           VCODE_REGALLOC_VALIDATION: "1"
-        run: moonx scripts/run_all_wast.mbtx --dir tests/upstream/core-spec --rec --only-jit --dump-failures
+        run: moonx scripts/run_all_wast.mbtx --dir tests/upstream/core-spec --rec --engine tiered --dump-failures
 
       - name: run Windows core suites
         if: ${{ !cancelled() && steps.windows_build.outcome == 'success' }}

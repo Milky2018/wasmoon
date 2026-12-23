@@ -21,23 +21,20 @@ test "context-bound callable entries share compact immutable storage" {
     debug=false,
     dump_on_trap=false,
   )
-  let module_ = @jit.JITModule::load_artifact(
+  let jm = @jit.JITModule::load_artifact(
     @wasmoon_jit.verify_compiled_jit_artifact(artifact),
     @core_jit.build_func_signatures(module_),
     function_names=@wasmoon_jit.build_jit_function_names(module_),
     debug_db~,
   )
-  defer module_.close()
-  // Type zero is the common no-argument i32 result signature.
-  module_.init_indirect_table(64, Array::makei(64, i => (i, i, 0)))
-  let dispatch = module_.get_func_by_name("dispatch").unwrap()
-  let mut first = module_.get_func_ptr(0)
+  defer jm.close()
+  jm.init_indirect_table(module_, 64, Array::makei(64, i => (i, i)))
+  let dispatch = jm.get_func_by_name("dispatch").unwrap()
+  let mut first = jm.get_func_ptr(0)
   let mut last = first
   for i in 0..<64 {
-    assert_eq(module_.call_with_context(dispatch, [i.to_int64()]), [
-      i.to_int64(),
-    ])
-    let entry = module_.get_func_ptr(i)
+    assert_eq(jm.call_with_context(dispatch, [i.to_int64()]), [i.to_int64()])
+    let entry = jm.get_func_ptr(i)
     assert_true(entry != 0L)
     if entry < first {
       first = entry

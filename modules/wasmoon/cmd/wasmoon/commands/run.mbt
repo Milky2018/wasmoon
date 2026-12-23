@@ -1,9 +1,4 @@
 ///|
-priv suberror CommandFailure {
-  CommandFailure(Int32)
-}
-
-///|
 /// Get the basename from a file path (last component after /)
 fn get_basename(path : String) -> String {
   // Find last '/' character
@@ -115,6 +110,16 @@ pub(all) enum Engine {
 }
 
 ///|
+fn Engine::name(self : Engine) -> String {
+  match self {
+    Interp => "interp"
+    Nova => "nova"
+    Tiered => "tiered"
+    Eager => "eager"
+  }
+}
+
+///|
 /// Validate all inputs under the same policy before binding the shared Store.
 pub async fn run_with_options(
   wasm_path : String,
@@ -146,14 +151,7 @@ pub async fn run_with_options(
   @logger.debug("Loading module: \{wasm_path}")
   let use_jit = !(engine is Interp)
   let use_nova = engine is (Nova | Tiered)
-  @logger.debug(
-    match engine {
-      Interp => "Engine: interp"
-      Nova => "Engine: nova"
-      Tiered => "Engine: tiered"
-      Eager => "Engine: eager"
-    },
-  )
+  @logger.debug("Engine: \{engine.name()}")
   let wasi = @options.parse_wasi(
     wasi_options,
     grants=!dirs.is_empty() || !readonly_dirs.is_empty() || !envs.is_empty(),
@@ -333,7 +331,8 @@ pub async fn run_with_options(
   } else {
     None
   }
-  let preload_contexts : Array[@core_jit.JITModuleContext] = []
+  let mut dwarf_builder : @wasmoon_jit.DWARFBuilder? = None
+  let contexts : Array[@core_jit.JITModuleContext] = []
   let func_name = invoke.unwrap_or("_start")
   let entry = find_exported_func_idx(mod_, func_name)
   let tiered_caches = if engine is Tiered {
@@ -360,8 +359,8 @@ pub async fn run_with_options(
     ctx.close()
   }
   defer {
-    for i in 0..<preload_contexts.length() {
-      close_context(preload_contexts[preload_contexts.length() - 1 - i])
+    for i in 0..<contexts.length() {
+      close_context(contexts[contexts.length() - 1 - i])
     }
     if stats.baseline > 0 || stats.experimental > 0 || stats.cached > 0 {
       @logger.debug(
@@ -377,7 +376,7 @@ pub async fn run_with_options(
     preload : Bool,
   ) -> @runtime.ModuleInstance raise @runtime.RuntimeError {
     let imports = linker.build_imports()
-    guard use_nova else {
+    guard use_jit else {
       return @executor.instantiate_validated_module_with_imports(
         store, evidence, imports,
       )
@@ -405,7 +404,62 @@ pub async fn run_with_options(
       } else {
         None
       }
-      let ctx = if cached is Some(ctx) {
+      let ctx = if engine is Eager {
+        if preload {
+          let ctx = match
+            compile_eager_preload(
+              module_, evidence, instance, store, bytes, sources, formbt, dump_on_trap,
+            ) {
+            Ok(ctx) => ctx
+            Err(message) => raise LinkErrorDetail(message)
+          }
+          if @perf.enabled() {
+            write_compile_metrics(@perf.export_json())
+          }
+          ctx
+        } else {
+          if entry is None && evidence.start() is None {
+            return instance
+          }
+          if !check_jit_import_support(module_, instance, store) {
+            raise LinkErrorDetail(
+              "Eager mode does not support these imports. Please re-run with --engine interp.",
+            )
+          }
+          let ctx = compile_eager_main(
+            module_,
+            evidence,
+            instance,
+            store,
+            entry,
+            debug~,
+            dump_on_trap~,
+            bytes,
+            run_metrics,
+            sources,
+            formbt~,
+            closed_store=preloads.is_empty(),
+            explore=explore_output.map(output => {
+              path: wasm_path,
+              entry: func_name,
+              output,
+            }),
+          )
+          errdefer close_context(ctx)
+          if enable_dwarf {
+            dwarf_builder = Some(
+              ctx.jit_module.register_dwarf(verbose=@logger.is_debug_enabled()) catch {
+                error =>
+                  raise LinkErrorDetail(
+                    "Failed to register JIT debug metadata: \{error}",
+                  )
+              },
+            )
+          }
+          record_run_phase(run_metrics, "jit_load_and_prepare")
+          ctx
+        }
+      } else if cached is Some(ctx) {
         ctx
       } else {
         @core_jit.bind_nova(
@@ -427,8 +481,26 @@ pub async fn run_with_options(
       if !preload && engine is Tiered {
         report_run_jit_cache(false, None, cache_hit=cached is Some(_))
       }
-      ctx.run_start(store, instance, evidence)
-      preload_contexts.push(ctx)
+      if debug && evidence.start() is Some(index) {
+        @logger.debug("Native start: function \{index}")
+      }
+      ctx.run_start(store, instance, evidence) catch {
+        error if engine is Eager &&
+          ctx.jit_module.get_last_trap_report() is Some(_) => {
+          report_eager_trap(
+            ctx.jit_module,
+            error.to_string(),
+            if preload {
+              None
+            } else {
+              dwarf_builder
+            },
+          )
+          raise error
+        }
+        error => raise error
+      }
+      contexts.push(ctx)
       instance
     })
   }
@@ -452,30 +524,6 @@ pub async fn run_with_options(
       error => {
         @logger.error("Failed to register preloaded module: \{error}")
         return 1
-      }
-    }
-    if engine is Eager {
-      match
-        compile_eager_preload(
-          input.module_,
-          input.validated,
-          preload_instance,
-          store,
-          input.bytes,
-          input.sources,
-          formbt,
-          dump_on_trap,
-        ) {
-        Ok(context) => {
-          preload_contexts.push(context)
-          if @perf.enabled() {
-            write_compile_metrics(@perf.export_json())
-          }
-        }
-        Err(message) => {
-          @logger.error("Compiling preload module '\{name}': \{message}")
-          return 1
-        }
       }
     }
   }
@@ -509,52 +557,21 @@ pub async fn run_with_options(
       }
     }
     let results = match engine {
-      Nova | Tiered => {
-        let ctx = preload_contexts[preload_contexts.length() - 1]
+      Nova | Tiered | Eager => {
+        let ctx = contexts[contexts.length() - 1]
+        defer record_run_phase(run_metrics, "invoke_including_hostcalls")
         ctx.call_core_func(store, instance, func_idx, args) catch {
           Exit(status) => return status
           err => {
-            @logger.error(
-              match err {
-                HostInvocation(error) => error.to_string()
-                _ => err.to_string()
-              },
-            )
+            match err {
+              Trap(_, message) if engine is Eager =>
+                report_eager_trap(ctx.jit_module, message, dwarf_builder)
+              HostInvocation(error) => @logger.error(error.to_string())
+              UncaughtException => @logger.error("JIT Trap: uncaught exception")
+              _ => @logger.error(err.to_string())
+            }
             return 1
           }
-        }
-      }
-      Eager => {
-        if !check_jit_import_support(mod_, instance, store) {
-          @logger.error(
-            "Eager mode is not supported for this module (unsupported imports). " +
-            "Please re-run with --engine interp.",
-          )
-          return 1
-        }
-
-        run_eager(
-          mod_,
-          validated,
-          instance,
-          store,
-          func_idx,
-          args,
-          debug~,
-          dump_on_trap~,
-          wasm_binary,
-          enable_dwarf,
-          run_metrics,
-          instruction_sources,
-          formbt~,
-          closed_store=preloads.is_empty(),
-          explore=explore_output.map(output => {
-            path: wasm_path,
-            entry: func_name,
-            output,
-          }),
-        ) catch {
-          CommandFailure(status) => return status
         }
       }
       Interp => {
@@ -734,24 +751,22 @@ priv struct RunExploration {
 }
 
 ///|
-/// Compile the module eagerly and invoke its entry point.
-async fn run_eager(
+/// Bind the main module before its start function can execute.
+async fn compile_eager_main(
   mod_ : @types.Module,
   validated : @validator.ValidatedModule,
   instance : @runtime.ModuleInstance,
   store : @runtime.Store,
-  func_idx : Int32,
-  args : Array[@types.Value],
+  entry : Int32?,
   debug~ : Bool,
   dump_on_trap~ : Bool,
   wasm_binary : Bytes?,
-  enable_dwarf : Bool,
   run_metrics : RunMetrics?,
   instruction_sources : Array[Array[@types.InstructionSource]],
   formbt~ : Bool = false,
   closed_store~ : Bool = false,
   explore~ : RunExploration? = None,
-) -> Array[@types.Value] raise CommandFailure {
+) -> @core_jit.JITModuleContext raise @runtime.RuntimeError {
   @logger.debug("JIT: Compiling module...")
   let input = match
     prepare_native_module(
@@ -761,13 +776,10 @@ async fn run_eager(
       Some(validated),
       validated.features(),
       wasm_binary,
-      entry=Some(func_idx),
+      entry~,
     ) {
     Ok(input) => input
-    Err(message) => {
-      @logger.error(message)
-      raise CommandFailure(1)
-    }
+    Err(message) => raise LinkErrorDetail(message)
   }
   let mod_ = input.lowered
   let closed_table = use_closed_table(mod_, closed_store~)
@@ -789,7 +801,7 @@ async fn run_eager(
   })
   async fn write_report(
     artifact : @artifact.Artifact?,
-  ) -> Unit raise CommandFailure {
+  ) -> Unit raise @runtime.RuntimeError {
     if report is Some(r) && explore is Some(request) {
       for message in r.errors {
         @logger.error(message)
@@ -800,13 +812,10 @@ async fn run_eager(
         r.render(artifact),
         Some(request.output),
       ) catch {
-        err => {
-          @logger.error("writing report: \{err}")
-          raise CommandFailure(1)
-        }
+        err => raise LinkErrorDetail("writing report: \{err}")
       }
       if !r.errors.is_empty() {
-        raise CommandFailure(1)
+        raise LinkErrorDetail("compilation report contains errors")
       }
     }
   }
@@ -843,12 +852,9 @@ async fn run_eager(
     @wasmoon_jit.JITCompileError::_ as err if report is Some(r) => {
       r.failed(err)
       write_report(None)
-      raise CommandFailure(1)
+      raise LinkErrorDetail("JIT compilation failed: \{err}")
     }
-    err => {
-      @logger.error("JIT compilation failed: \{err}")
-      raise CommandFailure(1)
-    }
+    err => raise LinkErrorDetail("JIT compilation failed: \{err}")
   }
   if @perf.enabled() {
     write_compile_metrics(@perf.export_json())
@@ -863,189 +869,56 @@ async fn run_eager(
     report_cache_write(result.write_result),
   )
   record_run_phase(run_metrics, "cache_write_and_report")
-  // Build func_signatures array for JITModule::load
-  let func_signatures = @core_jit.build_func_signatures(mod_)
-  let resolve_import = @core_jit.jit_import_resolver(instance, store)
-  // Load JIT module
-  let jit_module_result : Result[@jit.JITModule, @jit.JITModuleLoadError] = try
-    @jit.JITModule::load_with_import_resolver(
-      loaded,
-      func_signatures,
-      resolve_import,
-      function_names=build_jit_function_names(mod_),
-      debug_db~,
-      resource_budget=store.resource_budget,
-    )
-  catch {
-    e => Err(e)
-  } noraise {
-    jm => Ok(jm)
+  let jm = @jit.JITModule::load_with_import_resolver(
+    loaded,
+    @core_jit.build_func_signatures(mod_),
+    @core_jit.jit_import_resolver(instance, store),
+    start=mod_.start,
+    function_names=build_jit_function_names(mod_),
+    debug_db~,
+    resource_budget=store.resource_budget,
+  ) catch {
+    err => raise LinkErrorDetail("Failed to load JIT module: \{err}")
   }
-  match jit_module_result {
-    Err(err) => {
-      @logger.error("Failed to load JIT module: \{err}")
-      raise CommandFailure(1)
+  let (context, _) = @core_jit.bind_owned_jit_module_context(
+    mod_,
+    jm,
+    instance,
+    store,
+    require_fiber_stack=true,
+    use_subtype_indirect_check=module_indirect_subtype_check_reason(mod_)
+      is Some(_),
+  ) catch {
+    error =>
+      raise LinkErrorDetail("JIT instance binding failed: \{Repr(error)}")
+  }
+  context
+}
+
+///|
+async fn report_eager_trap(
+  jm : @jit.JITModule,
+  message : String,
+  dwarf_builder : @wasmoon_jit.DWARFBuilder?,
+) -> Unit noraise {
+  let msg = if jm.get_last_trap_report() is Some(report) &&
+    report.dump is Some(dump) {
+    try @fs.write_text(dump.filename, dump.contents) catch {
+      _ => message
+    } noraise {
+      _ => "\{message} (dump=\{dump.filename})"
     }
-    Ok(jm) => {
-      defer jm.close()
-      // Register DWARF debug info with debugger if enabled
-      // The DWARF info must stay registered for the duration of JIT execution
-      let dwarf_builder : @wasmoon_jit.DWARFBuilder? = if enable_dwarf {
-        Some(
-          jm.register_dwarf(verbose=@logger.is_debug_enabled()) catch {
-            error => {
-              @logger.error("Failed to register JIT debug metadata: \{error}")
-              raise CommandFailure(1)
-            }
-          },
-        )
-      } else {
-        None
-      }
-      let (context, _) = @core_jit.bind_owned_jit_module_context(
-        mod_,
-        jm,
-        instance,
-        store,
-        require_fiber_stack=true,
-        use_subtype_indirect_check=module_indirect_subtype_check_reason(mod_)
-          is Some(_),
-      ) catch {
-        error => {
-          @logger.error("JIT instance binding failed: \{Repr(error)}")
-          raise CommandFailure(1)
-        }
-      }
-      defer context.close()
-      // Find and call the function
-      let jit_func = jm.get_func(func_idx)
-      match jit_func {
-        Some(f) => {
-          // Convert args to Int64 using shared helper
-          let i64_args = @core_jit.encode_jit_entry_args(
-            args,
-            f.func_idx,
-            store,
-            jm,
-            instance,
-          ) catch {
-            error => {
-              @logger.error("JIT argument transfer failed: \{error}")
-              raise CommandFailure(1)
-            }
-          }
-          @logger.debug("JIT: Calling function \{func_idx}")
-          let heap = store.native_heap()
-          if heap is Some(_) {
-            store.begin_gc_tracing()
-          }
-          defer (if heap is Some(_) { store.end_gc_tracing() })
-          // Set up GC heap for JIT execution if c_heap is available
-          match heap {
-            Some(heap) => {
-              // Compute canonical type indices for proper type equivalence checking
-              let (types, groups) = store.current_type_graph()
-              let canonical = @types.compute_canonical_type_indices(
-                types,
-                type_rec_groups=groups,
-              )
-              // Provide func_type_indices + func_table_ptr so libcalls can infer funcref types
-              // (e.g. table.fill) and ref.test can resolve tagged-pointer funcrefs.
-              jm.setup_gc(
-                heap,
-                types,
-                canonical,
-                instance.func_type_indices[:].to_owned(),
-              ) catch {
-                err => {
-                  @logger.error("JIT GC setup failed: \{err}")
-                  raise CommandFailure(1)
-                }
-              }
-            }
-            None => ()
-          }
-          defer jm.teardown_gc()
-          record_run_phase(run_metrics, "jit_load_and_prepare")
-          let results = try {
-            defer record_run_phase(run_metrics, "invoke_including_hostcalls")
-            jm.call_with_context(f, i64_args)
-          } catch {
-            JITExit(code) => raise CommandFailure(code)
-            JITUncaughtException(exception) => {
-              exception.close()
-              @logger.error("JIT Trap: uncaught exception")
-              raise CommandFailure(1)
-            }
-            JITTrap(_, msg) => {
-              let msg = if jm.get_last_trap_report() is Some(report) &&
-                report.dump is Some(dump) {
-                try @fs.write_text(dump.filename, dump.contents) catch {
-                  _ => msg
-                } noraise {
-                  _ => "\{msg} (dump=\{dump.filename})"
-                }
-              } else {
-                msg
-              }
-              // Sync globals back to interpreter store even on trap.
-
-              // Capture and display backtrace if DWARF is enabled
-              match dwarf_builder {
-                Some(dwarf) => {
-                  let frames = dwarf.capture_backtrace()
-                  if frames.length() > 0 {
-                    @logger.error("JIT Trap: \{msg}")
-                    @logger.error("Backtrace:")
-                    let bt = dwarf.format_backtrace(frames)
-                    // Print backtrace lines without the logger prefix
-                    for line in bt.split("\n") {
-                      if line.length() > 0 {
-                        println(line)
-                      }
-                    }
-                  } else {
-                    @logger.error("JIT Trap: \{msg}")
-                  }
-                }
-                None => @logger.error("JIT Trap: \{msg}")
-              }
-              // NOTE: Memory and globals are now freed by JITContext finalizer (GC-managed)
-              raise CommandFailure(1)
-            }
-            JITResourceLimit(kind) => {
-              @logger.error("Host resource limit exceeded: \{Repr(kind)}")
-              raise CommandFailure(1)
-            }
-            JITNativeFiberFailure(message) => {
-              @logger.error("JIT native-fiber failure: \{message}")
-              raise CommandFailure(1)
-            }
-            JITCancelled => {
-              @logger.error("JIT invocation cancelled")
-              raise CommandFailure(1)
-            }
-          }
-          // Sync JIT globals back to interpreter store for consistency.
-
-          // Convert Int64 results to Value using shared helper
-          let values = @core_jit.decode_jit_entry_results(
-            results,
-            f.result_types,
-            store,
-            jm,
-            instance,
-          ) catch {
-            error => {
-              @logger.error("JIT result transfer failed: \{error}")
-              raise CommandFailure(1)
-            }
-          }
-          values
-        }
-        None => {
-          @logger.error("Function \{func_idx} not found in JIT module")
-          raise CommandFailure(1)
+  } else {
+    message
+  }
+  @logger.error("JIT Trap: \{msg}")
+  if dwarf_builder is Some(dwarf) {
+    let frames = dwarf.capture_backtrace()
+    if frames.length() > 0 {
+      @logger.error("Backtrace:")
+      for line in dwarf.format_backtrace(frames).split("\n") {
+        if line.length() > 0 {
+          println(line)
         }
       }
     }

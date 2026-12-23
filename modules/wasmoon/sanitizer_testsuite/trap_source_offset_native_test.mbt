@@ -39,7 +39,7 @@ test "binary trap and caller report original offsets after artifact serializatio
   assert_eq(decoded, artifact)
   let module_ = @jit.JITModule::load_artifact(
     @wasmoon_jit.verify_compiled_jit_artifact(decoded),
-    [([], []), ([], [I32])],
+    [FuncType([], []), FuncType([], [I32])],
     function_names=["leaf", "run"],
   )
   defer module_.close()
@@ -75,7 +75,7 @@ test "resumed optimized trap preserves original binary position" {
     @wasmoon_jit.verify_compiled_jit_artifact(
       @artifact.decode(@artifact.encode(artifact)),
     ),
-    [([I32], [])],
+    [FuncType([I32], [])],
   )
   defer module_.close()
   assert_true(module_.set_cooperative_scheduling(true))
@@ -112,7 +112,7 @@ test "integer trap keeps its source through checked lowering and constant foldin
   let artifact = @wasmoon_jit.compile_module(binary)
   let module_ = @jit.JITModule::load_artifact(
     @wasmoon_jit.verify_compiled_jit_artifact(artifact),
-    [([], [I32])],
+    [FuncType([], [I32])],
   )
   defer module_.close()
   try module_.call_with_context(module_.get_func(0).unwrap(), []) catch {
@@ -133,7 +133,7 @@ test "unreachable nested bodies do not shift the next branch source position" {
   let artifact = @wasmoon_jit.compile_module(binary)
   let module_ = @jit.JITModule::load_artifact(
     @wasmoon_jit.verify_compiled_jit_artifact(artifact),
-    [([I32], [])],
+    [FuncType([I32], [])],
   )
   defer module_.close()
   for (argument, expected) in [(0L, 44L), (1L, 37L)] {
@@ -159,7 +159,7 @@ test "native prologue stays unmapped and stack exhaustion follows the actual fau
   let artifact = @wasmoon_jit.compile_module(binary)
   let module_ = @jit.JITModule::load_artifact(
     @wasmoon_jit.verify_compiled_jit_artifact(artifact),
-    [([], [])],
+    [FuncType([], [])],
   )
   defer module_.close()
   let function_ = module_.get_func(0).unwrap()
@@ -213,7 +213,7 @@ test "explicit return source covers RET without claiming the synthetic epilogue"
   )
   let module_ = @jit.JITModule::load_artifact(
     @wasmoon_jit.verify_compiled_jit_artifact(artifact),
-    [([], [I32])],
+    [FuncType([], [I32])],
   )
   defer module_.close()
   assert_eq(module_.call_with_context(module_.get_func(0).unwrap(), []), [42L])
@@ -242,7 +242,7 @@ test "loop accessor inlines both reads and reports the faulting leaf and call si
     @wasmoon_jit.verify_compiled_jit_artifact(
       @artifact.decode(@artifact.encode(artifact)),
     ),
-    [([I32], [I32]), ([I32, I32], [I32])],
+    [FuncType([I32], [I32]), FuncType([I32, I32], [I32])],
   )
   defer module_.close()
   let memory = module_.alloc_guarded_memory(1, Some(1))

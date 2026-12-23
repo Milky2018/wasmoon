@@ -33,8 +33,8 @@ These APIs maintained standalone decisions and queues; the runtime never
 consumed them to implement lazy or tiered compilation. The root reexports
 `NativeCompiler` and `NovaCompiler`. The runtime installs [Nova](../../docs/nova.md)
 entries per instance and retains their target and budget arrays in VMContext.
-The CLI defaults to JIT and supports `--engine interp`, `--engine nova` and
-`--engine tiered`. The independent call-counting prototype was also unused;
+Core `wasmoon run` defaults to `--engine tiered` and also supports
+`--engine eager`, `--engine nova` and `--engine interp`. The independent call-counting prototype was also unused;
 `Milky2018/wasmoon_jit/perf` remains the metrics API used by compilation.
 
 `load_artifact` keeps loading separate from installation: it performs bounded

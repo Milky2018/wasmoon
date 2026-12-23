@@ -5,9 +5,10 @@ test "standalone indirect table initialization preserves callable entries" {
       #|(module
       #|  (type $t (func (result i32)))
       #|  (func $f (type $t) i32.const 42)
-      #|  (table 1 funcref)
-      #|  (func (export "run") (result i32)
-      #|    i32.const 0
+      #|  (func $wrong (result i64) i64.const 99)
+      #|  (table 2 funcref)
+      #|  (func (export "run") (param i32) (result i32)
+      #|    local.get 0
       #|    call_indirect (type $t))
       #|)
     ),
@@ -26,7 +27,14 @@ test "standalone indirect table initialization preserves callable entries" {
     debug_db~,
   )
   defer jm.close()
-  jm.init_indirect_table(1, [(0, 0, module_.funcs[0])])
+  jm.init_indirect_table(module_, 2, [(0, 0), (1, 1)])
   let run = jm.get_func_by_name("run").unwrap()
-  assert_eq(jm.call_with_context(run, []), [42L])
+  assert_true(jm.has_callable_metadata())
+  assert_eq(jm.call_with_context(run, [0L]), [42L])
+  try jm.call_with_context(run, [1L]) catch {
+    JITTrap(IndirectCallTypeMismatch, _) => ()
+    e => fail(e.to_string())
+  } noraise {
+    _ => fail("call_indirect accepted the wrong signature")
+  }
 }

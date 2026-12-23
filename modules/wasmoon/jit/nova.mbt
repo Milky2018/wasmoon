@@ -73,7 +73,7 @@ fn NovaState::release(self : NovaState) -> Unit {
 /// A missing budget requests baseline-only execution.
 pub fn JITModule::load_nova(
   compiler : @compiler.NovaCompiler,
-  signatures : Array[(Array[@types.ValueType], Array[@types.ValueType])],
+  signatures : FixedArray[@types.FuncType],
   resolve : (@artifact.ImportIdentity) -> @wasmoon_jit.ImportFunctionResolution,
   function_names~ : Array[String] = [],
   resource_budget~ : @runtime.ResourceBudget? = None,

@@ -11,7 +11,7 @@ This README follows [main](https://github.com/Milky2018/wasmoon/blob/main/docs/s
 ## Features
 
 - **JIT Compiler**: AArch64 and amd64 native code generation with SSA-based IR
-- **Interpreter**: Core execution via `--no-jit`; `Milky2018/wasmoon` (`native+wasm`) also supports portable Core execution on the MoonBit `wasm` target under `moonrun`
+- **Interpreter**: Core execution via `--engine interp`; `Milky2018/wasmoon` (`native+wasm`) also supports portable Core execution on the MoonBit `wasm` target under `moonrun`
 - **Async host functions**: Suspend interpreter continuations or JIT native fibers without blocking the host thread
 - **WAT/WASM Parser**: Parse both text and binary formats
 - **WASI Preview 1 Support**: File I/O, environment variables, command-line arguments
@@ -149,7 +149,7 @@ Hello, WASI!
 $ moonx Milky2018/wasmoon/cmd/wasmoon run examples/add.wat --invoke add --arg 5 --arg 3
 8
 
-$ moonx Milky2018/wasmoon/cmd/wasmoon run examples/add.wat --invoke add --arg 5 --arg 3 --no-jit
+$ moonx Milky2018/wasmoon/cmd/wasmoon run examples/add.wat --invoke add --arg 5 --arg 3 --engine interp
 8
 
 $ moonx Milky2018/wasmoon/cmd/wasmoon run -W gc=n,simd=n -S cli=n examples/add.wat --invoke add --arg 5 --arg 3

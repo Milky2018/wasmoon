@@ -1,6 +1,6 @@
 # `wasmoon` Core Execution, WAST, and Disassembly Cram Tests
 
-End-to-end cram coverage for `wasmoon test`, `wasmoon disasm`, and `wasmoon run` across both JIT and interpreter (`--no-jit`) modes.
+End-to-end cram coverage for `wasmoon test`, `wasmoon disasm`, and `wasmoon run` across both JIT and interpreter (`--engine interp`) modes.
 
 ## WAST runner (`wasmoon test`)
 
@@ -9,7 +9,7 @@ Passing scripts exit with `0`; failed assertions and parse/validation errors exi
 ```mooncram Milky2018/wasmoon
 $ moonx Milky2018/wasmoon/cmd/wasmoon test testdata/passing.wast
 Running WAST script: testdata/passing.wast
-JIT: enabled
+Engine: eager
 ==================================================
 
 Results:
@@ -18,9 +18,9 @@ Results:
   Skipped: 0
 ==================================================
 
-$ moonx Milky2018/wasmoon/cmd/wasmoon test testdata/passing.wast --no-jit
+$ moonx Milky2018/wasmoon/cmd/wasmoon test testdata/passing.wast --engine interp
 Running WAST script: testdata/passing.wast
-JIT: disabled
+Engine: interp
 ==================================================
 
 Results:
@@ -31,7 +31,7 @@ Results:
 
 $ moonx Milky2018/wasmoon/cmd/wasmoon test testdata/failing.wast
 Running WAST script: testdata/failing.wast
-JIT: enabled
+Engine: eager
 ==================================================
 
 Results:
@@ -89,13 +89,13 @@ With `-S cli=n`, a user-supplied `--preload` can satisfy `wasi_snapshot_preview1
 $ moonx Milky2018/wasmoon/cmd/wasmoon run -S cli=n --preload wasi_snapshot_preview1=testdata/provider.wat testdata/consumer.wat
 42
 
-$ moonx Milky2018/wasmoon/cmd/wasmoon run --no-jit -S cli=n --preload wasi_snapshot_preview1=testdata/provider.wat testdata/consumer.wat
+$ moonx Milky2018/wasmoon/cmd/wasmoon run --engine interp -S cli=n --preload wasi_snapshot_preview1=testdata/provider.wat testdata/consumer.wat
 42
 
 $ moonx Milky2018/wasmoon/cmd/wasmoon run --preload lib=testdata/start_exit7.wat testdata/add.wat
 [7]
 
-$ moonx Milky2018/wasmoon/cmd/wasmoon run --no-jit --preload lib=testdata/start_exit7.wat testdata/add.wat
+$ moonx Milky2018/wasmoon/cmd/wasmoon run --engine interp --preload lib=testdata/start_exit7.wat testdata/add.wat
 [7]
 ```
 
@@ -108,7 +108,7 @@ $ moonx Milky2018/wasmoon/cmd/wasmoon run --preload lib=testdata/start_exit7.wat
 Error: module 'testdata/unsupported_storage.wat': Stack switching feature not compatible with GC storage
 [1]
 
-$ moonx Milky2018/wasmoon/cmd/wasmoon run --no-jit --preload lib=testdata/start_exit7.wat -W stack-switching testdata/unsupported_storage.wat
+$ moonx Milky2018/wasmoon/cmd/wasmoon run --engine interp --preload lib=testdata/start_exit7.wat -W stack-switching testdata/unsupported_storage.wat
 @STDOUT (empty)
 @STDERR
 Error: module 'testdata/unsupported_storage.wat': Stack switching feature not compatible with GC storage
@@ -120,7 +120,7 @@ $ moonx Milky2018/wasmoon/cmd/wasmoon run --preload lib=testdata/start_exit7.wat
 Error: preload 'later' (testdata/unsupported_storage.wat): Stack switching feature not compatible with GC storage
 [1]
 
-$ moonx Milky2018/wasmoon/cmd/wasmoon run --no-jit --preload lib=testdata/start_exit7.wat -W stack-switching --preload later=testdata/unsupported_storage.wat testdata/add.wat
+$ moonx Milky2018/wasmoon/cmd/wasmoon run --engine interp --preload lib=testdata/start_exit7.wat -W stack-switching --preload later=testdata/unsupported_storage.wat testdata/add.wat
 @STDOUT (empty)
 @STDERR
 Error: preload 'later' (testdata/unsupported_storage.wat): Stack switching feature not compatible with GC storage
@@ -134,7 +134,7 @@ Error: module 'testdata/restricted.wat': requires disabled feature 'gc'
 help: enable it with -W gc=y and remove conflicting settings
 [1]
 
-$ moonx Milky2018/wasmoon/cmd/wasmoon run --no-jit --preload lib=testdata/start_exit7.wat -W gc=n testdata/restricted.wat
+$ moonx Milky2018/wasmoon/cmd/wasmoon run --engine interp --preload lib=testdata/start_exit7.wat -W gc=n testdata/restricted.wat
 @STDOUT (empty)
 @STDERR
 Error: module 'testdata/restricted.wat': requires disabled feature 'gc'
@@ -149,7 +149,7 @@ Host stream inheritance, WASI host disabling, unlinked `spectest` imports, UTF-8
 $ moonx Milky2018/wasmoon/cmd/wasmoon run testdata/wasi_exit.wat
 [7]
 
-$ moonx Milky2018/wasmoon/cmd/wasmoon run testdata/wasi_exit.wat --no-jit
+$ moonx Milky2018/wasmoon/cmd/wasmoon run testdata/wasi_exit.wat --engine interp
 [7]
 
 $ moonx Milky2018/wasmoon/cmd/wasmoon run -S cli=n testdata/wasi_exit.wat
@@ -159,7 +159,7 @@ Error: instantiating module: unknown import: wasi_snapshot_preview1.proc_exit
 help: enable the Preview 1 host with -S cli=y or supply the import with --preload
 [1]
 
-$ moonx Milky2018/wasmoon/cmd/wasmoon run -S cli=n testdata/wasi_exit.wat --no-jit
+$ moonx Milky2018/wasmoon/cmd/wasmoon run -S cli=n testdata/wasi_exit.wat --engine interp
 @STDOUT (empty)
 @STDERR
 Error: instantiating module: unknown import: wasi_snapshot_preview1.proc_exit
@@ -172,7 +172,7 @@ $ moonx Milky2018/wasmoon/cmd/wasmoon run testdata/isolated.wat
 Error: instantiating module: unknown import: spectest.print
 [1]
 
-$ moonx Milky2018/wasmoon/cmd/wasmoon run testdata/isolated.wat --no-jit
+$ moonx Milky2018/wasmoon/cmd/wasmoon run testdata/isolated.wat --engine interp
 @STDOUT (empty)
 @STDERR
 Error: instantiating module: unknown import: spectest.print
@@ -185,40 +185,40 @@ $ moonx Milky2018/wasmoon/cmd/wasmoon run -S inherit-stdout=n testdata/hello_was
 @STDOUT (empty)
 @STDERR (empty)
 
-$ moonx Milky2018/wasmoon/cmd/wasmoon run -S inherit-stdout=n testdata/hello_wasi.wat --no-jit
+$ moonx Milky2018/wasmoon/cmd/wasmoon run -S inherit-stdout=n testdata/hello_wasi.wat --engine interp
 @STDOUT (empty)
 @STDERR (empty)
 
 $ moonx Milky2018/wasmoon/cmd/wasmoon run -S cli=n testdata/add.wat --invoke add --arg 1 --arg 2
 3
 
-$ moonx Milky2018/wasmoon/cmd/wasmoon run -S cli=n testdata/add.wat --invoke add --arg 1 --arg 2 --no-jit
+$ moonx Milky2018/wasmoon/cmd/wasmoon run -S cli=n testdata/add.wat --invoke add --arg 1 --arg 2 --engine interp
 3
 
 $ moonx Milky2018/wasmoon/cmd/wasmoon run testdata/unicode.wat -- 猫😀
 @STDOUT (empty)
 @STDERR (empty)
 
-$ moonx Milky2018/wasmoon/cmd/wasmoon run testdata/unicode.wat --no-jit -- 猫😀
+$ moonx Milky2018/wasmoon/cmd/wasmoon run testdata/unicode.wat --engine interp -- 猫😀
 @STDOUT (empty)
 @STDERR (empty)
 
 $ moonx Milky2018/wasmoon/cmd/wasmoon run testdata/references.wat --invoke indirect
 42
 
-$ moonx Milky2018/wasmoon/cmd/wasmoon run testdata/references.wat --invoke indirect --no-jit
+$ moonx Milky2018/wasmoon/cmd/wasmoon run testdata/references.wat --invoke indirect --engine interp
 42
 
 $ moonx Milky2018/wasmoon/cmd/wasmoon run testdata/references.wat --invoke reference
 42
 
-$ moonx Milky2018/wasmoon/cmd/wasmoon run testdata/references.wat --invoke reference --no-jit
+$ moonx Milky2018/wasmoon/cmd/wasmoon run testdata/references.wat --invoke reference --engine interp
 42
 
 $ moonx Milky2018/wasmoon/cmd/wasmoon run testdata/references.wat --invoke bulk
 42
 
-$ moonx Milky2018/wasmoon/cmd/wasmoon run testdata/references.wat --invoke bulk --no-jit
+$ moonx Milky2018/wasmoon/cmd/wasmoon run testdata/references.wat --invoke bulk --engine interp
 42
 ```
 
@@ -260,7 +260,7 @@ $ moonx Milky2018/wasmoon/cmd/wasmoon run testdata/wrong-type.wat --invoke go
 Error: loading main module: parse wat file error: at 3:32: type 0 is not a function type
 [1]
 
-$ moonx Milky2018/wasmoon/cmd/wasmoon run testdata/wrong-type.wat --invoke go --no-jit
+$ moonx Milky2018/wasmoon/cmd/wasmoon run testdata/wrong-type.wat --invoke go --engine interp
 @STDOUT (empty)
 @STDERR
 Error: loading main module: parse wat file error: at 3:32: type 0 is not a function type

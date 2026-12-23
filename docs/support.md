@@ -34,7 +34,7 @@ moon install Milky2018/wasmoon/cmd/wasmoon-tools@0.26.0 --bin .
 echo '(module (func (export "add") (param i32 i32) (result i32) local.get 0 local.get 1 i32.add))' > add.wat
 ./wasmoon-tools validate add.wat
 ./wasmoon run add.wat --invoke add --arg 5 --arg 3
-./wasmoon run add.wat --invoke add --arg 5 --arg 3 --no-jit
+./wasmoon run add.wat --invoke add --arg 5 --arg 3 --engine interp
 ./wasmoon run --engine nova add.wat --invoke add --arg 5 --arg 3
 ./wasmoon run --engine eager add.wat --invoke add --arg 5 --arg 3
 ```

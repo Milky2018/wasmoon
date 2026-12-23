@@ -27,8 +27,6 @@ fn resolve_options(
     None if args.flags.get("no-jit") is Some(true) => Interp
     None if command == "run" => Tiered
     None | Some(["eager"]) => Eager
-    Some(["jit"]) =>
-      raise OptionError("--engine jit was renamed to --engine eager")
     Some(["interp"]) => Interp
     Some(["nova"]) => Nova
     Some(["tiered"]) => Tiered
@@ -37,7 +35,7 @@ fn resolve_options(
   if !(engine is Eager) {
     if args.flags.get("formbt") is Some(true) {
       raise OptionError(
-        if command == "run" {
+        if command is ("run" | "test") {
           "--formbt requires --engine eager"
         } else {
           "--formbt requires JIT execution"
@@ -54,37 +52,4 @@ fn resolve_options(
     }
   }
   (@options.features(args.flags), engine)
-}
-
-///|
-/// A former standalone debug flag can consume the module path as its value.
-/// Only add migration advice on a parse failure, before the guest separator.
-fn legacy_debug_hint(argv : ArrayView[String]) -> String? {
-  for i, arg in argv {
-    if arg == "--" {
-      break
-    }
-    if arg is ("-W" | "-D" | "--debug") {
-      if i + 1 < argv.length() {
-        let next = argv[i + 1]
-        if !next.has_prefix("-") &&
-          !next.has_suffix(".wasm") &&
-          !next.has_suffix(".wat") {
-          continue
-        }
-      }
-      match arg {
-        "-W" if argv[0] == "run" =>
-          return Some(
-            "help: -W now takes Wasm options. Use --engine eager -D debug-info for DWARF.",
-          )
-        "-D" | "--debug" =>
-          return Some(
-            "help: -D and --debug now take options. Use -D logging for debug output.",
-          )
-        _ => ()
-      }
-    }
-  }
-  None
 }

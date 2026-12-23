@@ -44,6 +44,20 @@ fn transaction_test_artifact(
 }
 
 ///|
+test "incomplete signature metadata is rejected before installation" {
+  let loaded = transaction_test_loaded_artifact()
+  try JITModule::load_artifact(loaded, []) catch {
+    FunctionMetadataRegistrationFailed(func_idx=0, ..) => ()
+    e => fail(e.to_string())
+  } noraise {
+    jm => {
+      jm.close()
+      fail("accepted missing function signature")
+    }
+  }
+}
+
+///|
 fn transaction_test_loaded_artifact(
   signature~ : @artifact.Signature = Signature([], []),
 ) -> @wasmoon_jit.LoadedArtifact raise {
@@ -65,7 +79,7 @@ test "safepoint registration failure precedes executable installation" {
   let error = try
     load_with_import_resolver_using_registrar(
       transaction_test_loaded_artifact(),
-      [([], [])],
+      [FuncType([], [])],
       fn(_) { UnsupportedImportFunction },
       [],
       None,
@@ -91,10 +105,10 @@ test "safepoint registration failure precedes executable installation" {
 ///|
 test "trap code follows callable registry rebinding and executable lifetime" {
   let artifact = transaction_test_loaded_artifact()
-  let caller = JITModule::load_artifact(artifact, [([], [])])
+  let caller = JITModule::load_artifact(artifact, [FuncType([], [])])
   defer caller.close()
   let callee = JITModule::load_artifact(transaction_test_loaded_artifact(), [
-    ([], []),
+    FuncType([], []),
   ])
   defer callee.close()
   let registry = @wasmoon_jit.NativeCallableRegistry()
@@ -143,7 +157,7 @@ test "one native image dispatches to the importing instance after its sibling cl
   fn bind(address : Int32) -> JITModule raise {
     let jm = JITModule::load_with_import_resolver(
       loaded,
-      [([], [I32]), ([], [I32])],
+      [FuncType([], [I32]), FuncType([], [I32])],
       fn(_) { HostImportFunctionAddr(address) },
       function_names=["value", "run"],
     )
@@ -199,7 +213,7 @@ test "one native image dispatches to the importing instance after its sibling cl
   let target = a.export_functions()["run"]
   let caller = JITModule::load_with_import_resolver(
     caller_image,
-    [([], [I32]), ([], [I32])],
+    [FuncType([], [I32]), FuncType([], [I32])],
     fn(i) {
       if i.module_name == "env" && i.function_name == "value" {
         DirectImportFunction(target)
@@ -266,7 +280,11 @@ test "image and callable admission return the same CodeBytes error" {
   for limit in [0L, image_bytes] {
     let budget = @runtime.ResourceBudget::new(code_bytes=limit)
     try
-      JITModule::load_artifact(loaded, [([], [])], resource_budget=Some(budget))
+      JITModule::load_artifact(
+        loaded,
+        [FuncType([], [])],
+        resource_budget=Some(budget),
+      )
     catch {
       CodeQuotaExceeded => ()
       error => raise error
@@ -284,9 +302,9 @@ test "image and callable admission return the same CodeBytes error" {
 test "entry code is shared across instances and outlives the first context" {
   let baseline = executable_mapping_count()
   let loaded = transaction_test_loaded_artifact(signature=Signature([F64], []))
-  let first = JITModule::load_artifact(loaded, [([F64], [])])
+  let first = JITModule::load_artifact(loaded, [FuncType([F64], [])])
   defer first.close()
-  let second = JITModule::load_artifact(loaded, [([F64], [])])
+  let second = JITModule::load_artifact(loaded, [FuncType([F64], [])])
   defer second.close()
   let before = executable_mapping_count()
   let address = first.context.unwrap().entry_trampoline([F64], [])
@@ -295,7 +313,7 @@ test "entry code is shared across instances and outlives the first context" {
   first.close()
   assert_eq(second.call_with_context(second.get_func(0).unwrap(), [0L]), [])
   second.close()
-  let next = JITModule::load_artifact(loaded, [([F64], [])])
+  let next = JITModule::load_artifact(loaded, [FuncType([F64], [])])
   defer next.close()
   assert_eq(next.context.unwrap().entry_trampoline([F64], []), address)
   loaded.entry_trampolines().clear()
@@ -309,14 +327,14 @@ test "an explicit entry cache shares code across independently verified artifact
   let cache = @wasmoon_jit.EntryTrampolineCache()
   let first = JITModule::load_artifact(
     transaction_test_loaded_artifact(signature=Signature([F64], [])),
-    [([F64], [])],
+    [FuncType([F64], [])],
     entry_cache=cache,
   )
   let address = first.context.unwrap().entry_trampoline([F64], [])
   first.close()
   let second = JITModule::load_artifact(
     transaction_test_loaded_artifact(signature=Signature([F64], [])),
-    [([F64], [])],
+    [FuncType([F64], [])],
     entry_cache=cache,
   )
   defer second.close()
@@ -337,7 +355,7 @@ test "shared entries are charged once per budget and reject insufficient budgets
     let budget = @runtime.ResourceBudget::new()
     let first = JITModule::load_artifact(
       loaded,
-      [(params, [])],
+      [FuncType(params[:], [])],
       resource_budget=Some(budget),
     )
     defer first.close()
@@ -348,7 +366,7 @@ test "shared entries are charged once per budget and reject insufficient budgets
     let limited = @runtime.ResourceBudget::new(code_bytes=base + charge - 1L)
     let denied = JITModule::load_artifact(
       loaded,
-      [(params, [])],
+      [FuncType(params[:], [])],
       resource_budget=Some(limited),
     )
     defer denied.close()
@@ -361,7 +379,7 @@ test "shared entries are charged once per budget and reject insufficient budgets
     assert_eq(limited.used(CodeBytes), base)
     let second = JITModule::load_artifact(
       loaded,
-      [(params, [])],
+      [FuncType(params[:], [])],
       resource_budget=Some(budget),
     )
     defer second.close()
@@ -432,7 +450,7 @@ test "host import quota stops staging before a later missing import and rolls ba
       stage_artifact_imports(
         artifact.imports,
         @wasmoon_jit.host_native_target(),
-        [([], []), ([], []), ([], [])],
+        [FuncType([], []), FuncType([], []), FuncType([], [])],
         fn(i) {
           if i.module_name == "env" {
             imports.get(i.function_name).unwrap_or(UnsupportedImportFunction)
@@ -477,7 +495,7 @@ test "host import batch packs code around direct bindings and charges exactly on
     stage_artifact_imports(
       artifact.imports,
       @wasmoon_jit.host_native_target(),
-      [([], []), ([], []), ([], [])],
+      [FuncType([], []), FuncType([], []), FuncType([], [])],
       resolve,
       Some(denied),
     )
@@ -493,7 +511,7 @@ test "host import batch packs code around direct bindings and charges exactly on
   let (targets, batch) = stage_artifact_imports(
     artifact.imports,
     @wasmoon_jit.host_native_target(),
-    [([], []), ([], []), ([], [])],
+    [FuncType([], []), FuncType([], []), FuncType([], [])],
     resolve,
     Some(budget),
   )

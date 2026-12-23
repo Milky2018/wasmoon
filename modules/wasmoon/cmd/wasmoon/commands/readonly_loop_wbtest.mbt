@@ -8,7 +8,7 @@ test "versioned loops preserve live-out sums and the first failing check" {
   assert_eq(traps.length(), 4)
   let m = @jit.JITModule::load_artifact(
     verify_compiled_jit_artifact(compile_module(bytes, formbt=false)),
-    [([I32], [I32]), ([I32, I32], [])],
+    [FuncType([I32], [I32]), FuncType([I32, I32], [])],
   )
   defer m.close()
   assert_false(m.alloc_guarded_memory(1, Some(1)).is_null())
@@ -49,7 +49,7 @@ test "a three-iteration fast path preserves narrow reads and the checked exit" {
   let bytes = @encoder.encode_bytes(@core_wat.parse(wat))
   let m = @jit.JITModule::load_artifact(
     verify_compiled_jit_artifact(compile_module(bytes)),
-    [([I32], [I32]), ([I32, I32], [])],
+    [FuncType([I32], [I32]), FuncType([I32, I32], [])],
   )
   defer m.close()
   assert_false(m.alloc_guarded_memory(1, Some(1)).is_null())
@@ -89,7 +89,7 @@ test "counted loop returns the accumulator on normal and early exits" {
   let bytes = @encoder.encode_bytes(@core_wat.parse(wat))
   let m = @jit.JITModule::load_artifact(
     verify_compiled_jit_artifact(compile_module(bytes)),
-    [([I32, I32], [I32]), ([], []), ([], [I32])],
+    [FuncType([I32, I32], [I32]), FuncType([], []), FuncType([], [I32])],
   )
   defer m.close()
   assert_false(m.alloc_guarded_memory(1, Some(1)).is_null())

@@ -49,6 +49,10 @@ fn native_thread_result(
 ) -> ThreadCallResult {
   match outcome {
     NativeCoreReturned(values) => Completed(Ok(values))
+    Thrown(exception) => {
+      exception.close()
+      Completed(Err(classify_jit_failure(UncaughtException)))
+    }
     NativeCoreSuspended(HostCall, continuation) => {
       continuation.cancel()
       Completed(

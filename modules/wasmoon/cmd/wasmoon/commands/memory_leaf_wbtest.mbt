@@ -31,10 +31,10 @@ test "formbt inlines header writes and getters with precise memory trap frames" 
     }
     let args : Array[@types.ValueType] = [I32, I32, I32]
     let m = @jit.JITModule::load_artifact(verify_compiled_jit_artifact(a), [
-      ([..args, I32], []),
-      (args, [I32]),
-      ([..args, I32], []),
-      (args, [I32]),
+      FuncType([..args, I32], []),
+      FuncType(args[:], [I32]),
+      FuncType([..args, I32], []),
+      FuncType(args[:], [I32]),
     ])
     defer m.close()
     assert_false(m.alloc_guarded_memory(1, Some(1)).is_null())
@@ -151,8 +151,8 @@ test "canonical NaNs survive inlining a float store" {
       !formbt,
     )
     let m = @jit.JITModule::load_artifact(verify_compiled_jit_artifact(a), [
-      ([I32, F32], []),
-      ([I32], [I32]),
+      FuncType([I32, F32], []),
+      FuncType([I32], [I32]),
     ])
     defer m.close()
     assert_false(m.alloc_guarded_memory(1, Some(1)).is_null())

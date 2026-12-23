@@ -14,7 +14,8 @@ A hit runs cached JIT code, including any local start function. An imported
 start uses the exporter's bound entry regardless of the importer's cache hit.
 On a miss, for a text module or for a start-only main module, Tiered uses
 Nova with an initial budget of 32,000,000 per function.
-`--engine eager` populates the complete module cache.
+`--engine eager` compiles and binds each preload and the main module before
+running its start function. It populates the complete module cache.
 `--engine nova` always skips the cache.
 
 After a complete image miss, Tiered checks one `.cwasm.tiered` file per
@@ -270,7 +271,7 @@ The first eligible backedge triggers OSR, and a return exhausts the budget
 for the next call.
 
 ```sh
-WASMOON_WAST_TIERED=1 VCODE_REGALLOC_VALIDATION=1 moonx scripts/run_all_wast.mbtx --rec --only-jit
+VCODE_REGALLOC_VALIDATION=1 moonx scripts/run_all_wast.mbtx --rec --engine tiered
 ```
 
 ### Performance targets

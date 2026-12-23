@@ -149,19 +149,17 @@ test "resumed uncaught exception retains nested reference payload and Store prov
   )
   defer context.close()
   assert_true(context.jit_module.set_cooperative_scheduling(true))
-  let mut outcome = context.call_core_func_resumable_with_exception(
-    store,
-    instance,
-    0,
-    [ExnRef(parent), I32(10000)],
-  )
-  guard outcome is Suspended(CooperativeYield, _) else {
+  let mut outcome = context.call_core_func_resumable(store, instance, 0, [
+    ExnRef(parent),
+    I32(10000),
+  ])
+  guard outcome is NativeCoreSuspended(CooperativeYield, _) else {
     fail("worker never suspended")
   }
-  while outcome is Suspended(_, continuation) {
+  while outcome is NativeCoreSuspended(_, continuation) {
     errdefer continuation.cancel()
     store.collect_garbage() |> ignore
-    outcome = continuation.continue_execution_with_exception()
+    outcome = continuation.continue_execution()
   }
   guard outcome is Thrown(exception) else { fail("resumed exception returned") }
   defer exception.close()
@@ -506,12 +504,7 @@ test "exception-aware entry preserves matching and mismatching handler semantics
       fail("matching catch failed")
     }
     for index in [3, 4] {
-      guard context.call_core_func_resumable_with_exception(
-          store,
-          instance,
-          index,
-          [],
-        )
+      guard context.call_core_func_resumable(store, instance, index, [])
         is Thrown(exception) else {
         fail("mismatching catch lost exception")
       }

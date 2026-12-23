@@ -14,9 +14,8 @@ fn lazy_module(
     source_module=caches.map(_ => @encoder.encode_bytes(mod_)),
     enable_cancellation~,
   )
-  let signatures = mod_.funcs.map(t => {
-    let ft = mod_.validated_func_type_at(t)
-    (ft.params[:].to_owned(), ft.results[:].to_owned())
+  let signatures = FixedArray::makei(mod_.funcs.length(), i => {
+    mod_.validated_func_type_at(mod_.funcs[i])
   })
   let jm = JITModule::load_nova(
     compiler,
@@ -156,7 +155,12 @@ test "Nova preserves lazy compilation errors after a suspended host call" {
   )
   let jm = JITModule::load_nova(
     compiler,
-    [([], []), ([], []), ([], []), ([], Array::make(4112, I64))],
+    [
+      FuncType([], []),
+      FuncType([], []),
+      FuncType([], []),
+      FuncType([], Array::make(4112, @types.ValueType::I64)[:]),
+    ],
     _ => HostImportFunctionAddr(0),
   )
   defer jm.close()
@@ -493,7 +497,7 @@ test "Tiered bypasses Nova only for stack switching and publishes once" {
   )
   let jm = JITModule::load_nova(
     compiler,
-    [([I32], [I32]), ([], [I32])],
+    [FuncType([I32], [I32]), FuncType([], [I32])],
     _ => UnsupportedImportFunction,
     budget=Some(100000),
   )
