@@ -28,7 +28,7 @@ test "optimized GC reads respect aliases calls loops and packed writes" {
     #|       (i32.add (struct.get_s $s 2 (local.get $s))
     #|         (struct.get_u $s 2 (local.get $s)))))))
   let result = @testsuite.compare_jit_interp(wat, "test", [])
-  assert_true(@testsuite.compare_result_is_match(result))
+  assert_true(result.matched())
   debug_inspect(
     @testsuite.run_interp_only(wat, "test", []),
     content="Ok([I32(368)])",

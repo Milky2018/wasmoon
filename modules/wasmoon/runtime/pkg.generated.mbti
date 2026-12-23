@@ -193,8 +193,7 @@ pub fn ExnInstance::to_repr(Self) -> @debug.Repr
 
 #derive(@debug.Debug)
 type Frame
-pub fn Frame::Frame(Int32, Array[@types.Value], Int32) -> Self
-pub fn Frame::get_func_idx(Self) -> Int32
+pub fn Frame::Frame(Array[@types.Value]) -> Self
 pub fn Frame::get_local(Self, Int32) -> @types.Value raise RuntimeError
 pub fn Frame::locals_values(Self) -> Array[@types.Value]
 pub fn Frame::set_local(Self, Int32, @types.Value) -> Unit raise RuntimeError
@@ -375,8 +374,6 @@ pub fn MarkSweepHeap::array_len(Self, Int32) -> Int32 raise RuntimeError
 pub fn MarkSweepHeap::array_set(Self, Int32, Int32, @types.Value) -> Unit raise RuntimeError
 pub fn MarkSweepHeap::close(Self) -> Unit
 pub fn MarkSweepHeap::collect(Self, Array[@types.Value]) -> Int32
-pub fn MarkSweepHeap::collection_count(Self) -> Int32
-pub fn MarkSweepHeap::force_collect(Self, Array[@types.Value]) -> Unit
 pub fn MarkSweepHeap::get(Self, Int32) -> GCObject raise RuntimeError
 pub fn MarkSweepHeap::get_array(Self, Int32) -> ArrayInstance raise RuntimeError
 pub fn MarkSweepHeap::get_struct(Self, Int32) -> StructInstance raise RuntimeError
@@ -386,7 +383,6 @@ pub fn MarkSweepHeap::is_valid(Self, Int32) -> Bool
 pub fn MarkSweepHeap::length(Self) -> Int32
 pub fn MarkSweepHeap::mark(Self, Int32) -> Unit
 pub fn MarkSweepHeap::mark_roots(Self, Array[@types.Value]) -> Unit
-pub fn MarkSweepHeap::read_barrier(Self, Int32) -> @types.Value
 pub fn MarkSweepHeap::set_threshold(Self, Int32) -> Unit
 pub fn MarkSweepHeap::should_collect(Self) -> Bool
 pub fn MarkSweepHeap::stats(Self) -> GcStats
@@ -395,12 +391,6 @@ pub fn MarkSweepHeap::struct_set(Self, Int32, Int32, @types.Value) -> Unit raise
 pub fn MarkSweepHeap::sweep(Self) -> Int32
 pub fn MarkSweepHeap::to_repr(Self) -> @debug.Repr
 pub fn MarkSweepHeap::with_threshold(Int32, resource_budget? : ResourceBudget?) -> Self
-pub fn MarkSweepHeap::write_barrier(Self, Int32, @types.Value, @types.Value) -> Unit
-pub fn MarkSweepHeap::write_barrier_post(Self, Int32, @types.Value) -> Unit
-pub fn MarkSweepHeap::write_barrier_pre(Self, Int32, @types.Value, @types.Value) -> Unit
-pub impl GcHeap for MarkSweepHeap
-pub impl GcManager for MarkSweepHeap
-pub impl GcRuntime for MarkSweepHeap
 
 #derive(@debug.Debug)
 type Memory
@@ -862,51 +852,6 @@ pub using @ffi {type Reservation}
 pub type ThrowingHostFunction = (Caller, Array[@types.Value]) -> Array[@types.Value] raise
 
 // Traits
-pub(open) trait GcHeap {
-  fn alloc_struct(Self, Int32, Array[@types.Value]) -> Int32 raise RuntimeError
-  fn alloc_array(Self, Int32, Array[@types.Value]) -> Int32 raise RuntimeError
-  fn struct_get(Self, Int32, Int32) -> @types.Value raise RuntimeError
-  fn struct_set(Self, Int32, Int32, @types.Value) -> Unit raise RuntimeError
-  fn array_len(Self, Int32) -> Int32 raise RuntimeError
-  fn array_get(Self, Int32, Int32) -> @types.Value raise RuntimeError
-  fn array_set(Self, Int32, Int32, @types.Value) -> Unit raise RuntimeError
-  fn array_fill(Self, Int32, Int32, @types.Value, Int32) -> Unit raise RuntimeError
-  fn array_copy(Self, Int32, Int32, Int32, Int32, Int32) -> Unit raise RuntimeError
-  fn get_type_idx(Self, Int32) -> Int32 raise RuntimeError
-  fn is_valid(Self, Int32) -> Bool
-}
-
-pub(open) trait GcManager {
-  fn alloc_struct(Self, Int32, Array[@types.Value]) -> Int32 raise RuntimeError
-  fn alloc_array(Self, Int32, Array[@types.Value]) -> Int32 raise RuntimeError
-  fn struct_get(Self, Int32, Int32) -> @types.Value raise RuntimeError
-  fn struct_set(Self, Int32, Int32, @types.Value) -> Unit raise RuntimeError
-  fn array_len(Self, Int32) -> Int32 raise RuntimeError
-  fn array_get(Self, Int32, Int32) -> @types.Value raise RuntimeError
-  fn array_set(Self, Int32, Int32, @types.Value) -> Unit raise RuntimeError
-  fn array_fill(Self, Int32, Int32, @types.Value, Int32) -> Unit raise RuntimeError
-  fn array_copy(Self, Int32, Int32, Int32, Int32, Int32) -> Unit raise RuntimeError
-  fn get_type_idx(Self, Int32) -> Int32 raise RuntimeError
-  fn is_valid(Self, Int32) -> Bool
-  fn should_collect(Self) -> Bool
-  fn collect(Self, Array[@types.Value]) -> Unit
-  fn stats(Self) -> GcStats
-  fn write_barrier(Self, Int32, @types.Value, @types.Value) -> Unit
-}
-
-pub(open) trait GcRuntime {
-  fn should_collect(Self) -> Bool
-  fn collect(Self, Array[@types.Value]) -> Unit
-  fn force_collect(Self, Array[@types.Value]) -> Unit
-  fn write_barrier_pre(Self, Int32, @types.Value, @types.Value) -> Unit
-  fn write_barrier_post(Self, Int32, @types.Value) -> Unit
-  fn read_barrier(Self, Int32) -> @types.Value
-  fn stats(Self) -> GcStats
-  fn collection_count(Self) -> Int32
-  fn set_threshold(Self, Int32) -> Unit
-  fn get_threshold(Self) -> Int32
-}
-
 pub(open) trait SegmentDropBinding {
   fn bind_segment_drop_flags(Self, FixedArray[Bool], FixedArray[Bool]) -> Unit
 }

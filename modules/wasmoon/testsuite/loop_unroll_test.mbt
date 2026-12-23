@@ -12,7 +12,7 @@ fn require_jit_match(
       }
   }
   let result = @testsuite.compare_jit_interp(source, function_name, [])
-  if expected_trap is None && !@testsuite.compare_result_is_match(result) {
+  if expected_trap is None && !result.matched() {
     fail("JIT and interpreter results differed")
   }
   if expected_trap is Some(expected) &&
@@ -35,7 +35,7 @@ fn optimized_milkir(
   } nobreak {
     fail("function not found: \{function_name}")
   }
-  let local_idx = func_idx - @wast.count_func_imports(mod_.imports)
+  let local_idx = func_idx - @types.count_func_imports(mod_.imports)
   let env = @wasmoon.wasm_frontend_embedding_environment()
   let ctx = @wasm_frontend.translation_context_from_module(mod_, env)
   let milk = @wasm_frontend.translate_function(

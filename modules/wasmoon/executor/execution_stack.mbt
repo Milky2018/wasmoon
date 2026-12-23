@@ -16,6 +16,7 @@ priv struct ExecutionFrame {
   mut ip : Int32
   kind : ExecutionKind
   arity : Int32
+  branch_arity : Int32 // Loops take parameters on a branch and produce results on exit.
   height : Int32
 }
 
@@ -38,15 +39,18 @@ fn ExecContext::enter_control(
   let params = self.block_param_arity(bt)
   let height = self.stack.size() - params
   self.stack.reserve_control()
-  self.push_label(
-    kind is LoopControl,
-    if kind is LoopControl {
+  self.execution.push({
+    body,
+    ip: 0,
+    kind,
+    arity,
+    branch_arity: if kind is LoopControl {
       params
     } else {
       arity
     },
-  )
-  self.execution.push({ body, ip: 0, kind, arity, height, })
+    height,
+  })
   if !self.running {
     self.run_execution()
   }
@@ -78,7 +82,6 @@ fn ExecContext::enter_function(
   }
   errdefer self.stack.release_frame(count)
   self.stack.reserve_control()
-  errdefer self.stack.release_control()
   let locals = args.copy()
   for typ in code.locals {
     locals.push(
@@ -93,14 +96,14 @@ fn ExecContext::enter_function(
     )
   }
   let saved = self.instance
-  self.push_frame(Frame(-1, locals, arity))
+  self.frames.push(Frame(locals))
   self.instance = instance
-  self.push_label(false, arity)
   self.execution.push({
     body: code.body,
     ip: 0,
     kind: FunctionControl(saved, locals.length(), address),
     arity,
+    branch_arity: arity,
     height: self.stack.size(),
   })
 }
@@ -123,8 +126,7 @@ fn ExecContext::finish_execution_frame(
     }
     FunctionControl(saved, locals, _) => {
       let caller = self.instance
-      self.pop_label()
-      self.pop_frame()
+      self.frames.pop() |> ignore
       self.stack.release_frame(locals)
       self.instance = saved
       match result {

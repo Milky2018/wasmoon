@@ -19,9 +19,7 @@ test "guarded scalar reference calls preserve hits misses and null traps" {
     #|   i32.const 40 local.get $f call_ref $t))
   for which in [0, 1] {
     assert_true(
-      @testsuite.compare_result_is_match(
-        @testsuite.compare_jit_interp(source, "test", [I32(which)]),
-      ),
+      @testsuite.compare_jit_interp(source, "test", [I32(which)]).matched(),
     )
   }
   assert_true(
@@ -60,9 +58,7 @@ test "reference loop versions retain zero trips allocation order and indirect mi
     #|   end end local.get $sum))
   for (which, count) in [(0, 0), (1, 0), (2, 0), (0, 32), (1, 32)] {
     assert_true(
-      @testsuite.compare_result_is_match(
-        @testsuite.compare_jit_interp(source, "test", [I32(which), I32(count)]),
-      ),
+      @testsuite.compare_jit_interp(source, "test", [I32(which), I32(count)]).matched(),
     )
   }
   assert_true(
@@ -97,7 +93,7 @@ test "guarded getter retains null checks on the hit and executes the actual miss
     if hit == 1 && nil == 1 {
       assert_true(@testsuite.compare_result_errors_contain(result, "null"))
     } else {
-      assert_true(@testsuite.compare_result_is_match(result))
+      assert_true(result.matched())
     }
   }
   for nil in [0, 1] {
@@ -105,7 +101,7 @@ test "guarded getter retains null checks on the hit and executes the actual miss
     if nil == 1 {
       assert_true(@testsuite.compare_result_errors_contain(result, "null"))
     } else {
-      assert_true(@testsuite.compare_result_is_match(result))
+      assert_true(result.matched())
     }
   }
 }
@@ -125,5 +121,5 @@ test "guarded identity call returns directly to the loop header" {
     #|   end end local.get $i)
     #| (func (export "test") (result i32) ref.func $id call $run))
   let result = @testsuite.compare_jit_interp(source, "test", [])
-  assert_true(@testsuite.compare_result_is_match(result))
+  assert_true(result.matched())
 }

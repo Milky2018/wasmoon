@@ -31,8 +31,8 @@ pub(all) enum ResumableCallWithExceptionOutcome {
 ///|
 /// Explicit continuation for one interpreter invocation.
 ///
-/// The captured execution context owns the operand stack, Wasm frames, locals,
-/// labels, current module instance, and explicit instruction/control positions.
+/// The captured context owns the operand stack, local frames, current module
+/// instance and execution frames with instruction positions and branch arities.
 /// Only the suspended host/effect operation is retained as a resume action.
 /// The Store cancels parked execution on close. A consumed or cancelled handle
 /// releases its captured state and reports ContinuationAlreadyConsumed on reuse.

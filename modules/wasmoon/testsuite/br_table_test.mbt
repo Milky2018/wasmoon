@@ -228,12 +228,10 @@ test "dense switches preserve all case results, high index bits and default edge
     #| end i32.const 7 i32.add end i32.const 8 i32.add end))
   for index in [-1L, 0L, 1L, 2L, 3L, 4L, 5L, 6L, 7L, 8L, 0x100000007L] {
     assert_true(
-      @testsuite.compare_result_is_match(
-        @testsuite.compare_jit_interp(small_source, "dispatch", [
-          I64(index),
-          I32(123),
-        ]),
-      ),
+      @testsuite.compare_jit_interp(small_source, "dispatch", [
+        I64(index),
+        I32(123),
+      ]).matched(),
     )
   }
   let dense_source =
@@ -276,21 +274,17 @@ test "dense switches preserve all case results, high index bits and default edge
       -1L, 0L, 1L, 2L, 3L, 4L, 5L, 6L, 7L, 8L, 9L, 10L, 11L, 12L, 0x10000000BL,
     ] {
     assert_true(
-      @testsuite.compare_result_is_match(
-        @testsuite.compare_jit_interp(dense_source, "dispatch", [
-          I64(index),
-          I32(123),
-        ]),
-      ),
+      @testsuite.compare_jit_interp(dense_source, "dispatch", [
+        I64(index),
+        I32(123),
+      ]).matched(),
     )
     assert_true(
-      @testsuite.compare_result_is_match(
-        @testsuite.compare_jit_interp(dense_source, "dispatch_edits", [
-          I64(index),
-          I32(17),
-          I32(29),
-        ]),
-      ),
+      @testsuite.compare_jit_interp(dense_source, "dispatch_edits", [
+        I64(index),
+        I32(17),
+        I32(29),
+      ]).matched(),
     )
   }
 }

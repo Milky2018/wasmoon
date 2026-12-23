@@ -57,7 +57,7 @@ fn check_parked_exception_rollback(
   )
   defer context.close()
   assert_true(context.jit_module.set_cooperative_scheduling(true))
-  let parked : Ref[@wast.JITCoreCallOutcome?] = Ref(None)
+  let parked : Ref[@core_jit.JITCoreCallOutcome?] = Ref(None)
   defer (if parked.val is Some(NativeCoreSuspended(_, continuation)) {
     continuation.cancel()
   })

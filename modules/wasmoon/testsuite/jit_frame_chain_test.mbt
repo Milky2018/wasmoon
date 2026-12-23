@@ -13,7 +13,7 @@ fn frame_chain_module() -> @types.Module raise {
 
 ///|
 fn trigger_frame_chain(
-  context : @wast.JITModuleContext,
+  context : @core_jit.JITModuleContext,
   store : @runtime.Store,
   instance : @runtime.ModuleInstance,
   entry : Int32,

@@ -111,8 +111,11 @@ test "standalone JIT globals resolve ref.func through the Store" {
     dump_on_trap=false,
   )
   let loaded = @wasmoon_jit.verify_compiled_jit_artifact(artifact)
-  let jm = @jit.JITModule::load_artifact(loaded, @wast.build_func_signatures(m))
+  let jm = @jit.JITModule::load_artifact(
+    loaded,
+    @core_jit.build_func_signatures(m),
+  )
   defer jm.close()
-  @wast.init_jit_globals_from_store(instance, store, jm) |> ignore
+  @core_jit.init_jit_globals_from_store(instance, store, jm) |> ignore
   assert_eq(jm.call_with_context(jm.get_func(1).unwrap(), []), [42L])
 }

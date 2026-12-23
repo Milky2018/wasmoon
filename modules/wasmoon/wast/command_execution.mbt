@@ -2,7 +2,7 @@
 /// Instantiation and compilation finish before the selected engine runs start.
 priv struct PreparedWastModule {
   instance : @runtime.ModuleInstance
-  jit : JITModuleContext?
+  jit : @core_jit.JITModuleContext?
   name : String?
 }
 
@@ -94,9 +94,9 @@ fn instantiate_script_module(
 fn resolve_wast_call(
   ctx : WastContext,
   instance : @runtime.ModuleInstance,
-  jit : JITModuleContext?,
+  jit : @core_jit.JITModuleContext?,
   index : Int32,
-) -> (@runtime.ModuleInstance, JITModuleContext?, Int32) raise WastRunnerError {
+) -> (@runtime.ModuleInstance, @core_jit.JITModuleContext?, Int32) raise WastRunnerError {
   guard jit is Some(compiled) else { return (instance, None, index) }
   if compiled.jit_module.get_func(index) is Some(_) {
     return (instance, jit, index)
@@ -126,7 +126,7 @@ fn resolve_wast_call(
 }
 
 ///|
-fn classify_jit_failure(error : JITCoreCallError) -> WastRunnerError {
+fn classify_jit_failure(error : @core_jit.JITCoreCallError) -> WastRunnerError {
   match error {
     UncaughtException => GuestException
     Trap(UnhandledSuspension, _) => GuestSuspension

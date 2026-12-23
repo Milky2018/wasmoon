@@ -18,7 +18,6 @@ fn resolve_world_in_package(
     match wi {
       Include(inc) => {
         let included = resolve_world_ref(
-          pkg_key,
           inc.path,
           local_worlds,
           pkgs,
@@ -93,9 +92,6 @@ fn resolve_world_in_package(
           iface, iface_type_exports, pkgs, pkg_key,
         )
       }
-      ImportFunc(f) | ExportFunc(f) =>
-        // World-level function signatures can refer to world-defined types; validate later.
-        f |> ignore
       _ => ()
     }
   }
@@ -140,14 +136,12 @@ fn resolve_world_in_package(
 
 ///|
 fn resolve_world_ref(
-  cur_pkg_key : String,
   path : UsePath,
   local_worlds : Map[String, World],
   pkgs : Map[String, Package],
   resolved_worlds : Map[String, World],
   local_resolved_worlds : Map[String, World],
 ) -> World raise WitError {
-  cur_pkg_key |> ignore
   match split_use_path(path) {
     (None, name, _) =>
       match local_resolved_worlds.get(name) {

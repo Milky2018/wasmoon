@@ -27,7 +27,7 @@ test "generated struct reads preserve compact affine and legacy field offsets" {
   )
   let jm = @jit.JITModule::load_artifact(
     @wasmoon_jit.verify_compiled_jit_artifact(artifact),
-    @wast.build_func_signatures(module_),
+    @core_jit.build_func_signatures(module_),
   )
   defer jm.close()
   let heap = @wasmoon_jit.CHeap()

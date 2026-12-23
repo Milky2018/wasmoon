@@ -60,7 +60,7 @@ fn check_transaction_exception_graph(
   if !created_inside {
     allocate()
   }
-  let outcome : Ref[@wast.JITCoreCallOutcome?] = Ref(None)
+  let outcome : Ref[@core_jit.JITCoreCallOutcome?] = Ref(None)
   defer (if outcome.val is Some(NativeCoreSuspended(_, continuation)) {
     continuation.cancel()
   })

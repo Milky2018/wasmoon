@@ -2,24 +2,12 @@
 /// Call frame for function execution
 #derive(Debug)
 struct Frame {
-  func_idx : Int32
   locals : Array[@types.Value]
-  ip : Int32 // instruction pointer
-  return_arity : Int32 // number of return values
 }
 
 ///|
-pub fn Frame::Frame(
-  func_idx : Int32,
-  locals : Array[@types.Value],
-  return_arity : Int32,
-) -> Frame {
-  { func_idx, locals, ip: 0, return_arity, }
-}
-
-///|
-pub fn Frame::get_func_idx(self : Frame) -> Int32 {
-  self.func_idx
+pub fn Frame::Frame(locals : Array[@types.Value]) -> Frame {
+  { locals, }
 }
 
 ///|

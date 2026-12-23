@@ -1,7 +1,7 @@
 ///|
 priv enum ThreadCall {
   Interpreter(@executor.SuspensionReason, @executor.ExecutionContinuation)
-  Native(@wasmoon_jit.NativeSuspensionReason, JITCoreContinuation)
+  Native(@wasmoon_jit.NativeSuspensionReason, @core_jit.JITCoreContinuation)
 }
 
 ///|
@@ -44,7 +44,9 @@ fn interpreter_thread_result(
 }
 
 ///|
-fn native_thread_result(outcome : JITCoreCallOutcome) -> ThreadCallResult {
+fn native_thread_result(
+  outcome : @core_jit.JITCoreCallOutcome,
+) -> ThreadCallResult {
   match outcome {
     NativeCoreReturned(values) => Completed(Ok(values))
     NativeCoreSuspended(HostCall, continuation) => {
@@ -62,7 +64,7 @@ fn native_thread_result(outcome : JITCoreCallOutcome) -> ThreadCallResult {
 fn start_thread_call(
   ctx : WastContext,
   instance : @runtime.ModuleInstance,
-  jit : JITModuleContext?,
+  jit : @core_jit.JITModuleContext?,
   index : Int32,
   args : Array[@types.Value],
 ) -> ThreadCallResult {

@@ -11,9 +11,7 @@ test "JIT: comparison rewrites preserve signed-extension semantics" {
     #|)
   for value in [-2147483648, -1, 0, 1, 2147483647] {
     assert_true(
-      @testsuite.compare_result_is_match(
-        @testsuite.compare_jit_interp(source, "test", [I32(value)]),
-      ),
+      @testsuite.compare_jit_interp(source, "test", [I32(value)]).matched(),
     )
   }
 }
@@ -31,9 +29,7 @@ test "JIT: comparison rewrites preserve zero-extension sign facts" {
     #|)
   for value in [-2147483648, -1, 0, 1, 2147483647] {
     assert_true(
-      @testsuite.compare_result_is_match(
-        @testsuite.compare_jit_interp(source, "test", [I32(value)]),
-      ),
+      @testsuite.compare_jit_interp(source, "test", [I32(value)]).matched(),
     )
   }
 }
@@ -52,9 +48,7 @@ test "JIT: shift-mask rewrite preserves edge values" {
     #|)
   for value in [-2147483648, -1, 0, 1, 2147483647] {
     assert_true(
-      @testsuite.compare_result_is_match(
-        @testsuite.compare_jit_interp(source, "test", [I32(value)]),
-      ),
+      @testsuite.compare_jit_interp(source, "test", [I32(value)]).matched(),
     )
   }
 }
@@ -73,12 +67,10 @@ test "JIT: opposite-rotation cancellation preserves masked amounts" {
     #|)
   for amount in [0, 1, 31, 32, 63, -1] {
     assert_true(
-      @testsuite.compare_result_is_match(
-        @testsuite.compare_jit_interp(source, "test", [
-          I32(0x87654321),
-          I32(amount),
-        ]),
-      ),
+      @testsuite.compare_jit_interp(source, "test", [
+        I32(0x87654321),
+        I32(amount),
+      ]).matched(),
     )
   }
 }
@@ -123,12 +115,7 @@ test "JIT: migrated modular arithmetic and comparisons preserve edge inputs" {
         (2147483647, -2147483648),
       ] {
       assert_true(
-        @testsuite.compare_result_is_match(
-          @testsuite.compare_jit_interp(source, "test", [
-            I32(pair.0),
-            I32(pair.1),
-          ]),
-        ),
+        @testsuite.compare_jit_interp(source, "test", [I32(pair.0), I32(pair.1)]).matched(),
       )
     }
   }
@@ -144,9 +131,7 @@ test "JIT: narrow shifts retain wide count semantics" {
       $|      (i64.shl (i64.extend_i32_u (local.get 0)) (i64.const \{amount}))))
       #|)
     assert_true(
-      @testsuite.compare_result_is_match(
-        @testsuite.compare_jit_interp(source, "test", [I32(-1)]),
-      ),
+      @testsuite.compare_jit_interp(source, "test", [I32(-1)]).matched(),
     )
   }
 }
@@ -163,11 +148,7 @@ test "JIT: float migration preserves signed zero and ties to even" {
       #|  (func (export "test") (result i64)
       $|    (i64.reinterpret_f64 \{expression}))
       #|)
-    assert_true(
-      @testsuite.compare_result_is_match(
-        @testsuite.compare_jit_interp(source, "test", []),
-      ),
-    )
+    assert_true(@testsuite.compare_jit_interp(source, "test", []).matched())
   }
 }
 
@@ -182,12 +163,7 @@ test "JIT: vector splat lifting preserves narrow lane wrapping" {
       #|)
     for pair in [(-1, 1), (255, 1), (65535, 1), (-2147483648, -1)] {
       assert_true(
-        @testsuite.compare_result_is_match(
-          @testsuite.compare_jit_interp(source, "test", [
-            I32(pair.0),
-            I32(pair.1),
-          ]),
-        ),
+        @testsuite.compare_jit_interp(source, "test", [I32(pair.0), I32(pair.1)]).matched(),
       )
     }
   }

@@ -55,7 +55,7 @@ test "inlined leaf polls preserve callbacks, scoped fuel and live GC arguments" 
     )
     |> ignore
   catch {
-    @wast.JITCoreCallError::HostInvocation(ExecutionCancelled) => ()
+    @core_jit.JITCoreCallError::HostInvocation(ExecutionCancelled) => ()
     error => fail(error.to_string())
   } noraise {
     _ => fail("inlined leaf ignored cancellation")
@@ -75,7 +75,8 @@ test "inlined leaf polls preserve callbacks, scoped fuel and live GC arguments" 
       )
       true
     } catch {
-      @wast.JITCoreCallError::HostInvocation(ExecutionBudgetExceeded) => false
+      @core_jit.JITCoreCallError::HostInvocation(ExecutionBudgetExceeded) =>
+        false
       @runtime.RuntimeError::ExecutionBudgetExceeded => false
       error => fail(error.to_string())
     }

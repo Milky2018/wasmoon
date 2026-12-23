@@ -47,8 +47,7 @@ fn abort_task_children(async_state : AsyncState, root : Int64) -> Unit {
   // Cancel callbacks while their task metadata and borrow scopes still exist.
   for id in tasks {
     if id != root && async_state.tasks.read_subtasks(id) is Some(subtask) {
-      let CallbackLifted(task) = subtask.driver
-      abort_waiting_callback(async_state, task)
+      abort_waiting_callback(async_state, subtask.task)
     }
     if async_state.tasks.read_sync_lower_states(id) is Some(lower) {
       abort_waiting_callback(async_state, lower.task)
@@ -101,8 +100,7 @@ fn abort_task_children(async_state : AsyncState, root : Int64) -> Unit {
     let mut occupied = false
     for (_, subtask) in async_state.tasks.entries_subtasks() {
       if !subtask.detached && subtask.bp_key == key && subtask.phase == Started {
-        let CallbackLifted(task) = subtask.driver
-        if !callback_releases_backpressure(task) {
+        if !callback_releases_backpressure(subtask.task) {
           occupied = true
         }
       }

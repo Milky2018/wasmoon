@@ -21,7 +21,7 @@ test "native entry trampolines retain large argument frames and overflow results
       $|  (func (export "f") (param \{params}) (result \{returns}) \{body})
       #|)
       $|(assert_return (invoke "f" \{arguments}) \{expected})
-    let compiler = @wast.JITCompiler(fn(module_, instance, store) {
+    let compiler = @core_jit.JITCompiler(fn(module_, instance, store) {
       Ok(build_gc_root_context(module_, instance, store)) catch {
         error => Err(error.to_string())
       }

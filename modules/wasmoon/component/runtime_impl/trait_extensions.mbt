@@ -95,9 +95,6 @@ pub extend StreamTable with Debug::{to_repr}
 pub extend Subtask with Debug::{to_repr}
 
 ///|
-pub extend SubtaskDriver with Debug::{to_repr}
-
-///|
 pub extend SubtaskPhase with Debug::{to_repr}
 
 ///|

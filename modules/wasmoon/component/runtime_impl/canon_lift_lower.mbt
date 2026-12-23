@@ -68,11 +68,7 @@ fn instantiate_canon_lower(
     raise InvalidFuncIndex(func_idx)
   }
   let func = state.funcs[func_idx]
-  let (func_type, func_types) = match func {
-    Host(ft, types, _)
-    | HostAsync(ft, types, _)
-    | Lifted(_, ft, _, types, _, _, _, _) => (ft, types)
-  }
+  let (func_type, func_types) = component_func_signature(func)
   let resources = resolve_canon_resources(opts, state)
   let is_async_lower = canon_opt_is_async(opts)
   if !resources.gc_abi &&
@@ -324,11 +320,9 @@ fn instantiate_canon_lower(
             callee_instance_id: inst_id,
             bp_key,
             retptr: 0,
-            mem_addr: resources.mem_addr,
             result_ty: None,
-            types: func_types,
             resources,
-            driver: CallbackLifted(task),
+            task,
           })
           // `task.return` releases the callee's automatic-backpressure slot
           // even though the detached continuation still has work to do.
@@ -348,11 +342,9 @@ fn instantiate_canon_lower(
           callee_instance_id: inst_id,
           bp_key,
           retptr: retp,
-          mem_addr: resources.mem_addr,
           result_ty: func_type.result,
-          types: func_types,
           resources,
-          driver: CallbackLifted(task),
+          task,
         }
         async_state.inflight_by_instance.set(
           bp_key,
@@ -381,11 +373,9 @@ fn instantiate_canon_lower(
           callee_instance_id: inst_id,
           bp_key,
           retptr: retp,
-          mem_addr: resources.mem_addr,
           result_ty: func_type.result,
-          types: func_types,
           resources,
-          driver: CallbackLifted(task),
+          task,
         }
         let sub_key = handle_key(caller_table.id, sub_id)
         let task_id = {
@@ -625,11 +615,9 @@ fn instantiate_canon_lower(
             callee_instance_id,
             bp_key: 0,
             retptr: 0,
-            mem_addr: resources.mem_addr,
             result_ty: None,
-            types: func_types,
             resources,
-            driver: CallbackLifted(st.task),
+            task: st.task,
           })
           async_state.tasks.clear_sync_lower_states(outer_task_id)
 

@@ -124,7 +124,7 @@ test "JIT: memory.init basic copy" {
     #|  )
     #|)
   let result = @testsuite.compare_jit_interp(source, "test", [])
-  inspect(@testsuite.compare_result_is_match(result), content="true")
+  inspect(result.matched(), content="true")
 }
 
 ///|
@@ -143,7 +143,7 @@ test "JIT: memory.init second byte" {
     #|  )
     #|)
   let result = @testsuite.compare_jit_interp(source, "test", [])
-  inspect(@testsuite.compare_result_is_match(result), content="true")
+  inspect(result.matched(), content="true")
 }
 
 ///|
@@ -163,7 +163,7 @@ test "JIT: data.drop and init with zero length" {
     #|  )
     #|)
   let result = @testsuite.compare_jit_interp(source, "test", [])
-  inspect(@testsuite.compare_result_is_match(result), content="true")
+  inspect(result.matched(), content="true")
 }
 
 ///|
@@ -261,7 +261,7 @@ test "fixed fill truncates its byte and validates the complete range" {
         I32(dst),
         I32(0x1ab),
       ])
-      assert_true(@testsuite.compare_result_is_match(result))
+      assert_true(result.matched())
     }
     let out = @testsuite.compare_jit_interp(source, "test", [
       I32(65537 - size),

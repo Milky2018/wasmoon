@@ -28,9 +28,7 @@ test "JIT: runtime ctz, immediate shifts/rotates, and immediate ALU match interp
   for a in [0, 1, -1, 0x40000000, -2147483648, 0x12345678] {
     for b in [0, 1, 7, 31, 33] {
       assert_true(
-        @testsuite.compare_result_is_match(
-          @testsuite.compare_jit_interp(source, "i32_ops", [I32(a), I32(b)]),
-        ),
+        @testsuite.compare_jit_interp(source, "i32_ops", [I32(a), I32(b)]).matched(),
       )
     }
   }
@@ -40,9 +38,7 @@ test "JIT: runtime ctz, immediate shifts/rotates, and immediate ALU match interp
     ] {
     for b in [0L, 1L, 19L, 63L, 65L] {
       assert_true(
-        @testsuite.compare_result_is_match(
-          @testsuite.compare_jit_interp(source, "i64_ops", [I64(a), I64(b)]),
-        ),
+        @testsuite.compare_jit_interp(source, "i64_ops", [I64(a), I64(b)]).matched(),
       )
     }
   }
@@ -82,9 +78,7 @@ test "JIT: zero-immediate comparisons and branches match interpreter across all 
     #|)
   for value in [-9223372036854775808L, -1L, 0L, 1L, 9223372036854775807L] {
     assert_true(
-      @testsuite.compare_result_is_match(
-        @testsuite.compare_jit_interp(source, "cmp_zero_i64", [I64(value)]),
-      ),
+      @testsuite.compare_jit_interp(source, "cmp_zero_i64", [I64(value)]).matched(),
     )
   }
 }
@@ -113,12 +107,7 @@ test "JIT: SIB indexed loads and stores handle both dirty wrapped i32 and proven
   // before SIB scaling would fault out of bounds instead of accessing index 3.
   let dirty = 0x7FFFFFFF00000003L
   assert_true(
-    @testsuite.compare_result_is_match(
-      @testsuite.compare_jit_interp(source, "sib_roundtrip", [
-        I64(dirty),
-        I32(4),
-      ]),
-    ),
+    @testsuite.compare_jit_interp(source, "sib_roundtrip", [I64(dirty), I32(4)]).matched(),
   )
 }
 
@@ -136,7 +125,7 @@ fn x64_selection(
   } nobreak {
     fail("export not found: \{export_name}")
   }
-  let local_idx = func_idx - @wast.count_func_imports(mod_.imports)
+  let local_idx = func_idx - @types.count_func_imports(mod_.imports)
   let env = @wasmoon.wasm_frontend_embedding_environment()
   let tctx = @wasm_frontend.translation_context_from_module(mod_, env)
   let vctx = @wasm_frontend.wasm_validation_context(tctx)
@@ -220,9 +209,7 @@ test "JIT: 32-bit and 64-bit byte-swap trees match interpreter and select x64 Re
   inspect(vcode64.contains("IntBinary(W64, Orr)"), content="false")
   for value in [0, 1, -1, 0x12345678, -2147483648, 0x7F80FF01] {
     assert_true(
-      @testsuite.compare_result_is_match(
-        @testsuite.compare_jit_interp(source, "bswap32_variants", [I32(value)]),
-      ),
+      @testsuite.compare_jit_interp(source, "bswap32_variants", [I32(value)]).matched(),
     )
   }
   for
@@ -230,9 +217,7 @@ test "JIT: 32-bit and 64-bit byte-swap trees match interpreter and select x64 Re
       0L, 1L, -1L, 0x0123456789ABCDEFL, -9223372036854775808L, 0x800102030405067FL,
     ] {
     assert_true(
-      @testsuite.compare_result_is_match(
-        @testsuite.compare_jit_interp(source, "bswap64_flat", [I64(value)]),
-      ),
+      @testsuite.compare_jit_interp(source, "bswap64_flat", [I64(value)]).matched(),
     )
   }
 }
@@ -292,20 +277,16 @@ test "JIT: fused 128-bit wide multiplies and vector/float constant fast paths ma
   for a in values {
     for b in values {
       assert_true(
-        @testsuite.compare_result_is_match(
-          @testsuite.compare_jit_interp(source, "mul128_hi_first", [
-            I64(a),
-            I64(b),
-          ]),
-        ),
+        @testsuite.compare_jit_interp(source, "mul128_hi_first", [
+          I64(a),
+          I64(b),
+        ]).matched(),
       )
       assert_true(
-        @testsuite.compare_result_is_match(
-          @testsuite.compare_jit_interp(source, "wide_and_consts", [
-            I64(a),
-            I64(b),
-          ]),
-        ),
+        @testsuite.compare_jit_interp(source, "wide_and_consts", [
+          I64(a),
+          I64(b),
+        ]).matched(),
       )
     }
   }
@@ -399,24 +380,20 @@ test "JIT: BMI1/BMI2/POPCNT/LZCNT, 3-part LEA, v128 pool, short rel8 loops, and 
     for b in [0L, 1L, -1L, 0x0F0F0F0F7F800001L] {
       for s in [0L, 1L, 31L, 32L, 63L, 65L] {
         assert_true(
-          @testsuite.compare_result_is_match(
-            @testsuite.compare_jit_interp(source, "bit_and_lea", [
-              I64(a),
-              I64(b),
-              I64(s),
-            ]),
-          ),
+          @testsuite.compare_jit_interp(source, "bit_and_lea", [
+            I64(a),
+            I64(b),
+            I64(s),
+          ]).matched(),
         )
       }
       for cond in [0, 1, -1, -2147483648, 0x40000000] {
         assert_true(
-          @testsuite.compare_result_is_match(
-            @testsuite.compare_jit_interp(source, "xmm_select_and_pool", [
-              I32(cond),
-              I64(a),
-              I64(b),
-            ]),
-          ),
+          @testsuite.compare_jit_interp(source, "xmm_select_and_pool", [
+            I32(cond),
+            I64(a),
+            I64(b),
+          ]).matched(),
         )
       }
     }

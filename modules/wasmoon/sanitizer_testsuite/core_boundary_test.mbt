@@ -451,7 +451,7 @@ test "Core boundary: native contexts freeze metadata and reject foreign or stale
   let original = build_gc_root_context(module_, instance, store)
   defer original.close()
   let addresses = instance.func_addrs[:].to_owned()
-  let context = @wast.JITModuleContext(
+  let context = @core_jit.JITModuleContext(
     original.jit_module,
     original.globals_ptr,
     [],

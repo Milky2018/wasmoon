@@ -247,8 +247,9 @@ errors by invocation across module boundaries, including code quota failures.
 
 ## Validation and rollout
 
-Use `compare_jit_interp(..., nova=true)` for baseline parity. Rollout gates
-include the following tests.
+Use `compare_jit_interp(..., mode=Nova)` for baseline parity and `mode=Osr`
+to require a loop transfer during the call. Rollout gates include the
+following tests.
 
 1. Test i32/i64 arithmetic, branches, loops, memory32,
    recursion and all four caller/callee tier combinations on both targets.

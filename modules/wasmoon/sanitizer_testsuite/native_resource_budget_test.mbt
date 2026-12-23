@@ -25,7 +25,7 @@ test "native scoped compute interruption releases invocation budget and preserve
       safepoints=Some(16L),
     )
   catch {
-    @wast.JITCoreCallError::HostInvocation(ExecutionBudgetExceeded) => ()
+    @core_jit.JITCoreCallError::HostInvocation(ExecutionBudgetExceeded) => ()
     error => fail(error.to_string())
   } noraise {
     _ => fail("native compute ignored scope")
@@ -135,7 +135,7 @@ test "array allocation policy denial survives native slow-path error propagation
     call() |> ignore
     assert_eq(budget.used(GcBytes), 48L)
     try call() catch {
-      @wast.JITCoreCallError::HostInvocation(ResourceLimitExceeded(GcBytes)) if native =>
+      @core_jit.JITCoreCallError::HostInvocation(ResourceLimitExceeded(GcBytes)) if native =>
         ()
       @runtime.RuntimeError::ResourceLimitExceeded(GcBytes) if !native => ()
       error => fail(error.to_string())

@@ -5,59 +5,21 @@ import {
   "Milky2018/wasm_core/types",
   "Milky2018/wasm_core/validator",
   "Milky2018/wasm_core/wat/parser",
-  "Milky2018/wasmoon/jit",
   "Milky2018/wasmoon/jit/execution",
   "Milky2018/wasmoon/runtime",
   "Milky2018/wasmoon/wasi",
   "Milky2018/wasmoon/wast/core",
   "Milky2018/wasmoon/wast/core/assertions",
-  "Milky2018/wasmoon_compiler/artifact",
-  "Milky2018/wasmoon_jit",
-  "Milky2018/wasmoon_jit/native/ffi",
 }
 
 // Values
-pub const EXTERNREF_TAG : Int64 = 0x4000000000000000
-
-pub const FUNCREF_TAG : Int64 = 0x2000000000000000
-
-pub const NULL_REF : Int64 = 0
-
-pub fn bind_instance_tables(@runtime.ModuleInstance, @runtime.Store, @jit.JITModule) -> Unit raise @runtime.RuntimeError
-
-pub fn build_func_signatures(@types.Module) -> Array[(Array[@types.ValueType], Array[@types.ValueType])]
-
 pub fn classify_runtime_failure(@runtime.RuntimeError) -> @assertions.WastRunnerError
-
-pub fn collect_registered_funcref_entries(@runtime.Store) -> Array[(Int64, Int32)]
-
-pub fn count_func_imports(Array[@types.Import]) -> Int32
 
 pub fn create_spectest_module(@runtime.Store) -> @runtime.ModuleInstance raise @runtime.RuntimeError
 
-pub fn decode_jit_entry_results(Array[Int64], ArrayView[@types.ValueType], @runtime.Store, @jit.JITModule, @runtime.ModuleInstance) -> Array[@types.Value] raise @execution.JITCoreCallError
-
-pub fn encode_jit_entry_args(Array[@types.Value], Int32, @runtime.Store, @jit.JITModule, @runtime.ModuleInstance) -> Array[Int64] raise @execution.JITCoreCallError
-
-pub fn eval_elem_offset_expr(ArrayView[@types.Instruction], Array[@runtime.GlobalInstance]) -> Int32 raise @runtime.RuntimeError
-
-pub fn get_func_name(@types.Module, Int32) -> String
-
-pub fn init_bulk_segments(@types.Module, @jit.JITModule, @runtime.ModuleInstance, @runtime.Store) -> Unit raise @runtime.RuntimeError
-
-pub fn init_jit_globals_from_store(@runtime.ModuleInstance, @runtime.Store, @jit.JITModule) -> Int64 raise @runtime.RuntimeError
-
-pub fn init_jit_memories_from_store(@runtime.ModuleInstance, @runtime.Store, @jit.JITModule) -> Array[@ffi.MemoryInfo] raise @runtime.RuntimeError
-
 pub fn invoke_action(WastContext, @parser.WastAction) -> Array[@types.Value] raise @assertions.WastRunnerError
 
-pub fn jit_import_resolver(@runtime.ModuleInstance, @runtime.Store) -> (@artifact.ImportIdentity) -> @wasmoon_jit.ImportFunctionResolution
-
 pub fn parse(String) -> @parser.WastScript raise @parser.WatError
-
-pub fn register_instance_funcrefs_for_jit(@jit.JITModule, @runtime.ModuleInstance, @runtime.Store) -> Unit raise @runtime.RuntimeError
-
-pub fn register_owned_instance_funcrefs_for_jit(@jit.JITModule, @runtime.ModuleInstance, @runtime.Store) -> @execution.FuncrefRegistration raise @runtime.RuntimeError
 
 pub fn run_wast_command(WastContext, @parser.WastCommand, Int32, @core.WastResult, Bool) -> Unit
 
@@ -89,18 +51,6 @@ pub fn WastContext::build_imports(Self) -> @runtime.Imports
 pub fn WastContext::close(Self) -> Unit
 
 // Type aliases
-pub using @execution {type FuncrefRegistration}
-
-pub using @execution {type JITCompiler}
-
-pub using @execution {type JITCoreCallError}
-
-pub using @execution {type JITCoreCallOutcome}
-
-pub using @execution {type JITCoreContinuation}
-
-pub using @execution {type JITModuleContext}
-
 pub using @parser {type WastAction}
 
 pub using @parser {type WastCommand}

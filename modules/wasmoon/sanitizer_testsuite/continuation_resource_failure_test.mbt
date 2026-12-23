@@ -52,7 +52,7 @@ test "typed parked continuation resume preserves resource errors and releases ow
         assert_eq(context.call_core_func(store, instance, 3, []), [I32(42)])
         false
       } catch {
-        @wast.JITCoreCallError::Trap(_, message) => {
+        @core_jit.JITCoreCallError::Trap(_, message) => {
           assert_true(message.contains("out of memory"))
           denied += 1
           true

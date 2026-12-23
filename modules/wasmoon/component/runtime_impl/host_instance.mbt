@@ -129,8 +129,7 @@ fn cancel_async_state_continuations(async_state : AsyncState) -> Unit {
       abort_waiting_callback(async_state, task)
     }
     if record.subtasks is Some(subtask) {
-      let CallbackLifted(task) = subtask.driver
-      abort_waiting_callback(async_state, task)
+      abort_waiting_callback(async_state, subtask.task)
     }
     if record.sync_lower_states is Some(lower) {
       abort_waiting_callback(async_state, lower.task)

@@ -188,7 +188,7 @@ test "expanded SysV tail calls preserve native helper entry alignment" {
   let loaded = @wasmoon_jit.verify_compiled_jit_artifact(artifact)
   let jm = @jit.JITModule::load_with_import_resolver(
     loaded,
-    @wast.build_func_signatures(mod_),
+    @core_jit.build_func_signatures(mod_),
     fn(i) {
       if i.module_name == "host" && i.function_name == "alignment" {
         DirectImportFunction(probe)

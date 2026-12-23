@@ -92,7 +92,7 @@ test "Store owns an independent native execution registry" {
 
 ///|
 test "Frame local variable access" {
-  let frame = @runtime.Frame(0, [I32(10), I64(20L), F64(3.14)], 0)
+  let frame = @runtime.Frame([I32(10), I64(20L), F64(3.14)])
   // Get and set operations
   inspect(frame.get_local(0), content="I32(10)")
   frame.set_local(0, I32(100))

@@ -755,11 +755,10 @@ pub fn progress_one_subtask_nonblocking(
       continue
     }
     if async_state.tasks.read_subtasks(next_id) is Some(st) {
-      let CallbackLifted(task) = st.driver
       if backpressure_value_for_instance(async_state, st.callee_instance_id) !=
         0 ||
         async_state.inflight_by_instance.get(key).unwrap_or(0) != 0 ||
-        !async_call_can_enter(task.func, async_state) {
+        !async_call_can_enter(st.task.func, async_state) {
         continue
       }
     }
@@ -826,15 +825,11 @@ pub fn progress_one_subtask_nonblocking(
     push_task(async_state, task_id, true)
     let step = {
       errdefer pop_task(async_state)
-      match st.driver {
-        CallbackLifted(t) =>
-          step_task_once(t, store, st.caller_table, async_state)
-      }
+      step_task_once(st.task, store, st.caller_table, async_state)
     }
     pop_task(async_state)
     async_state.scheduler_cursor = Some(task_id)
-    let CallbackLifted(task) = st.driver
-    let releases_auto_backpressure = callback_releases_backpressure(task)
+    let releases_auto_backpressure = callback_releases_backpressure(st.task)
     match step {
       Blocked =>
         if releases_auto_backpressure {
