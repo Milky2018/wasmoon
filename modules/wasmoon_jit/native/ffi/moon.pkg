@@ -1,10 +1,6 @@
 import {
   "Milky2018/wasmoon_jit/native/layout" @context_layout,
   "Milky2018/wasm_core/types",
-}
-
-#cfg(target="native")
-import {
   "Milky2018/wasmoon_jit/native/platform",
   "moonbitlang/core/encoding/utf16",
   "moonbitlang/core/encoding/utf8",
@@ -61,37 +57,4 @@ options(
     "native_alloc.c",
     "quota.c",
   ],
-  targets: {
-    "cleanup.mbt": [ "native" ],
-    "quota.mbt": [ "native" ],
-    "view.mbt": [ "native" ],
-    "view_wasm.mbt": [ "wasm" ],
-    "dwarf.mbt": [ "native" ],
-    "dwarf_bindings.mbt": [ "native" ],
-    "exec_memory.mbt": [ "native" ],
-    "global_cell.mbt": [ "native" ],
-    "memory_bindings.mbt": [ "native" ],
-    "heap_bindings.mbt": [ "native" ],
-    "linear_memory.mbt": [ "native" ],
-    "native_atomic.mbt": [ "native" ],
-    "native_atomic_wait.mbt": [ "native" ],
-    "traits.mbt": [ "native" ],
-    "runtime_ptrs.mbt": [ "native" ],
-    "trap_frames.mbt": [ "native" ],
-    "trap_code.mbt": [ "native" ],
-    "platform.mbt": [ "native" ],
-    "gc_heap.mbt": [ "native" ],
-    "gc_layout.mbt": [ "native" ],
-    "exceptions_wbtest.mbt": [ "native" ],
-    "trap_result_wbtest.mbt": [ "native" ],
-    "table.mbt": [ "native" ],
-    "continuations.mbt": [ "native" ],
-    "continuations_wbtest.mbt": [ "native" ],
-    "memory.mbt": [ "native" ],
-    "segments.mbt": [ "native" ],
-    "exceptions.mbt": [ "native" ],
-    "context.mbt": [ "native" ],
-    "gc_collection.mbt": [ "native" ],
-    "gc_metadata.mbt": [ "native" ],
-  },
 )

@@ -569,7 +569,7 @@ fn load_with_import_resolver_using_registrar(
   for index in 0..<func_count {
     let entry = callables.entry_address(index)
     if entry != 0L {
-      ctx.set_func(index, entry)
+      ctx.ctx.set_func(index, entry)
     }
   }
   // An imported start has a bound entry but no body in the installed image.
@@ -718,7 +718,7 @@ pub fn JITModule::refresh_table_layout(
   table_idx : Int32,
 ) -> Bool {
   match self.context {
-    Some(context) => context.refresh_table_layout(table_idx)
+    Some(context) => context.ctx.refresh_table_layout(table_idx)
     None => false
   }
 }
@@ -800,7 +800,7 @@ pub fn JITModule::ensure_callable_ptr(
     return 0L
   }
   self.lazy_callables[func_idx] = bound
-  ctx.set_func(func_idx, entry)
+  ctx.ctx.set_func(func_idx, entry)
   entry
 }
 
@@ -856,19 +856,6 @@ fn find_code_function(
     }
   } else {
     None // PC is not within any known function range
-  }
-}
-
-///|
-/// Get function pointer by name
-/// Returns the executable code pointer for the function, or 0 if not found
-pub fn JITModule::get_func_ptr_by_name(
-  self : JITModule,
-  name : String,
-) -> Int64 {
-  match self.func_store.ensure_by_name().get(name) {
-    Some(index) => self.get_func_ptr(index)
-    None => 0L
   }
 }
 
@@ -1162,9 +1149,9 @@ pub fn JITModule::call_with_context_controlled(
     None => Completed([])
     Some(ctx) => {
       if controlled {
-        ctx.set_cancellation_callback(() => control.poll())
+        ctx.ctx.set_cancellation_callback(() => control.poll())
       }
-      defer (if controlled { ctx.clear_cancellation_callback() })
+      defer (if controlled { ctx.ctx.clear_cancellation_callback() })
       try self.call_with_context(func, args) catch {
         JITCancelled => if control.expired() { TimedOut } else { Cancelled }
         error => Failed(error)
@@ -1447,35 +1434,6 @@ fn JITModule::build_trap_report(
 }
 
 ///|
-/// Set memory0 for the JIT context
-pub fn JITModule::set_memory(
-  self : JITModule,
-  mem0_ptr : @wasmoon_jit.MemoryDescriptor,
-) -> Unit {
-  if self.context is Some(ctx) {
-    ctx.set_memory(mem0_ptr)
-  }
-}
-
-///|
-/// Get current memory base pointer for memidx
-pub fn JITModule::get_memory_ptr(self : JITModule, memidx : Int32) -> Int64 {
-  match self.context {
-    Some(ctx) => ctx.get_memory_ptr(memidx)
-    None => 0L
-  }
-}
-
-///|
-/// Get current memory size in bytes for memidx
-pub fn JITModule::get_memory_size(self : JITModule, memidx : Int32) -> Int64 {
-  match self.context {
-    Some(ctx) => ctx.get_memory_size(memidx)
-    None => 0L
-  }
-}
-
-///|
 /// Install a private table of borrowed runtime global-cell addresses.
 pub fn JITModule::bind_globals(
   self : JITModule,
@@ -1552,36 +1510,14 @@ pub fn JITModule::gc_set_root_scratch(
 }
 
 ///|
-/// Set safepoint metadata table pointer for current context.
-pub fn JITModule::gc_set_safepoint_table(
-  self : JITModule,
-  table_ptr : Int64,
-) -> Unit {
-  if self.context is Some(context) {
-    context.ctx.gc_set_safepoint_table(table_ptr)
-  }
-}
-
-///|
 /// Select currently active function safepoint table (`func_idx < 0` clears).
-pub fn JITModule::gc_use_func_safepoints(
+fn JITModule::gc_use_func_safepoints(
   self : JITModule,
   func_idx : Int32,
 ) -> Unit {
   if self.context is Some(context) {
     context.ctx.gc_use_func_safepoints(func_idx)
   }
-}
-
-///|
-pub fn JITModule::throw_exception_tag(
-  self : JITModule,
-  tag_addr : Int32,
-) -> Unit raise @wasmoon_jit.NativeSetupError {
-  guard self.context is Some(context) else {
-    raise InvalidBinding("missing JIT context")
-  }
-  context.ctx.throw_exception_tag(tag_addr)
 }
 
 ///|
@@ -1706,7 +1642,7 @@ pub fn JITModule::alloc_guarded_memory(
   max_pages : Int32?,
 ) -> @wasmoon_jit.MemoryDescriptor {
   match self.context {
-    Some(ctx) => ctx.alloc_guarded_memory(initial_pages, max_pages)
+    Some(ctx) => ctx.ctx.alloc_guarded_memory(initial_pages, max_pages)
     None => @wasmoon_jit.MemoryDescriptor::null()
   }
 }
@@ -1720,7 +1656,7 @@ pub fn JITModule::set_memory_pointers(
   guard self.context is Some(ctx) else {
     raise InvalidBinding("missing JIT context")
   }
-  ctx.set_memory_pointers(memories)
+  ctx.ctx.set_memory_pointers(memories)
 }
 
 ///|
@@ -1742,18 +1678,7 @@ pub fn JITModule::configure_native_fiber_stack_size(
   stack_size : Int64,
 ) -> Bool {
   match self.context {
-    Some(ctx) => ctx.configure_native_fiber_stack_size(stack_size)
-    None => false
-  }
-}
-
-///|
-/// Check if a native-fiber stack size has been configured.
-pub fn JITModule::has_configured_native_fiber_stack_size(
-  self : JITModule,
-) -> Bool {
-  match self.context {
-    Some(ctx) => ctx.has_configured_native_fiber_stack_size()
+    Some(ctx) => ctx.ctx.configure_native_fiber_stack_size(stack_size)
     None => false
   }
 }
@@ -1785,7 +1710,7 @@ pub fn JITModule::clear_hostcall_callback(self : JITModule) -> Unit {
   if self.nova is Some(_) {
     self.set_hostcall_frame_callback(_ => HostcallTrap(3))
   } else if self.context is Some(ctx) {
-    ctx.clear_hostcall_callback()
+    ctx.ctx.clear_hostcall_callback()
   }
 }
 
@@ -1798,7 +1723,7 @@ pub fn JITModule::init_indirect_table(
   table_size : Int32,
   elem_init : Array[(Int32, Int32)],
 ) -> Unit {
-  guard self.context is Some(ctx) && ctx.alloc_indirect_table(table_size) else {
+  guard self.context is Some(ctx) && ctx.ctx.alloc_indirect_table(table_size) else {
     return
   }
   let local_types = @types.compute_canonical_type_indices(
@@ -1828,7 +1753,7 @@ pub fn JITModule::init_indirect_table(
   }
   self.set_callable_types(local_types, parents, entries, [])
   for (table_idx, func_idx) in elem_init {
-    ctx.set_indirect(table_idx, func_idx, functions[func_idx])
+    ctx.ctx.set_indirect(table_idx, func_idx, functions[func_idx])
   }
 }
 
@@ -1903,7 +1828,7 @@ pub fn JITModule::init_shared_tables(
     }
     writes.push((table, elem_idx, value, type_hash))
   }
-  ctx.set_table_pointers(jit_tables)
+  ctx.ctx.set_table_pointers(jit_tables)
   for (table, index, value, type_hash) in writes {
     table.set(index, value, type_hash)
   }
@@ -2063,24 +1988,14 @@ pub fn JITModule::prepare_continuations(
 }
 
 ///|
-priv struct NativeSegmentDropAdapter(@wasmoon_jit.NativeJITContext)
-
-///|
-impl @runtime.SegmentDropBinding for NativeSegmentDropAdapter with fn bind_segment_drop_flags(
-  self,
-  data,
-  elements,
-) {
-  self.0.bind_segment_drop_flags(data, elements)
-}
-
-///|
 pub fn JITModule::bind_segment_drop_flags(
   self : JITModule,
   instance : @runtime.ModuleInstance,
 ) -> Unit {
   guard self.context is Some(ctx) else { return }
-  instance.bind_native_segments(NativeSegmentDropAdapter(ctx.ctx))
+  instance.bind_native_segments((data, elements) => {
+    ctx.ctx.bind_segment_drop_flags(data, elements)
+  })
 }
 
 ///|
@@ -2095,8 +2010,8 @@ pub fn JITModule::set_execution_scope(
   }
   if self.context is Some(context) {
     match scope {
-      Some(scope) => context.set_cancellation_callback(() => scope.poll())
-      None => context.clear_cancellation_callback()
+      Some(scope) => context.ctx.set_cancellation_callback(() => scope.poll())
+      None => context.ctx.clear_cancellation_callback()
     }
   }
   true

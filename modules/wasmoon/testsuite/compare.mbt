@@ -1,56 +1,4 @@
 ///|
-/// Decode JIT GC reference value to @types.Value
-/// JIT GC encoding: null=0, i31=(val<<1)|1, struct/array=gc_ref<<1
-fn decode_gc_ref(raw : Int64) -> @types.Value {
-  if raw == 0L {
-    Null
-  } else if (raw & 1L) == 1L {
-    // i31: (value << 1) | 1, decode by shifting right
-    I31((raw >> 1).to_int())
-  } else {
-    // Heap reference: gc_ref << 1, decode by shifting right
-    // Note: Could be struct or array, we use StructRef as default
-    StructRef((raw >> 1).to_int())
-  }
-}
-
-///|
-/// Decode JIT struct reference
-fn decode_struct_ref(raw : Int64) -> @types.Value {
-  if raw == 0L {
-    Null
-  } else {
-    // gc_ref = raw >> 1 (1-based)
-    StructRef((raw >> 1).to_int())
-  }
-}
-
-///|
-/// Decode JIT array reference
-fn decode_array_ref(raw : Int64) -> @types.Value {
-  if raw == 0L {
-    Null
-  } else {
-    // gc_ref = raw >> 1 (1-based)
-    ArrayRef((raw >> 1).to_int())
-  }
-}
-
-///|
-/// Decode JIT i31 reference
-fn decode_i31_ref(raw : Int64) -> @types.Value {
-  if raw == 0L {
-    Null
-  } else if (raw & 1L) == 1L {
-    // i31: (value << 1) | 1
-    I31((raw >> 1).to_int())
-  } else {
-    // Unexpected: non-i31 value in i31 slot
-    Null
-  }
-}
-
-///|
 #derive(Debug)
 pub(all) enum CompareMode {
   Jit
@@ -85,172 +33,6 @@ pub impl Show for CompareResult with fn output(self, logger) {
     logger.write_string("matched")
   } else {
     logger.write_string(self.to_string())
-  }
-}
-
-///|
-/// Convert JIT Int64 results to @types.Value using result_types
-/// Note: V128 results use 2 Int64 slots (low and high parts)
-fn jit_results_to_values(
-  results : Array[Int64],
-  result_types : ArrayView[@types.ValueType],
-) -> Array[@types.Value] {
-  let values : Array[@types.Value] = []
-  let mut slot_idx = 0
-  for ty in result_types {
-    let value : @types.Value = match ty {
-      ContRef
-      | RefCont
-      | RefContTyped(_)
-      | RefNullContTyped(_)
-      | NullContRef
-      | RefNoCont => {
-        let raw = results[slot_idx]
-        slot_idx += 1
-        @wasmoon_jit.i64_to_value(raw, ty)
-      }
-      I32 => {
-        let raw = results[slot_idx]
-        slot_idx += 1
-        I32(@types.FromInt64::from_int64_bits(raw))
-      }
-      I64 => {
-        let raw = results[slot_idx]
-        slot_idx += 1
-        I64(@types.FromInt64::from_int64_bits(raw))
-      }
-      F32 => {
-        let raw = results[slot_idx]
-        slot_idx += 1
-        F32(@types.FromInt64::from_int64_bits(raw))
-      }
-      F64 => {
-        let raw = results[slot_idx]
-        slot_idx += 1
-        F64(@types.FromInt64::from_int64_bits(raw))
-      }
-      // Reference types: JIT null is 0
-      FuncRef | RefFunc | RefFuncTyped(_) | RefNullFuncTyped(_) | NullFuncRef => {
-        let raw = results[slot_idx]
-        slot_idx += 1
-        if raw == 0L {
-          Null
-        } else if raw < 0L {
-          FuncRef((-(raw + 1L)).to_int())
-        } else {
-          FuncRef(raw.to_int())
-        }
-      }
-      ExternRef | RefExtern | NullExternRef => {
-        let raw = results[slot_idx]
-        slot_idx += 1
-        if raw == 0L {
-          Null
-        } else {
-          match @wasmoon_jit.decode_externref(raw) {
-            Some(idx) => ExternRef(idx)
-            None => ExternRef(raw.to_int())
-          }
-        }
-      }
-      // GC reference types - decode using JIT encoding:
-      // null = 0, i31 = (value << 1) | 1, struct/array = gc_ref << 1
-      AnyRef | NullRef | RefAny | RefEq | RefNullEq => {
-        let raw = results[slot_idx]
-        slot_idx += 1
-        decode_gc_ref(raw)
-      }
-      ExnRef | NullExnRef => {
-        let raw = results[slot_idx]
-        slot_idx += 1
-        if raw == 0L {
-          Null
-        } else {
-          ExnRef(raw.to_int())
-        }
-      }
-      // GC struct/array reference types
-      RefStruct(_) | RefNullStruct(_) | StructRef | RefStructAbs => {
-        let raw = results[slot_idx]
-        slot_idx += 1
-        decode_struct_ref(raw)
-      }
-      RefArray(_) | RefNullArray(_) | ArrayRef | RefArrayAbs => {
-        let raw = results[slot_idx]
-        slot_idx += 1
-        decode_array_ref(raw)
-      }
-      RefI31 | RefNullI31 => {
-        let raw = results[slot_idx]
-        slot_idx += 1
-        decode_i31_ref(raw)
-      }
-      RefNone => {
-        slot_idx += 1
-        Null
-      }
-      V128 => {
-        // V128 uses 2 slots: low 64 bits and high 64 bits
-        let low = results[slot_idx]
-        let high = results[slot_idx + 1]
-        slot_idx += 2
-        V128(@types.int64_pair_to_v128_le(low, high))
-      }
-    }
-    values.push(value)
-  }
-  values
-}
-
-///|
-/// Convert @types.Value to Int64 for JIT call with type context
-/// Uses JIT encoding for GC types: null=0, i31=(val<<1)|1, struct/array=gc_ref<<1
-/// For funcref/externref: null=0
-fn value_to_jit_arg_typed(value : @types.Value, ty : @types.ValueType) -> Int64 {
-  match value {
-    ContRef(_) => @wasmoon_jit.value_to_i64(value)
-    I32(n) => @types.ToInt64::to_int64_bits(n)
-    I64(n) => @types.ToInt64::to_int64_bits(n)
-    F32(f) => @types.ToInt64::to_int64_bits(f)
-    F64(d) => @types.ToInt64::to_int64_bits(d)
-    // Reference types
-    FuncRef(idx) =>
-      match ty {
-        FuncRef
-        | RefFunc
-        | RefFuncTyped(_)
-        | RefNullFuncTyped(_)
-        | NullFuncRef => @wasmoon_jit.encode_funcref_idx(idx)
-        _ => idx.to_int64()
-      }
-    ExternRef(idx) =>
-      match ty {
-        ExternRef | RefExtern | NullExternRef =>
-          @wasmoon_jit.encode_externref(idx)
-        _ => idx.to_int64()
-      }
-    ExnRef(idx) => idx.to_int64()
-    // GC references: encoding uses 0 for null
-    ArrayRef(gc_ref) | StructRef(gc_ref) =>
-      @wasmoon_jit.encode_gc_heap_ref(gc_ref)
-    I31(n) => (n.to_int64() << 1) | 1L
-    Null => 0L
-    V128(_) => abort("V128 not yet supported in testsuite")
-  }
-}
-
-///|
-fn append_jit_arg_slots(
-  out : Array[Int64],
-  value : @types.Value,
-  ty : @types.ValueType,
-) -> Unit {
-  match (value, ty) {
-    (V128(bytes), V128) => {
-      out.push(@types.bytes_to_int64_le(bytes, 0))
-      out.push(@types.bytes_to_int64_le(bytes, 8))
-    }
-    _ => out.push(value_to_jit_arg_typed(value, ty))
   }
 }
 
@@ -329,14 +111,11 @@ pub fn compare_jit_interp(
     return { jit_result: Err(err), interp_result: Err(err), match_: false, }
   }
 
-  // Get function type
   let body_index = idx - @types.count_func_imports(mod_.imports)
   guard body_index >= 0 else {
     let error = "Expected a defined function"
     return { jit_result: Err(error), interp_result: Err(error), match_: false, }
   }
-  let func_type_idx = mod_.funcs[body_index]
-  let func_type = mod_.validated_func_type_at(func_type_idx)
 
   // Each backend owns its parsed module graph. Closing an interpreter Store
   // releases arrays retained from that graph, so it must not share them with
@@ -349,7 +128,7 @@ pub fn compare_jit_interp(
   }
   let interp_result = run_interp(interp_mod, func_name, args)
 
-  let jit_result = run_jit(mod_, idx, args, func_type, mode~)
+  let jit_result = run_jit(mod_, idx, args, mode~)
 
   // Compare results
   let match_ = match (jit_result, interp_result) {
@@ -382,7 +161,6 @@ fn run_jit(
   mod_ : @types.Module,
   func_idx : Int32,
   args : Array[@types.Value],
-  func_type : @types.FuncType,
   mode~ : CompareMode = Jit,
 ) -> Result[Array[@types.Value], String] {
   try {
@@ -420,69 +198,26 @@ fn run_jit(
     ) catch {
       err => return Err("\{err}")
     }
-    let func_signatures = @core_jit.build_func_signatures(mod_)
-    let resolve_import = @core_jit.jit_import_resolver(instance, store)
     let loaded = @wasmoon_jit.verify_compiled_jit_artifact(artifact)
     let jm = @jit.JITModule::load_with_import_resolver(
       loaded,
-      func_signatures,
-      resolve_import,
+      @core_jit.build_func_signatures(mod_),
+      @core_jit.jit_import_resolver(instance, store),
       function_names=@wasmoon_jit.build_jit_function_names(mod_),
       debug_db~,
     )
-    let mut gc_active = false
-    defer {
-      if gc_active {
-        jm.teardown_gc()
-      }
-      for table_idx in 0..<instance.table_addrs.length() {
-        jm.refresh_table_layout(table_idx) |> ignore
-      }
-      jm.clear_segments()
-      jm.close()
-    }
-    @core_jit.register_instance_funcrefs_for_jit(jm, instance, store)
-    jm.configure_native_fiber_stack_size(1048576L) |> ignore
-    let _ = @core_jit.init_jit_memories_from_store(instance, store, jm) catch {
-      error => return Err("JIT memory initialization failed: \{error}")
-    }
-    let globals_ptr = @core_jit.init_jit_globals_from_store(instance, store, jm)
-    let use_subtype_indirect_check = true
-    @core_jit.bind_instance_tables(instance, store, jm)
-    @core_jit.init_bulk_segments(mod_, jm, instance, store)
-    let global_addrs : Array[Int32] = [..instance.global_addrs]
-    let table_addrs : Array[Int32] = [..instance.table_addrs]
-    let func_addrs : Array[Int32] = [..instance.func_addrs]
-    let func_type_indices : Array[Int32] = [..instance.func_type_indices]
-    let canonical_type_indices : Array[Int32] = [
-      ..instance.canonical_type_indices,
-    ]
-    let module_types : Array[@types.SubType] = [..mod_.types]
-    let module_rec_groups : Array[Int32] = [..mod_.type_rec_groups]
-    let jit_context = @core_jit.JITModuleContext(
-      jm, globals_ptr, global_addrs, table_addrs, func_addrs, func_type_indices,
-      canonical_type_indices, module_types, module_rec_groups, use_subtype_indirect_check,
+    let (jit_context, _) = @core_jit.bind_owned_jit_module_context(
+      mod_,
+      jm,
+      instance,
+      store,
+      require_fiber_stack=true,
     )
-    jit_context.install_hostcall_dispatcher(store, instance)
-    let c_heap = store.native_heap().unwrap()
-    jm.setup_gc(c_heap, module_types, canonical_type_indices, func_type_indices) catch {
-      err => return Err("GC setup failed: \{err}")
-    }
-    gc_active = true
-    jm.set_gc_heap(c_heap.get_ptr())
-    guard jm.get_func(func_idx) is Some(func) else {
-      return Err("JIT function \{func_idx} not loaded")
-    }
-    let jit_args : Array[Int64] = []
-    for i, arg in args {
-      guard i < func_type.params.length() else {
-        return Err("too many JIT arguments")
-      }
-      append_jit_arg_slots(jit_args, arg, func_type.params[i])
-    }
-    let raw_results = jm.call_with_context(func, jit_args)
-    Ok(jit_results_to_values(raw_results, func_type.results))
+    defer jit_context.close()
+    Ok(jit_context.call_core_func(store, instance, func_idx, args))
   } catch {
+    @core_jit.HostInvocation(err) => Err("JIT error: \{err}")
+    @core_jit.Trap(_, msg) => Err("JIT error: \{msg}")
     e => Err("JIT error: \{e}")
   }
 }
@@ -543,10 +278,7 @@ test "compare_jit_interp: i32 add" {
     #|  )
     #|)
   let mod_ = @wat.parse(source) catch { _ => abort("parse failed") }
-  let func_idx = 0
-  let func_type_idx = mod_.funcs[func_idx]
-  let func_type = mod_.validated_func_type_at(func_type_idx)
   let args = [@types.Value::I32(3), I32(5)]
-  let jit_result = run_jit(mod_, func_idx, args, func_type)
+  let jit_result = run_jit(mod_, 0, args)
   debug_inspect(jit_result, content="Ok([I32(8)])")
 }

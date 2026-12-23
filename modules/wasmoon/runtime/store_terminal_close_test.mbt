@@ -67,7 +67,6 @@ test "Store close is terminal for retained state mutation" {
     closed_store_result(() => store.set_module_types([])),
     closed_store_result(() => store.wrap_as_extern(I32(0)) |> ignore),
     closed_store_result(() => store.set_wasi_mem_addr(0)),
-    closed_store_result(() => store.set_wasi_ctx_handle(1)),
     closed_store_result(() => store.struct_set(0, 0, I32(0))),
     closed_store_result(() => store.array_set(0, 0, I32(0))),
     closed_store_result(() => store.array_fill(0, 0, I32(0), 1)),
@@ -77,7 +76,6 @@ test "Store close is terminal for retained state mutation" {
     results,
     content=(
       #|[
-      #|  "store is closed",
       #|  "store is closed",
       #|  "store is closed",
       #|  "store is closed",

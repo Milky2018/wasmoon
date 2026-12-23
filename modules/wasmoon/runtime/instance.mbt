@@ -259,11 +259,11 @@ pub fn ModuleInstance::element_values(
 
 ///|
 /// Native integration: bind the instance's drop state without exposing mutable arrays.
-pub fn[T : SegmentDropBinding] ModuleInstance::bind_native_segments(
+pub fn ModuleInstance::bind_native_segments(
   self : ModuleInstance,
-  context : T,
+  bind : (FixedArray[Bool], FixedArray[Bool]) -> Unit,
 ) -> Unit {
-  context.bind_segment_drop_flags(self.dropped_datas, self.dropped_elems)
+  bind(self.dropped_datas, self.dropped_elems)
 }
 
 ///|
@@ -828,10 +828,4 @@ fn ModuleInstance::ensure_live(
   if self.store_idx < 0 {
     raise InvalidHandle
   }
-}
-
-///|
-/// A call-scoped sink for the instance's authoritative segment drop flags.
-pub(open) trait SegmentDropBinding {
-  fn bind_segment_drop_flags(Self, FixedArray[Bool], FixedArray[Bool]) -> Unit
 }

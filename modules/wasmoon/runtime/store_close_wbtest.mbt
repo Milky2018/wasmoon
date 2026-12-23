@@ -5,7 +5,7 @@ test "Store close releases owned state and is idempotent" {
   store.alloc_mem(memory) |> ignore
   store.alloc_mem(memory) |> ignore
   store.alloc_host_func(fn(_args) {
-    store.get_wasi_ctx_handle() |> ignore
+    store.is_closed() |> ignore
     []
   })
   |> ignore

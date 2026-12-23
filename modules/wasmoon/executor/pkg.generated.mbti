@@ -111,10 +111,6 @@ pub fn CallExportResult::to_repr(Self) -> @debug.Repr
 
 #derive(@debug.Debug)
 type ExecContext
-pub fn ExecContext::call_func(Self, Int32, Array[@types.Value]) -> Array[@types.Value] raise
-pub fn ExecContext::exec_tail_call(Self, Int32) -> Unit raise
-pub fn ExecContext::exec_tail_call_indirect(Self, Int32, Int32) -> Unit raise
-pub fn ExecContext::exec_tail_call_ref(Self, Int32) -> Unit raise
 pub fn ExecContext::to_repr(Self) -> @debug.Repr
 
 type ExecutionContinuation

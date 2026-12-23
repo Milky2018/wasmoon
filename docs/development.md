@@ -104,11 +104,15 @@ Use `compare_jit_interp()` for JIT regression tests:
 
 ```moonbit
 test "jit_regression" {
-  compare_jit_interp(
+  let result = compare_jit_interp(
     #|(module
-    #|(func (export "test") (result i32)
-    #|  i32.const 42))
+    #|  (func (export "test") (result i32)
+    #|    i32.const 42))
+    ,
+    "test",
+    [],
   )
+  assert_true(result.matched())
 }
 ```
 
@@ -184,7 +188,9 @@ fn function_two() -> Unit {
 
 ```moonbit
 // Define errors
-type! MyError String
+suberror MyError {
+  MyError(String)
+}
 
 // Throw errors
 fn may_fail() -> Int raise MyError {
@@ -192,10 +198,11 @@ fn may_fail() -> Int raise MyError {
 }
 
 // Handle errors
-try { may_fail() } catch { MyError(msg) => println(msg) }
-
-// Ignore errors
-try! may_fail() |> ignore
+try {
+  may_fail() |> ignore
+} catch {
+  MyError(msg) => println(msg)
+}
 ```
 
 ## Git Workflow

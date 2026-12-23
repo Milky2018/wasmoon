@@ -45,9 +45,7 @@ test "atomics: i32.atomic.store + i32.atomic.load (interp & jit)" {
   let interp = @executor.call_exported_func(store, instance, "run", [])
   inspect(interp[0], content="I32(42)")
   let func_idx = @wasmoon_compiler.find_exported_func_idx(mod_, "run").unwrap()
-  let type_idx = mod_.funcs[func_idx]
-  let func_type = mod_.validated_func_type_at(type_idx)
-  let jit = run_jit(mod_, func_idx, [], func_type)
+  let jit = run_jit(mod_, func_idx, [])
   let jit_vals = match jit {
     Ok(v) => v
     Err(e) => return fail("JIT error: \{e}")
@@ -92,9 +90,7 @@ test "atomics: i32.atomic.rmw.add returns old value (interp & jit)" {
   let interp = @executor.call_exported_func(store, instance, "run", [])
   inspect(interp[0], content="I32(7)")
   let func_idx = @wasmoon_compiler.find_exported_func_idx(mod_, "run").unwrap()
-  let type_idx = mod_.funcs[func_idx]
-  let func_type = mod_.validated_func_type_at(type_idx)
-  let jit = run_jit(mod_, func_idx, [], func_type)
+  let jit = run_jit(mod_, func_idx, [])
   let jit_vals = match jit {
     Ok(v) => v
     Err(e) => return fail("JIT error: \{e}")
@@ -147,9 +143,7 @@ test "atomics: i32.atomic.rmw.cmpxchg updates memory (interp & jit)" {
   let interp = @executor.call_exported_func(store, instance, "run", [])
   inspect(interp[0], content="I32(11)")
   let func_idx = @wasmoon_compiler.find_exported_func_idx(mod_, "run").unwrap()
-  let type_idx = mod_.funcs[func_idx]
-  let func_type = mod_.validated_func_type_at(type_idx)
-  let jit = run_jit(mod_, func_idx, [], func_type)
+  let jit = run_jit(mod_, func_idx, [])
   let jit_vals = match jit {
     Ok(v) => v
     Err(e) => return fail("JIT error: \{e}")

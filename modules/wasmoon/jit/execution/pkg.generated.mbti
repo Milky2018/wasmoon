@@ -17,7 +17,7 @@ pub fn bind_instance_tables(@runtime.ModuleInstance, @runtime.Store, @jit.JITMod
 
 pub fn bind_nova(@runtime.Store, @validator.ValidatedModule, @runtime.ModuleInstance, budget~ : Int32?, enable_cancellation? : Bool, source_module~ : Bytes?, instruction_sources~ : Array[Array[@types.InstructionSource]]) -> JITModuleContext raise @runtime.RuntimeError
 
-pub fn bind_owned_jit_module_context(@types.Module, @jit.JITModule, @runtime.ModuleInstance, @runtime.Store, classify_suspension? : (@runtime.RuntimeError) -> Bool, require_fiber_stack? : Bool, use_subtype_indirect_check? : Bool) -> (JITModuleContext, FuncrefRegistration) raise JITInstanceBindError
+pub fn bind_owned_jit_module_context(@types.Module, @jit.JITModule, @runtime.ModuleInstance, @runtime.Store, classify_suspension? : (@runtime.RuntimeError) -> Bool, require_fiber_stack? : Bool) -> (JITModuleContext, FuncrefRegistration) raise JITInstanceBindError
 
 pub fn build_func_signatures(@types.Module) -> FixedArray[@types.FuncType]
 
@@ -25,15 +25,9 @@ pub fn build_validated_readonly_func_signatures(@validator.ValidatedModule) -> F
 
 pub fn collect_registered_funcref_entries(@runtime.Store) -> Array[(Int64, Int32)]
 
-pub fn count_func_imports(Array[@types.Import]) -> Int32
-
 pub fn decode_jit_entry_results(Array[Int64], ArrayView[@types.ValueType], @runtime.Store, @jit.JITModule, @runtime.ModuleInstance) -> Array[@types.Value] raise JITCoreCallError
 
 pub fn encode_jit_entry_args(Array[@types.Value], Int32, @runtime.Store, @jit.JITModule, @runtime.ModuleInstance) -> Array[Int64] raise JITCoreCallError
-
-pub fn eval_elem_offset_expr(ArrayView[@types.Instruction], Array[@runtime.GlobalInstance]) -> Int32 raise @runtime.RuntimeError
-
-pub fn get_func_name(@types.Module, Int32) -> String
 
 pub fn init_bulk_segments(@types.Module, @jit.JITModule, @runtime.ModuleInstance, @runtime.Store) -> Unit raise @runtime.RuntimeError
 
@@ -46,8 +40,6 @@ pub fn instantiate_nova(@runtime.Store, @validator.ValidatedModule, @runtime.Imp
 pub fn jit_import_resolver(@runtime.ModuleInstance, @runtime.Store) -> (@artifact.ImportIdentity) -> @wasmoon_jit.ImportFunctionResolution
 
 pub fn register_instance_funcrefs_for_jit(@jit.JITModule, @runtime.ModuleInstance, @runtime.Store) -> Unit raise @runtime.RuntimeError
-
-pub fn register_owned_instance_funcrefs_for_jit(@jit.JITModule, @runtime.ModuleInstance, @runtime.Store) -> FuncrefRegistration raise @runtime.RuntimeError
 
 pub fn rewrite_module_alias_indices_for_jit(@types.Module, @runtime.ModuleInstance) -> @types.Module
 
@@ -110,18 +102,15 @@ pub fn JITCoreContinuation::continue_execution(Self) -> JITCoreCallOutcome raise
 
 pub struct JITModuleContext {
   jit_module : @jit.JITModule
-  globals_ptr : Int64
   global_addrs : ReadOnlyArray[Int32]
   table_addrs : ReadOnlyArray[Int32]
   func_addrs : ReadOnlyArray[Int32]
   func_type_indices : ReadOnlyArray[Int32]
   canonical_type_indices : ReadOnlyArray[Int32]
   module_types : ReadOnlyArray[@types.SubType]
-  module_rec_groups : ReadOnlyArray[Int32]
-  use_subtype_indirect_check : Bool
   // private fields
 }
-pub fn JITModuleContext::JITModuleContext(@jit.JITModule, Int64, ArrayView[Int32], ArrayView[Int32], ArrayView[Int32], ArrayView[Int32], ArrayView[Int32], ArrayView[@types.SubType], ArrayView[Int32], Bool) -> Self
+pub fn JITModuleContext::JITModuleContext(@jit.JITModule, ArrayView[Int32], ArrayView[Int32], ArrayView[Int32], ArrayView[Int32], ArrayView[Int32], ArrayView[@types.SubType]) -> Self
 pub fn JITModuleContext::bind_instance(Self, @runtime.Store, @runtime.ModuleInstance) -> Unit raise @runtime.RuntimeError
 pub fn JITModuleContext::call_core_func(Self, @runtime.Store, @runtime.ModuleInstance, Int32, Array[@types.Value]) -> Array[@types.Value] raise JITCoreCallError
 pub async fn JITModuleContext::call_core_func_async(Self, @runtime.Store, @runtime.ModuleInstance, Int32, Array[@types.Value]) -> Array[@types.Value] raise JITCoreCallError

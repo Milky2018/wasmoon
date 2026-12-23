@@ -99,15 +99,7 @@ async fn bind_cached_jit(
     is Some(loaded) else {
     return None
   }
-  match
-    bind_native_module_context(
-      input.lowered,
-      instance,
-      store,
-      loaded,
-      use_subtype_indirect_check=preload ||
-        module_indirect_subtype_check_reason(input.lowered) is Some(_),
-    ) {
+  match bind_native_module_context(input.lowered, instance, store, loaded) {
     Ok(context) => {
       @logger.debug("JIT: cache hit (tiered)")
       Some(context)
@@ -214,7 +206,6 @@ fn bind_native_module_context(
   loaded : @wasmoon_jit.LoadedArtifact,
   debug_db~ : @compiler.JITDebugDB? = None,
   on_loaded? : (Int32) -> Unit,
-  use_subtype_indirect_check~ : Bool = true,
 ) -> Result[@core_jit.JITModuleContext, String] {
   let readonly_signatures = @core_jit.build_func_signatures(lowered_mod)
   let explicit_names = @compiler.build_explicit_jit_function_names(lowered_mod)
@@ -241,7 +232,6 @@ fn bind_native_module_context(
     instance,
     store,
     require_fiber_stack=true,
-    use_subtype_indirect_check~,
   ) catch {
     error => return Err("JIT instance binding failed: \{Repr(error)}")
   }

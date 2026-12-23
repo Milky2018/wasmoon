@@ -101,7 +101,7 @@ struct ExecContext {
   mut gc_stress_alloc_count : Int32
   cancel : CancellationPoller?
   execution_scope : @runtime.ExecutionScope?
-  suspension_classifier : SuspensionClassifier?
+  suspension_classifier : SuspensionClassifier
   async_host_driver : @runtime.AsyncHostCallDriver?
   mut resume_action : ResumeAction?
   mut suspension_reason : SuspensionReason?
@@ -145,7 +145,7 @@ fn ExecContext::ExecContext(
     gc_stress_alloc_count: 0,
     execution_scope: store.execution_scope(),
     cancel: cancel.map(fn(callback) { { callback, } }),
-    suspension_classifier: Some({ classify: classify_suspension, }),
+    suspension_classifier: { classify: classify_suspension, },
     async_host_driver,
     resume_action: None,
     suspension_reason: None,

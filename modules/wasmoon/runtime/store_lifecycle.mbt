@@ -125,6 +125,5 @@ fn Store::clear_module_references(self : Store) -> Unit {
 ///|
 fn Store::finish_close(self : Store) -> Unit {
   self.wasi_mem_addr = None
-  self.wasi_ctx_handle = 0
   self.instantiation = None
 }

@@ -74,14 +74,6 @@ fn build_command() -> @argparse.Command {
         flags=[
           FlagArg("json", short='j', about="Emit JSON AST instead of WIT"),
           FlagArg(
-            "no-docs",
-            about="Do not include doc comments when emitting WIT text (currently a no-op)",
-          ),
-          FlagArg(
-            "skip-validation",
-            about="Skip validation when emitting --wasm/--wat (currently a no-op)",
-          ),
-          FlagArg(
             "wasm",
             short='w',
             about="Emit a WebAssembly Component binary instead of WIT text",
@@ -303,9 +295,6 @@ async fn cmd_wit(
   importize_world : String?,
   importize_out_world_name : String?,
 ) -> Unit {
-  // Currently `no-docs` / `skip-validation` are accepted for CLI parity but are
-  // no-ops (wasmoon's WIT parser does not preserve docs, and validation happens
-  // during resolve/encode).
   let input_opt2 : String? = match input_opt {
     Some(p) => if p == "-" { None } else { Some(p) }
     None => None
@@ -540,13 +529,7 @@ fn read_stdin_all_bytes() -> Bytes {
 
 ///|
 fn read_stdin_all_text() -> String {
-  let bytes = read_stdin_all_bytes()
-  // WIT inputs are assumed ASCII/UTF-8; this matches existing parser usage.
-  let sb = StringBuilder()
-  for i in 0..<bytes.length() {
-    sb.write_char(bytes[i].to_int().unsafe_to_char())
-  }
-  sb.to_string()
+  @utf8.decode_lossy(read_stdin_all_bytes())
 }
 
 ///|

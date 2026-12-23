@@ -20,7 +20,7 @@ fn build_resumable_lifecycle_context(
   )
   assert_true(jm.set_cooperative_scheduling(cooperative))
   jm.configure_native_fiber_stack_size(1024L * 1024L) |> ignore
-  let globals_ptr = @core_jit.init_jit_globals_from_store(instance, store, jm)
+  @core_jit.init_jit_globals_from_store(instance, store, jm) |> ignore
   let func_type_indices : Array[Int32] = []
   if valid_func_type_indices {
     func_type_indices.append(instance.func_type_indices)
@@ -31,15 +31,12 @@ fn build_resumable_lifecycle_context(
   let module_types : Array[@types.SubType] = [..mod_.types]
   JITModuleContext(
     jm,
-    globals_ptr,
     [],
     [],
     instance.func_addrs[:].to_owned(),
     func_type_indices,
     canonical_type_indices,
     module_types,
-    mod_.type_rec_groups.copy(),
-    true,
   )
 }
 

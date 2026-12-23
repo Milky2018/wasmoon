@@ -8,8 +8,6 @@ priv struct ImportedWasmCallContinuation {
 /// JIT module context containing compiled module and runtime state
 pub struct JITModuleContext {
   jit_module : @compiled_jit.JITModule
-  // For syncing globals back to store after JIT calls
-  globals_ptr : Int64
   global_addrs : ReadOnlyArray[Int32]
   // Tables owned/imported by this module instance
   table_addrs : ReadOnlyArray[Int32]
@@ -21,9 +19,6 @@ pub struct JITModuleContext {
   canonical_type_indices : ReadOnlyArray[Int32]
   // Module-local type graph used by GC type checks
   module_types : ReadOnlyArray[@types.SubType]
-  module_rec_groups : ReadOnlyArray[Int32]
-  // Whether this module uses subtype helper for call_indirect checks
-  use_subtype_indirect_check : Bool
   priv mut gc_environment : @wasmoon_jit.PreparedGCEnvironment?
   priv mut owner : @runtime.ModuleInstance?
   priv async_host_drivers : Map[Int64, @runtime.AsyncHostCallDriver]
@@ -33,27 +28,21 @@ pub struct JITModuleContext {
 ///|
 pub fn JITModuleContext::JITModuleContext(
   jit_module : @compiled_jit.JITModule,
-  globals_ptr : Int64,
   global_addrs : ArrayView[Int32],
   table_addrs : ArrayView[Int32],
   func_addrs : ArrayView[Int32],
   func_type_indices : ArrayView[Int32],
   canonical_type_indices : ArrayView[Int32],
   module_types : ArrayView[@types.SubType],
-  module_rec_groups : ArrayView[Int32],
-  use_subtype_indirect_check : Bool,
 ) -> JITModuleContext {
   {
     jit_module,
-    globals_ptr,
     global_addrs: ReadOnlyArray::from_array(global_addrs),
     table_addrs: ReadOnlyArray::from_array(table_addrs),
     func_addrs: ReadOnlyArray::from_array(func_addrs),
     func_type_indices: ReadOnlyArray::from_array(func_type_indices),
     canonical_type_indices: ReadOnlyArray::from_array(canonical_type_indices),
     module_types: ReadOnlyArray::from_array(module_types),
-    module_rec_groups: ReadOnlyArray::from_array(module_rec_groups),
-    use_subtype_indirect_check,
     gc_environment: None,
     owner: None,
     async_host_drivers: Map([]),

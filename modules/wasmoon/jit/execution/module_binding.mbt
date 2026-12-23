@@ -219,7 +219,6 @@ pub fn bind_owned_jit_module_context(
   store : @runtime.Store,
   classify_suspension~ : (@runtime.RuntimeError) -> Bool = _ => false,
   require_fiber_stack~ : Bool = false,
-  use_subtype_indirect_check~ : Bool = true,
 ) -> (JITModuleContext, FuncrefRegistration) raise JITInstanceBindError {
   errdefer jit_module.close()
   let funcrefs = register_pending_funcrefs(jit_module, instance, store) catch {
@@ -237,9 +236,7 @@ pub fn bind_owned_jit_module_context(
   }
   let pending = Map([])
   errdefer discard_global_bindings(pending)
-  let globals_pointer = prepare_jit_globals(
-    instance, store, jit_module, pending,
-  ) catch {
+  let _ = prepare_jit_globals(instance, store, jit_module, pending) catch {
     error => raise GlobalInit(error)
   }
   bind_instance_tables(instance, store, jit_module) catch {
@@ -250,15 +247,12 @@ pub fn bind_owned_jit_module_context(
   }
   let context = JITModuleContext(
     jit_module,
-    globals_pointer,
     instance.global_addrs,
     instance.table_addrs,
     instance.func_addrs,
     instance.func_type_indices,
     instance.canonical_type_indices,
     lowered_module.types,
-    lowered_module.type_rec_groups,
-    use_subtype_indirect_check,
   )
   context.install_hostcall_dispatcher(store, instance, classify_suspension~) catch {
     error => raise HostcallDispatcher(error)

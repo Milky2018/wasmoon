@@ -35,9 +35,6 @@ pub struct Store {
   // Current WASI module's memory address (for interpreter mode WASI callbacks)
   // WASI callbacks use this to access the correct memory instead of hardcoded index 0
   priv mut wasi_mem_addr : Int32?
-  // Opaque WASI context handle (for WAST runner to store WASI context)
-  // This avoids circular dependency between runtime and wasi packages
-  priv mut wasi_ctx_handle : Int32
   priv funcref_registry : StoreFuncrefRegistry
   priv native_types : StoreTypeRegistry
   priv suspended_executions : Map[Int64, SuspendedExecutionCleanup]
@@ -105,7 +102,6 @@ pub fn Store::Store(
     func_owners,
     instances,
     wasi_mem_addr: None,
-    wasi_ctx_handle: 0,
     funcref_registry,
     native_types,
     suspended_executions: Map([]),

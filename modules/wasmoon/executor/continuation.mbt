@@ -71,16 +71,12 @@ fn ExecContext::suspend_host_call(
   retry : (ExecContext) -> Unit raise,
   roots~ : Array[@types.Value] = [],
 ) -> Unit raise {
-  match self.suspension_classifier {
-    Some(classifier) =>
-      match (classifier.classify)(error) {
-        Some(token) => {
-          self.suspension_roots = roots.copy()
-          self.set_base_resume_action(HostCall(token), retry)
-          raise ExecutionSuspended
-        }
-        None => raise InvocationSignal::HostInvocation(error)
-      }
+  match (self.suspension_classifier.classify)(error) {
+    Some(token) => {
+      self.suspension_roots = roots.copy()
+      self.set_base_resume_action(HostCall(token), retry)
+      raise ExecutionSuspended
+    }
     None => raise InvocationSignal::HostInvocation(error)
   }
 }

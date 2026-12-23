@@ -98,18 +98,12 @@ pub fn JITModule::gc_begin_frame(Self, Int64) -> Unit raise JITTrap
 pub fn JITModule::gc_end_frame(Self) -> Unit
 pub fn JITModule::gc_environment_is_clear(Self) -> Bool
 pub fn JITModule::gc_set_root_scratch(Self, Array[Int64]) -> Bool
-pub fn JITModule::gc_set_safepoint_table(Self, Int64) -> Unit
-pub fn JITModule::gc_use_func_safepoints(Self, Int32) -> Unit
 pub fn JITModule::get_func(Self, Int32) -> JITFunction?
 pub fn JITModule::get_func_by_name(Self, String) -> JITFunction?
 pub fn JITModule::get_func_count(Self) -> Int32
 pub fn JITModule::get_func_ptr(Self, Int32) -> Int64
-pub fn JITModule::get_func_ptr_by_name(Self, String) -> Int64
 pub fn JITModule::get_last_trap_report(Self) -> @wasmoon_jit.TrapReport?
-pub fn JITModule::get_memory_ptr(Self, Int32) -> Int64
-pub fn JITModule::get_memory_size(Self, Int32) -> Int64
 pub fn JITModule::has_callable_metadata(Self) -> Bool
-pub fn JITModule::has_configured_native_fiber_stack_size(Self) -> Bool
 pub fn JITModule::init_indirect_table(Self, @types.Module, Int32, Array[(Int32, Int32)]) -> Unit
 pub fn JITModule::init_shared_tables(Self, Array[@ffi.JITTable?], Array[(Int32, Int32, Int32?, Int32)]) -> Unit raise @wasmoon_jit.NativeSetupError
 pub fn JITModule::load_artifact(@wasmoon_jit.LoadedArtifact, FixedArray[@types.FuncType], function_names? : Array[String], name_resolver? : ((Int32) -> String?)?, callable_mask? : ReadOnlyArray[Bool]?, debug_db? : @wasmoon_compiler.JITDebugDB?, resource_budget? : @runtime.ResourceBudget?, entry_cache? : @wasmoon_jit.EntryTrampolineCache) -> Self raise JITModuleLoadError
@@ -131,7 +125,6 @@ pub fn JITModule::set_exception_arena(Self, @ffi.NativeExceptionArena) -> Unit
 pub fn JITModule::set_execution_scope(Self, @runtime.ExecutionScope?) -> Bool
 pub fn JITModule::set_gc_heap(Self, @ffi.GCHeapHandle) -> Unit
 pub fn JITModule::set_hostcall_frame_callback(Self, (@wasmoon_jit.HostcallFrame) -> @wasmoon_jit.NativeHostcallOutcome, on_nova_error? : (@runtime.RuntimeError) -> Bool) -> Unit
-pub fn JITModule::set_memory(Self, @ffi.MemoryDescriptor) -> Unit
 pub fn JITModule::set_memory_pointers(Self, Array[@ffi.MemoryInfo]) -> Unit raise @wasmoon_jit.NativeSetupError
 pub fn JITModule::setup_gc(Self, @bridge.CHeap, Array[@types.SubType], Array[Int32], Array[Int32]) -> Unit raise @wasmoon_jit.GCSetupError
 pub fn JITModule::setup_gc_environment(Self, @bridge.CHeap, @wasmoon_jit.PreparedGCEnvironment) -> Unit raise @wasmoon_jit.GCSetupError
@@ -140,7 +133,6 @@ pub fn JITModule::setup_reference_metadata(Self, Array[@types.SubType], Array[In
 pub fn JITModule::setup_segments(Self, Array[@types.Data], Array[Array[Int64]], data_dropped? : Array[Bool], elem_dropped? : Array[Bool]) -> Unit raise @wasmoon_jit.NativeSetupError
 pub fn JITModule::start_continuation_call(Self, JITFunction, Array[Int64], capture_exceptions? : Bool) -> JITContinuationOutcome raise JITTrap
 pub fn JITModule::teardown_gc(Self) -> Unit
-pub fn JITModule::throw_exception_tag(Self, Int32) -> Unit raise @wasmoon_jit.NativeSetupError
 pub fn JITModule::throw_exception_values(Self, Int32, Array[Int64]) -> Unit raise @wasmoon_jit.NativeSetupError
 pub fn JITModule::throw_store_exception_values(Self, Int32, Array[Int64]) -> Unit raise @wasmoon_jit.NativeSetupError
 

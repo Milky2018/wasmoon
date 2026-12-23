@@ -27,22 +27,17 @@ fn prepare_async_jit_context(
   @core_jit.register_instance_funcrefs_for_jit(jit_module, instance, store)
   jit_module.configure_native_fiber_stack_size(1048576L) |> ignore
   @core_jit.init_jit_memories_from_store(instance, store, jit_module) |> ignore
-  let globals_ptr = @core_jit.init_jit_globals_from_store(
-    instance, store, jit_module,
-  )
+  @core_jit.init_jit_globals_from_store(instance, store, jit_module) |> ignore
   @core_jit.bind_instance_tables(instance, store, jit_module)
   @core_jit.init_bulk_segments(mod_, jit_module, instance, store)
   JITModuleContext(
     jit_module,
-    globals_ptr,
     instance.global_addrs[:].to_owned(),
     instance.table_addrs[:].to_owned(),
     instance.func_addrs[:].to_owned(),
     instance.func_type_indices[:].to_owned(),
     instance.canonical_type_indices[:].to_owned(),
     mod_.types.copy(),
-    mod_.type_rec_groups.copy(),
-    true,
   )
 }
 
