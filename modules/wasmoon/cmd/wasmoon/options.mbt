@@ -32,16 +32,16 @@ fn resolve_options(
     Some(["tiered"]) => Tiered
     _ => raise OptionError("expected --engine tiered, eager, nova or interp")
   }
+  if !(engine is (Eager | Tiered)) && args.flags.get("formbt") is Some(true) {
+    raise OptionError(
+      if command is ("run" | "test") {
+        "--formbt requires --engine tiered or --engine eager"
+      } else {
+        "--formbt requires JIT execution"
+      },
+    )
+  }
   if !(engine is Eager) {
-    if args.flags.get("formbt") is Some(true) {
-      raise OptionError(
-        if command is ("run" | "test") {
-          "--formbt requires --engine eager"
-        } else {
-          "--formbt requires JIT execution"
-        },
-      )
-    }
     if args.values.contains("explore-output") {
       raise OptionError("--explore-output requires --engine eager")
     }

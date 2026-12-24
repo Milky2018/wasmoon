@@ -141,6 +141,67 @@ fn reference_target_leaf(
 }
 
 ///|
+/// Check whether a lazily translated function counts as a guarded `call_ref`
+/// specialization candidate before deciding whether more bodies of the same
+/// signature need to be translated.
+///
+/// # Example
+/// ```mbt check
+/// test {
+///   let leaf = @milkir.FunctionBuilder("leaf")
+///   leaf.add_param(I64) |> ignore
+///   let x = leaf.add_param(I32)
+///   leaf.add_result(I32)
+///   leaf.return_([x])
+///   let leaf_fn = leaf.get_function()
+///   let context = @wasm_milkir.WasmValidationContext::new({
+///     function_contract: fn(i) {
+///       if i == 0 {
+///         Some({ params: [I32], results: [I32], })
+///       } else {
+///         None
+///       }
+///     },
+///     defined_type_contract: fn(_) { None },
+///     table_contract: fn(_) { None },
+///     tag_contract: fn(_) { None },
+///     memory_exists: fn(_) { false },
+///     data_segment_exists: fn(_) { false },
+///     element_segment_type: fn(_) { None },
+///   })
+///   inspect(
+///     @optimize.is_guarded_reference_candidate(
+///       0,
+///       leaf_fn,
+///       Map([(0, leaf_fn)]),
+///       context,
+///     ),
+///     content="true",
+///   )
+/// }
+/// ```
+pub fn is_guarded_reference_candidate(
+  index : Int32,
+  callee : @milkir.Function,
+  callees : Map[Int32, @milkir.Function],
+  context : @wasm_milkir.WasmValidationContext,
+  expand_adapters~ : Bool = false,
+) -> Bool {
+  guard context.admits_function_body(index, callee) else { return false }
+  (reference_target_leaf(
+    callee,
+    polling=true,
+    expand_adapters~,
+    callees,
+    context,
+    false,
+  ) catch {
+    _ => None
+  })
+  is Some(_)
+}
+
+///|
 /// A unique small scalar implementation can be guarded by function identity.
 /// The checked comparison still resolves the original executable target. Misses
 /// retain call_ref. Field reads and polls execute on hits in callee order.

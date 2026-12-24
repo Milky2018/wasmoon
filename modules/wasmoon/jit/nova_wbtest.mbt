@@ -3,6 +3,7 @@ fn lazy_module(
   source : String,
   budget~ : Int32? = None,
   enable_cancellation~ : Bool = false,
+  formbt~ : Bool = false,
   resource_budget~ : @runtime.ResourceBudget? = None,
   caches? : @wasmoon_jit.TieredCaches,
 ) -> JITModule raise Error {
@@ -13,6 +14,7 @@ fn lazy_module(
     @compiler.host_native_target(),
     source_module=caches.map(_ => @encoder.encode_bytes(mod_)),
     enable_cancellation~,
+    formbt~,
   )
   let signatures = FixedArray::makei(mod_.funcs.length(), i => {
     mod_.validated_func_type_at(mod_.funcs[i])
@@ -828,4 +830,86 @@ test "late try tables and allocations keep earlier loops on ordinary promotion" 
     assert_eq(jm.call_with_context(f, [10L]), [42L])
     assert_eq(jm.nova_counts(), (1, 1))
   }
+}
+
+///|
+async test "Tiered cache isolates formbt promotions and preserves void-leaf trap origins" {
+  let dir = @fs.tmpdir(prefix="wasmoon-nova-formbt-")
+  defer @fs.remove(dir, recursive=true)
+  let source =
+    #|(module
+    #|  (type $fn (func (param i32) (result i32)))
+    #|  (elem declare func $adapter)
+    #|  (func $inner (param i32) (result i32)
+    #|    i32.const 42 local.get 0 i32.div_s)
+    #|  (func $adapter (type $fn) (param i32) (result i32)
+    #|    local.get 0 call $inner)
+    #|  (func (param i32) (result i32)
+    #|    local.get 0 ref.func $adapter call_ref $fn))
+  let untuned_group = @wasmoon_jit.TieredCaches::new(dir)
+  let untuned = lazy_module(source, budget=Some(1), caches=untuned_group)
+  defer untuned.close()
+  let untuned_fn = untuned.get_func(2).unwrap()
+  let untuned_first = untuned.call_with_context(untuned_fn, [1L])
+  let untuned_second = untuned.call_with_context(untuned_fn, [1L])
+  // Untuned promotion does not expand direct-call reference adapters, so $adapter promotes too.
+  debug_inspect(
+    (untuned_first, untuned_second, untuned.nova_counts()),
+    content="([42], [42], (3, 2))",
+  )
+  for cache in untuned_group.values() {
+    inspect(cache.flush() is Some(Ok(_)), content="true")
+  }
+
+  let tuned_group = @wasmoon_jit.TieredCaches::new(dir)
+  let tuned_cold = lazy_module(
+    source,
+    budget=Some(1),
+    formbt=true,
+    caches=tuned_group,
+  )
+  defer tuned_cold.close()
+  let tuned_fn = tuned_cold.get_func(2).unwrap()
+  // Untuned .cwasm.tiered cache must not satisfy a formbt=true run.
+  let cold_first = tuned_cold.call_with_context(tuned_fn, [1L])
+  let cold_cached_before = tuned_cold.nova.unwrap().stats.cached
+  let cold_second = tuned_cold.call_with_context(tuned_fn, [1L])
+  // Tuned promotion guards and inlines both $adapter and $inner into the caller.
+  debug_inspect(
+    (
+      cold_first,
+      cold_cached_before,
+      cold_second,
+      tuned_cold.nova_counts(),
+      tuned_cold.nova.unwrap().images.last().unwrap().imports().is_empty(),
+    ),
+    content="([42], 0, [42], (3, 1), true)",
+  )
+  for cache in tuned_group.values() {
+    inspect(cache.flush() is Some(Ok(_)), content="true")
+  }
+
+  let tuned_warm = lazy_module(
+    source,
+    budget=Some(1),
+    formbt=true,
+    caches=@wasmoon_jit.TieredCaches::new(dir),
+  )
+  defer tuned_warm.close()
+  let warm_fn = tuned_warm.get_func(2).unwrap()
+  let warm_ok = tuned_warm.call_with_context(warm_fn, [1L])
+  // Only the caller is loaded from the tuned cache because $adapter and $inner were inlined.
+  debug_inspect(
+    (warm_ok, tuned_warm.nova.unwrap().stats.cached, tuned_warm.nova_counts()),
+    content="([42], 1, (0, 0))",
+  )
+  try tuned_warm.call_with_context(warm_fn, [0L]) catch {
+    err => inspect(err is JITTrap(IntegerDivisionByZero, _), content="true")
+  } noraise {
+    _ => fail("expected division-by-zero trap")
+  }
+  debug_inspect(
+    tuned_warm.get_last_trap_report().unwrap().wasm_func_idx,
+    content="Some(0)",
+  )
 }

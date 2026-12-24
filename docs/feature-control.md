@@ -17,7 +17,7 @@ additional Wasmoon-specific keys.
 wasmoon run --engine eager -D debug-info,logging --invoke add --arg 5 --arg 3 examples/add.wat
 wasmoon run -S cli=n -W gc=n,simd=n app.wasm
 wasmoon run -S cli=n -W all-proposals=n app.wasm
-wasmoon run --engine eager --formbt app.wasm
+wasmoon run --formbt app.wasm
 wasmoon run -S cli=y,inherit-stdin=n --dir-ro ./data::/data app.wasm
 wasmoon test -W bulk-memory=n suite.wast
 wasmoon explore -W gc=n --enable-cancellation --stage milkir app.wasm
@@ -88,7 +88,7 @@ remaining arguments unchanged, including `-W` and `-D`.
 | `--dir`, `--dir-ro`, `--env` in Core `run` | none | Require `cli=y`. |
 | `-D debug-info`, `dump-on-trap` | n | Enabling either requires `--engine eager`. Other engines reject these settings with exit code 2. |
 | `-D logging` | n | Independent of DWARF. On `component` it requires `--run --http`. |
-| `--formbt` | off | Enables MoonBit-specific JIT optimizations (closure/adapter specialization, unused GC struct elision, balanced RC and adjacent memory folds). Requires `--engine eager` for Core `run` and `test`. |
+| `--formbt` | off | Enables MoonBit-specific JIT optimizations (closure/adapter specialization, unused GC struct elision, balanced RC and adjacent memory folds). Supported by `--engine tiered` and `--engine eager` for Core `run` and `test`; combining it with `--engine interp` or `--engine nova` exits with 2. |
 | `--enable-cancellation` | off | Models cancellation safepoints in `explore`. Execution retains required checks. |
 
 ### Reading a diagnostic

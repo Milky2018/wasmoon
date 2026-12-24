@@ -364,3 +364,70 @@ test "reference inlining guards one exact scalar target and retains the indirect
     @wasm_milkir.verify_function_with_context(function, context)
   }
 }
+
+///|
+test "is_guarded_reference_candidate distinguishes direct leaves and one-hop adapters" {
+  let inner = @milkir.FunctionBuilder("inner")
+  inner.add_param(I64) |> ignore
+  let inner_arg = inner.add_param(I32)
+  inner.add_result(I32)
+  inner.return_([inner_arg])
+  let inner_fn = inner.get_function()
+
+  let adapter = @milkir.FunctionBuilder("adapter")
+  adapter.add_param(I64) |> ignore
+  let adapter_arg = adapter.add_param(I32)
+  adapter.add_result(I32)
+  let forwarded = adapter.emit_inst(
+    I32,
+    Ext(@wasm_milkir.encode(WasmCall(0)), Signature([I32], [I32])),
+    [adapter_arg],
+  )
+  adapter.return_([forwarded])
+  let adapter_fn = adapter.get_function()
+
+  let context = @wasm_milkir.WasmValidationContext::new({
+    function_contract: fn(index) {
+      if index == 0 || index == 1 {
+        Some({ params: [I32], results: [I32], })
+      } else {
+        None
+      }
+    },
+    defined_type_contract: fn(_) { None },
+    table_contract: fn(_) { None },
+    tag_contract: fn(_) { None },
+    memory_exists: fn(_) { false },
+    data_segment_exists: fn(_) { false },
+    element_segment_type: fn(_) { None },
+  })
+  let both = Map([(0, inner_fn), (1, adapter_fn)])
+  debug_inspect(
+    (
+      @optimize.is_guarded_reference_candidate(0, inner_fn, both, context),
+      @optimize.is_guarded_reference_candidate(2, inner_fn, both, context),
+      @optimize.is_guarded_reference_candidate(
+        1,
+        adapter_fn,
+        both,
+        context,
+        expand_adapters=false,
+      ),
+      @optimize.is_guarded_reference_candidate(
+        1,
+        adapter_fn,
+        Map([(1, adapter_fn)]),
+        context,
+        expand_adapters=true,
+      ),
+      @optimize.is_guarded_reference_candidate(
+        1,
+        adapter_fn,
+        both,
+        context,
+        expand_adapters=true,
+      ),
+    ),
+    content="(true, false, false, false, true)",
+  )
+}

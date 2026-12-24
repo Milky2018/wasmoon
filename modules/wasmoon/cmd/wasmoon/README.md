@@ -36,7 +36,7 @@ Arguments:
 
 Options:
   -h, --help                         Show help information.
-  --formbt                           Tune code generation for MoonBit Wasm (requires --engine eager)
+  --formbt                           Tune JIT code generation for MoonBit Wasm
   --apply-priority                   Request higher scheduling priority for this run (best effort)
   -W, --wasm <wasm>                  Core Wasm features (-W help)
   -D, --debug <debug>                Debug options (-D help)
@@ -124,7 +124,7 @@ Arguments:
 
 Options:
   -h, --help                         Show help information.
-  --formbt                           Tune code generation for MoonBit Wasm (requires --engine eager)
+  --formbt                           Tune JIT code generation for MoonBit Wasm
   --apply-priority                   Request higher scheduling priority for this run (best effort)
   -W, --wasm <wasm>                  Core Wasm features (-W help)
   -D, --debug <debug>                Debug options (-D help)
@@ -585,7 +585,7 @@ Arguments:
 
 Options:
   -h, --help                         Show help information.
-  --formbt                           Tune code generation for MoonBit Wasm (requires --engine eager)
+  --formbt                           Tune JIT code generation for MoonBit Wasm
   --apply-priority                   Request higher scheduling priority for this run (best effort)
   -W, --wasm <wasm>                  Core Wasm features (-W help)
   -D, --debug <debug>                Debug options (-D help)
@@ -616,7 +616,7 @@ Arguments:
 
 Options:
   -h, --help                         Show help information.
-  --formbt                           Tune code generation for MoonBit Wasm (requires --engine eager)
+  --formbt                           Tune JIT code generation for MoonBit Wasm
   --apply-priority                   Request higher scheduling priority for this run (best effort)
   -W, --wasm <wasm>                  Core Wasm features (-W help)
   -D, --debug <debug>                Debug options (-D help)

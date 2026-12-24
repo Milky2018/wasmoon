@@ -6,6 +6,7 @@ struct NovaCompiler {
   imports : Array[@artifact.ImportIdentity]
   manifest : @artifact.CompatibilityManifest
   has_source : Bool
+  formbt : Bool
   sources : Array[Array[@types.InstructionSource]]
   osr : Map[(Int32, Int32), @types.FuncType]
   mut frontend : (
@@ -23,6 +24,7 @@ pub fn NovaCompiler::prepare(
   instruction_sources~ : Array[Array[@types.InstructionSource]] = [],
   enable_cancellation~ : Bool = false,
   nan_canonicalization~ : Bool = false,
+  formbt~ : Bool = false,
 ) -> NovaCompiler raise JITCompileError {
   let mod_ = validated.snapshot()
   let imports = []
@@ -73,10 +75,11 @@ pub fn NovaCompiler::prepare(
   )
   // WAT and rewritten modules have no source binary to hash.
   let source = source_module.unwrap_or(b"")
+  let features = nova_semantic_feature_bytes(formbt~)
   let manifest = build_artifact_manifest(
     target,
     os,
-    module_identity=artifact_module_identity("nova", source, b""),
+    module_identity=artifact_module_identity("nova", source, features),
     context_shape=shape,
     policy=jit_artifact_policy(enable_cancellation, nan_canonicalization~),
   )
@@ -85,6 +88,7 @@ pub fn NovaCompiler::prepare(
     imports,
     manifest,
     has_source: source_module is Some(_),
+    formbt,
     sources: instruction_sources,
     frontend: None,
     osr: {},
@@ -170,7 +174,7 @@ pub fn NovaCompiler::compile_entry(
       manifest,
       actual_memory_max: None,
       subtype_reason: Some("tiered"),
-      formbt: false,
+      formbt: self.formbt,
       closed_table: false,
       // The continuation has a private signature. Even when the ordinary
       // body is final, recursion must use the instance's normal call slot.
