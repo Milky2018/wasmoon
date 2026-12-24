@@ -36,11 +36,11 @@ pub fn build_explicit_jit_function_names(@types.Module) -> Map[Int32, String]
 
 pub fn build_host_artifact_manifest(module_identity~ : @artifact.ModuleIdentity, policy~ : @artifact.CompilationPolicy, required_cpu_features? : Array[@artifact.CpuFeature], context_shape? : @layout.ContextShape) -> @artifact.CompatibilityManifest raise JitPipelineError
 
-pub fn build_jit_artifact_manifest(@types.Module, source_module? : Bytes?, instance_rewritten? : Bool, rewritten_binary? : Bytes?, actual_memory_max? : Int32?, local_compile_mask? : Array[Bool]?, force_subtype_indirect_check? : Bool?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool, closed_table? : Bool, target? : NativeTarget?, identity_namespace? : String) -> @artifact.CompatibilityManifest raise JitPipelineError
+pub fn build_jit_artifact_manifest(@types.Module, source_module? : Bytes?, instance_rewritten? : Bool, rewritten_binary? : Bytes?, actual_memory_max? : Int32?, local_compile_mask? : Array[Bool]?, compile_roots? : Array[Int32]?, force_subtype_indirect_check? : Bool?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool, closed_table? : Bool, target? : NativeTarget?, identity_namespace? : String) -> @artifact.CompatibilityManifest raise JitPipelineError
 
 pub fn build_jit_function_names(@types.Module) -> Array[String]
 
-pub fn build_jit_lookup_manifest_from_declarations(@types.Module, Bytes, actual_memory_max? : Int32?, local_compile_mask? : Array[Bool]?, force_subtype_indirect_check? : Bool?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool, closed_table? : Bool, identity_namespace? : String) -> @artifact.CompatibilityManifest raise JitPipelineError
+pub fn build_jit_lookup_manifest_from_declarations(@types.Module, Bytes, actual_memory_max? : Int32?, local_compile_mask? : Array[Bool]?, compile_roots? : Array[Int32]?, force_subtype_indirect_check? : Bool?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool, closed_table? : Bool, identity_namespace? : String) -> @artifact.CompatibilityManifest raise JitPipelineError
 
 pub fn codegen_revision(Bytes) -> String
 
@@ -55,6 +55,8 @@ pub fn compile_wasm_body_artifact_function(@milkir.Function, @wasm_milkir.WasmVa
 pub fn compile_wasm_body_diagnostics_for_target(@milkir.Function, @wasm_milkir.WasmValidationContext, NativeTarget, context_shape? : @layout.ContextShape, function_index? : Int32) -> JitPipelineDiagnostics raise JitPipelineError
 
 pub fn context_shape(@types.Module) -> @layout.ContextShape
+
+pub fn export_compile_roots(@types.Module) -> Array[Int32]
 
 pub fn find_exported_func_idx(@types.Module, String) -> Int32?
 
@@ -139,7 +141,7 @@ pub struct CompilationPlan {
   // private fields
 }
 pub fn CompilationPlan::compile(Self, preparation_us~ : Int64, progress_start? : @perf.Instant, scalar_cache? : ScalarCache?, debug~ : Bool, dump_on_trap~ : Bool, instruction_sources~ : Array[Array[@types.InstructionSource]], on_progress? : (CompileProgress) -> Unit?, check_cancel? : () -> Bool, on_debug~ : ((String) -> Unit)?, diagnostics? : JitDiagnosticsObserver?) -> (@artifact.Artifact, JITDebugDB?) raise JITCompileError
-pub fn CompilationPlan::prepare(@validator.ValidatedModule, source_module? : Bytes?, instance_rewritten? : Bool, rewritten_binary? : Bytes?, actual_memory_max? : Int32?, local_compile_mask? : Array[Bool]?, force_subtype_indirect_check? : Bool?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool, closed_table? : Bool, target? : NativeTarget?, identity_namespace? : String) -> Self raise JitPipelineError
+pub fn CompilationPlan::prepare(@validator.ValidatedModule, source_module? : Bytes?, instance_rewritten? : Bool, rewritten_binary? : Bytes?, actual_memory_max? : Int32?, local_compile_mask? : Array[Bool]?, compile_roots? : Array[Int32]?, force_subtype_indirect_check? : Bool?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool, closed_table? : Bool, target? : NativeTarget?, identity_namespace? : String) -> Self raise JitPipelineError
 pub fn CompilationPlan::scalar_cache_keys(Self, Array[Array[@types.InstructionSource]]) -> Array[(Int32, Int64, @artifact.ModuleIdentity)]
 
 pub struct CompileProgress {

@@ -12,38 +12,17 @@ async fn read_core_input(path : String) -> @explorer.Input raise CliError {
 
 ///|
 /// Load a module from file path (supports both .wasm and .wat)
-/// Returns parsed module and optional original wasm bytes for binary inputs.
-async fn load_module_with_binary_from_path(
-  path : String,
-  collect_sources~ : Bool = false,
-) -> (@types.Module, Bytes?, Array[Array[@types.InstructionSource]]) raise CliError {
+async fn load_module_from_path(path : String) -> @types.Module raise CliError {
   match read_core_input(path) {
-    Wat(content) => {
-      let mod_ = @core_wat.parse(content) catch {
+    Wat(content) =>
+      @core_wat.parse(content) catch {
         e => raise ParseWatError(e.to_string())
       }
-      (mod_, None, [])
-    }
-    Wasm(bytes) => {
-      let (mod_, sources) = try {
-        if collect_sources {
-          @parser.parse_module_with_sources(bytes)
-        } else {
-          (@parser.parse_module(bytes), [])
-        }
-      } catch {
+    Wasm(bytes) =>
+      @parser.parse_module(bytes) catch {
         e => raise ParseModuleError(e.to_string())
       }
-      (mod_, Some(bytes), sources)
-    }
   }
-}
-
-///|
-/// Load a module from file path (supports both .wasm and .wat)
-async fn load_module_from_path(path : String) -> @types.Module raise CliError {
-  let (mod_, _, _) = load_module_with_binary_from_path(path)
-  mod_
 }
 
 ///|

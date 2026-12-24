@@ -503,16 +503,16 @@ test "CLI JIT table binding preserves authoritative GC and function entries" {
 ///|
 test "JIT names prefer function metadata then exports then indices" {
   let module_ = @types.Module::simple([], [], [Nop], "exported")
-  assert_eq(build_jit_function_names(module_), ["exported"])
+  assert_eq(@compiler.build_jit_function_names(module_), ["exported"])
   module_.func_names.set(0, "叶😀")
-  assert_eq(build_jit_function_names(module_), ["叶😀"])
+  assert_eq(@compiler.build_jit_function_names(module_), ["叶😀"])
   module_.func_names.set(0, "")
-  assert_eq(build_jit_function_names(module_), ["exported"])
+  assert_eq(@compiler.build_jit_function_names(module_), ["exported"])
   let unnamed = @core_wat.parse("(module (func (export \"\")))")
-  assert_eq(build_jit_function_names(unnamed), ["func_0"])
+  assert_eq(@compiler.build_jit_function_names(unnamed), ["func_0"])
   module_.func_names.clear()
   module_.exports.clear()
-  assert_eq(build_jit_function_names(module_), ["func_0"])
+  assert_eq(@compiler.build_jit_function_names(module_), ["func_0"])
 }
 
 ///|
@@ -1347,4 +1347,228 @@ test "check_jit_import_support advances function import index past non-func and 
     check_jit_import_support(mod_, reverse_instance, one_func_store),
     content="false",
   )
+}
+
+///|
+async test "CLI warm skeleton load skips Section-10 decoding, isolates compile_roots and formbt, and shares Eager/Tiered cache" {
+  let root = @fs.tmpdir(prefix="wasmoon-cli-skeleton-cache-")
+  defer (@fs.remove(root, recursive=true) catch { _ => () })
+  let cache_dir = root + "/cache"
+  let wasm_path = root + "/app.wasm"
+  let mod_ = @core_wat.parse(
+    (
+      #|(module
+      #|  (memory 1 4)
+      #|  (table 1 funcref)
+      #|  (func $helper (param i32) (result i32)
+      #|    local.get 0
+      #|    i32.const 10
+      #|    i32.add)
+      #|  (func (export "fast_path") (param i32) (result i32)
+      #|    local.get 0
+      #|    call $helper)
+      #|  (func (export "alt_path") (param i32) (result i32)
+      #|    local.get 0
+      #|    i32.const 99
+      #|    i32.add))
+    ),
+  )
+  mod_.func_names.set(0, "helper_debug_name")
+  let bytes = @encoder.encode_bytes(mod_)
+  @fs.write_binary(wasm_path, bytes)
+  let features = @validator.WasmFeatures()
+
+  // 1. Cold load misses `.cwasm` and falls back to full Section-10 decoding.
+  let cold = load_run_module_input(
+    wasm_path,
+    preload=false,
+    func_name="fast_path",
+    closed_store=true,
+    engine=Eager,
+    features~,
+    nan_canonicalization=false,
+    formbt=false,
+    dump_on_trap=false,
+    explore_output=None,
+    debug=false,
+    run_metrics=None,
+    cache_dir_override=Some(cache_dir),
+  )
+  inspect(cold.cached_loaded is None, content="true")
+  inspect(cold.cache_probed, content="true")
+  inspect(cold.module_.codes.length(), content="3")
+
+  // Populate the `.cwasm` cache entry for `fast_path` (only 2 of 3 functions reachable).
+  inspect(@wasmoon_jit.ensure_jit_cache_dir(cache_dir), content="true")
+  let entry_fast = find_exported_func_idx(cold.module_, "fast_path").unwrap()
+  let compiled = @wasmoon_jit.load_or_compile_validated_jit(
+    cold.validated,
+    source_module=Some(bytes),
+    instruction_sources=cold.sources,
+    cache_dir=Some(cache_dir),
+    actual_memory_max=Some(4),
+    compile_roots=Some([entry_fast]),
+    closed_table=use_closed_table(cold.module_, closed_store=true),
+    skip_lookup=true,
+  )
+  inspect(compiled.cache_hit, content="false")
+  inspect(compiled.write_result is Some(Ok(_)), content="true")
+  inspect(compiled.loaded.verified().metadata.functions.length(), content="2")
+
+  // 2. Warm Eager load hits the skeleton cache without decoding Section-10 bodies.
+  let warm = load_run_module_input(
+    wasm_path,
+    preload=false,
+    func_name="fast_path",
+    closed_store=true,
+    engine=Eager,
+    features~,
+    nan_canonicalization=false,
+    formbt=false,
+    dump_on_trap=false,
+    explore_output=None,
+    debug=false,
+    run_metrics=None,
+    cache_dir_override=Some(cache_dir),
+  )
+  inspect(warm.cached_loaded is Some(_), content="true")
+  inspect(warm.module_.codes.length(), content="0")
+  inspect(warm.validated.declaration_snapshot().codes.length(), content="0")
+  inspect(warm.sources.length(), content="0")
+  inspect(warm.validated.jit_function_name(0), content="helper_debug_name")
+  inspect(warm.validated.jit_function_name(entry_fast), content="fast_path")
+
+  // Execute the warm-loaded artifact end-to-end against a fresh Store.
+  let store = @runtime.Store()
+  defer store.close()
+  let instance = @executor.instantiate_validated_module_with_imports_unstarted(
+    store,
+    warm.validated,
+    Imports(store),
+  )
+  let ctx = bind_native_module_context(
+    warm.module_,
+    instance,
+    store,
+    warm.cached_loaded.unwrap(),
+    validated=Some(warm.validated),
+  ).unwrap()
+  defer ctx.close()
+  inspect(
+    ctx.call_core_func(store, instance, entry_fast, [I32(32)]) == [I32(42)],
+    content="true",
+  )
+
+  // 3. Different `--invoke` root (`alt_path`) must miss the `fast_path` partial artifact.
+  let alt_miss = load_run_module_input(
+    wasm_path,
+    preload=false,
+    func_name="alt_path",
+    closed_store=true,
+    engine=Eager,
+    features~,
+    nan_canonicalization=false,
+    formbt=false,
+    dump_on_trap=false,
+    explore_output=None,
+    debug=false,
+    run_metrics=None,
+    cache_dir_override=Some(cache_dir),
+  )
+  inspect(alt_miss.cached_loaded is None, content="true")
+  inspect(alt_miss.module_.codes.length(), content="3")
+
+  // 4. `--formbt` must isolate its own `.cwasm` entry and hit skeleton fast path once populated.
+  let formbt_miss = load_run_module_input(
+    wasm_path,
+    preload=false,
+    func_name="fast_path",
+    closed_store=true,
+    engine=Eager,
+    features~,
+    nan_canonicalization=false,
+    formbt=true,
+    dump_on_trap=false,
+    explore_output=None,
+    debug=false,
+    run_metrics=None,
+    cache_dir_override=Some(cache_dir),
+  )
+  inspect(formbt_miss.cached_loaded is None, content="true")
+  let compiled_formbt = @wasmoon_jit.load_or_compile_validated_jit(
+    formbt_miss.validated,
+    source_module=Some(bytes),
+    instruction_sources=formbt_miss.sources,
+    cache_dir=Some(cache_dir),
+    actual_memory_max=Some(4),
+    compile_roots=Some([entry_fast]),
+    formbt=true,
+    closed_table=use_closed_table(formbt_miss.module_, closed_store=true),
+    skip_lookup=true,
+  )
+  inspect(compiled_formbt.write_result is Some(Ok(_)), content="true")
+  let formbt_warm = load_run_module_input(
+    wasm_path,
+    preload=false,
+    func_name="fast_path",
+    closed_store=true,
+    engine=Eager,
+    features~,
+    nan_canonicalization=false,
+    formbt=true,
+    dump_on_trap=false,
+    explore_output=None,
+    debug=false,
+    run_metrics=None,
+    cache_dir_override=Some(cache_dir),
+  )
+  inspect(formbt_warm.cached_loaded is Some(_), content="true")
+  inspect(formbt_warm.module_.codes.length(), content="0")
+
+  // 5. `--engine tiered` reuses the prewarmed complete `.cwasm` image without decoding Section 10.
+  let tiered_warm = load_run_module_input(
+    wasm_path,
+    preload=false,
+    func_name="fast_path",
+    closed_store=true,
+    engine=Tiered,
+    features~,
+    nan_canonicalization=false,
+    formbt=false,
+    dump_on_trap=false,
+    explore_output=None,
+    debug=false,
+    run_metrics=None,
+    cache_dir_override=Some(cache_dir),
+  )
+  inspect(tiered_warm.cached_loaded is Some(_), content="true")
+  inspect(tiered_warm.module_.codes.length(), content="0")
+
+  // 6. Invalid Section-10 body still fails cold validation cleanly.
+  let bad_path = root + "/bad_body.wasm"
+  let bad_body_bytes = b"\x00asm\x01\x00\x00\x00\x01\x05\x01\x60\x00\x01\x7f\x03\x02\x01\x00\x07\x07\x01\x03bad\x00\x00\x0a\x06\x01\x04\x00\x42\x07\x0b"
+  @fs.write_binary(bad_path, bad_body_bytes)
+  let bad_rejected = try {
+    load_run_module_input(
+      bad_path,
+      preload=false,
+      func_name="bad",
+      closed_store=true,
+      engine=Eager,
+      features~,
+      nan_canonicalization=false,
+      formbt=false,
+      dump_on_trap=false,
+      explore_output=None,
+      debug=false,
+      run_metrics=None,
+      cache_dir_override=Some(cache_dir),
+    )
+    |> ignore
+    false
+  } catch {
+    ValidateFailed(_) => true
+    _ => false
+  }
+  inspect(bad_rejected, content="true")
 }

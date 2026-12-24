@@ -266,3 +266,47 @@ $ moonx Milky2018/wasmoon/cmd/wasmoon run testdata/wrong-type.wat --invoke go --
 Error: loading main module: parse wat file error: at 3:32: type 0 is not a function type
 [1]
 ```
+
+## Warm binary `.cwasm` cache reuse across Eager, `--formbt`, and Tiered
+
+```mooncram Milky2018/wasmoon
+$ WASMOON_JIT_CACHE_DIR=tmp moonx Milky2018/wasmoon/cmd/wasmoon run --engine eager -S cli=n ../wasmoon-tools/testdata/add.wasm --invoke add --arg 19 --arg 23
+42
+
+$ WASMOON_JIT_CACHE_DIR=tmp moonx Milky2018/wasmoon/cmd/wasmoon run --engine eager -D logging -S cli=n ../wasmoon-tools/testdata/add.wasm --invoke add --arg 19 --arg 23
+@STDOUT
+42
+@STDERR
+[DEBUG] Loading module: ../wasmoon-tools/testdata/add.wasm
+[DEBUG] Engine: eager
+\[DEBUG\] JIT: cache hit tmp/v[0-9]+-[0-9a-f]+\.cwasm (regex)
+[DEBUG] Module loaded: 1 functions, 0 imports (skeleton cache hit)
+[DEBUG] Module instantiated successfully
+[DEBUG] Calling function: add
+
+$ WASMOON_JIT_CACHE_DIR=tmp moonx Milky2018/wasmoon/cmd/wasmoon run --engine tiered -D logging -S cli=n ../wasmoon-tools/testdata/add.wasm --invoke add --arg 19 --arg 23
+@STDOUT
+42
+@STDERR
+[DEBUG] Loading module: ../wasmoon-tools/testdata/add.wasm
+[DEBUG] Engine: tiered
+\[DEBUG\] JIT: cache hit tmp/v[0-9]+-[0-9a-f]+\.cwasm (regex)
+[DEBUG] Module loaded: 1 functions, 0 imports (skeleton cache hit)
+[DEBUG] JIT: cache hit (tiered)
+[DEBUG] Module instantiated successfully
+[DEBUG] Calling function: add
+
+$ WASMOON_JIT_CACHE_DIR=tmp moonx Milky2018/wasmoon/cmd/wasmoon run --engine eager --formbt -S cli=n ../wasmoon-tools/testdata/add.wasm --invoke add --arg 19 --arg 23
+42
+
+$ WASMOON_JIT_CACHE_DIR=tmp moonx Milky2018/wasmoon/cmd/wasmoon run --engine eager --formbt -D logging -S cli=n ../wasmoon-tools/testdata/add.wasm --invoke add --arg 19 --arg 23
+@STDOUT
+42
+@STDERR
+[DEBUG] Loading module: ../wasmoon-tools/testdata/add.wasm
+[DEBUG] Engine: eager
+\[DEBUG\] JIT: cache hit tmp/v[0-9]+-[0-9a-f]+\.cwasm (regex)
+[DEBUG] Module loaded: 1 functions, 0 imports (skeleton cache hit)
+[DEBUG] Module instantiated successfully
+[DEBUG] Calling function: add
+```

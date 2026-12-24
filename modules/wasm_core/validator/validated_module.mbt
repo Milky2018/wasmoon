@@ -461,6 +461,9 @@ pub fn ValidatedModule::from_trusted_cache_skeleton(
   features.check_required_bits(required_feature_bits)
   let module_ = { ..skeleton.declarations(), codes: [], func_names: Map([]), }
   let validation_ctx = validate_declarations_and_context(module_, features)
+  let canonical = ReadOnlyArray::from_array(
+    validation_ctx.subtyping_ctx.canonical1.to_owned(),
+  )
   let count = module_.funcs.length()
   let lazy_bodies : LazyValidatedBodies = {
     validation_ctx,
@@ -473,6 +476,7 @@ pub fn ValidatedModule::from_trusted_cache_skeleton(
     module_,
     features,
     required_feature_bits~,
+    canonical~,
     compilation_summary~,
     uses_continuation_gc_storage_hint=uses_continuation_gc_storage,
     lazy_bodies=Some(lazy_bodies),

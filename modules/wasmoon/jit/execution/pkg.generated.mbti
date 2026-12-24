@@ -29,6 +29,8 @@ pub fn decode_jit_entry_results(Array[Int64], ArrayView[@types.ValueType], @runt
 
 pub fn encode_jit_entry_args(Array[@types.Value], Int32, @runtime.Store, @jit.JITModule, @runtime.ModuleInstance) -> Array[Int64] raise JITCoreCallError
 
+pub fn has_aliased_mutable_globals_or_tags(@types.Module, @runtime.ModuleInstance) -> Bool
+
 pub fn init_bulk_segments(@types.Module, @jit.JITModule, @runtime.ModuleInstance, @runtime.Store) -> Unit raise @runtime.RuntimeError
 
 pub fn init_jit_globals_from_store(@runtime.ModuleInstance, @runtime.Store, @jit.JITModule) -> Int64 raise @runtime.RuntimeError

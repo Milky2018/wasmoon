@@ -176,6 +176,7 @@ fn jit_semantic_feature_bytes(
   actual_memory_max : Int32?,
   use_subtype_indirect_check : Bool,
   local_compile_mask : Array[Bool]?,
+  compile_roots~ : Array[Int32]? = None,
   formbt~ : Bool = false,
   closed_table~ : Bool = false,
 ) -> Bytes {
@@ -196,7 +197,17 @@ fn jit_semantic_feature_bytes(
         bytes.push(if enabled { 1 } else { 0 })
       }
     }
-    None => bytes.push(0)
+    None =>
+      match compile_roots {
+        Some(roots) => {
+          bytes.push(2)
+          append_i64_identity_bytes(bytes, roots.length().to_int64())
+          for root in roots {
+            append_i64_identity_bytes(bytes, root.to_int64())
+          }
+        }
+        None => bytes.push(0)
+      }
   }
   if formbt {
     bytes.push(5)
@@ -245,6 +256,7 @@ pub fn build_jit_artifact_manifest(
   rewritten_binary~ : Bytes? = None,
   actual_memory_max~ : Int32? = None,
   local_compile_mask~ : Array[Bool]? = None,
+  compile_roots~ : Array[Int32]? = None,
   force_subtype_indirect_check~ : Bool? = None,
   enable_cancellation~ : Bool = false,
   nan_canonicalization~ : Bool = false,
@@ -260,6 +272,7 @@ pub fn build_jit_artifact_manifest(
     rewritten_binary~,
     actual_memory_max~,
     local_compile_mask~,
+    compile_roots~,
     force_subtype_indirect_check~,
     enable_cancellation~,
     nan_canonicalization~,
@@ -278,6 +291,7 @@ pub fn build_jit_lookup_manifest_from_declarations(
   source_module : Bytes,
   actual_memory_max~ : Int32? = None,
   local_compile_mask~ : Array[Bool]? = None,
+  compile_roots~ : Array[Int32]? = None,
   force_subtype_indirect_check~ : Bool? = None,
   enable_cancellation~ : Bool = false,
   nan_canonicalization~ : Bool = false,
@@ -300,10 +314,15 @@ pub fn build_jit_lookup_manifest_from_declarations(
   } else {
     None
   }
+  let canonical_roots = match (effective_compile_mask, compile_roots) {
+    (None, Some(roots)) => Some(canonicalize_compile_roots(roots[:]))
+    _ => None
+  }
   let features = jit_semantic_feature_bytes(
     actual_memory_max,
     subtype_reason is Some(_),
     effective_compile_mask,
+    compile_roots=canonical_roots,
     formbt~,
     closed_table~,
   )
@@ -356,6 +375,7 @@ pub fn CompilationPlan::prepare(
   rewritten_binary~ : Bytes? = None,
   actual_memory_max~ : Int32? = None,
   local_compile_mask~ : Array[Bool]? = None,
+  compile_roots~ : Array[Int32]? = None,
   force_subtype_indirect_check~ : Bool? = None,
   enable_cancellation~ : Bool = false,
   nan_canonicalization~ : Bool = false,
@@ -371,6 +391,7 @@ pub fn CompilationPlan::prepare(
     rewritten_binary~,
     actual_memory_max~,
     local_compile_mask~,
+    compile_roots~,
     force_subtype_indirect_check~,
     enable_cancellation~,
     nan_canonicalization~,
@@ -397,6 +418,7 @@ fn plan_jit_compilation(
   rewritten_binary~ : Bytes? = None,
   actual_memory_max~ : Int32? = None,
   local_compile_mask~ : Array[Bool]? = None,
+  compile_roots~ : Array[Int32]? = None,
   force_subtype_indirect_check~ : Bool? = None,
   enable_cancellation~ : Bool = false,
   nan_canonicalization~ : Bool = false,
@@ -411,19 +433,36 @@ fn plan_jit_compilation(
     None => module_indirect_subtype_check_reason(mod_)
   }
   let source = source_module.unwrap_or_else(fn() { @encoder.encode_bytes(mod_) })
-  let selected = match local_compile_mask {
+  let explicit_selected = match local_compile_mask {
+    Some(mask) if mask.length() == mod_.codes.length() => count_true_mask(mask)
+    _ => 0
+  }
+  let (canonical_roots, candidate_mask) = if explicit_selected > 0 {
+    (None, local_compile_mask)
+  } else if compile_roots is Some(roots) {
+    let canonical = canonicalize_compile_roots(roots[:])
+    (Some(canonical), build_compile_mask(mod_, canonical[:]))
+  } else {
+    (None, None)
+  }
+  let selected = match candidate_mask {
     Some(mask) if mask.length() == mod_.codes.length() => count_true_mask(mask)
     _ => 0
   }
   let effective_compile_mask = if selected > 0 {
-    local_compile_mask.map(m => m.copy())
+    candidate_mask.map(m => m.copy())
   } else {
     None
   }
   let features = jit_semantic_feature_bytes(
     actual_memory_max,
     subtype_reason is Some(_),
-    effective_compile_mask,
+    if canonical_roots is Some(_) {
+      None
+    } else {
+      effective_compile_mask
+    },
+    compile_roots=canonical_roots,
     formbt~,
     closed_table~,
   )
