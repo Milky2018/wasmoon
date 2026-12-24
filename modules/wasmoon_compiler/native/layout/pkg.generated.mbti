@@ -21,6 +21,14 @@ pub const EXTERNREF_TAG : Int64 = 0x4000000000000000
 
 pub const FUNCREF_TAG : Int64 = 0x2000000000000000
 
+pub const GC_HEADER_KIND_OFFSET : Int32 = 0
+
+pub const GC_HEADER_RESERVED_OFFSET : Int32 = 8
+
+pub const GC_HEADER_SIZE : Int32 = 16
+
+pub const GC_KIND_STRUCT_CODE : Int32 = 1
+
 pub const NULL_REF : Int64 = 0
 
 pub fn codegen_layout() -> Bytes

@@ -28,8 +28,7 @@ type Environment
 pub fn Environment::Environment((Int32) -> @native_types.CodeSymbol, (Int32) -> @native_types.EnvironmentField, @native_types.EnvironmentField, (@wasm_milkir.WasmRuntimeHelper) -> @native_types.ExternalSymbol, mutable_callee? : ((Int32) -> Bool)?, indirect_targets? : IndirectTargetLayout?, gc_heap_field? : @native_types.EnvironmentField?, poll_budget_offset? : Int32?, inline_heap? : InlineHeapLayout?, heap_cast_pages? : Int32?, struct_views? : StructViewLayout?, array_views? : ArrayViewLayout?, global_cell_field? : ((Int32) -> @native_types.EnvironmentField)?) -> Self
 
 pub(all) struct IndirectTargetLayout {
-  table_base : Int32
-  table_size : Int32
+  table0 : (Int32, Int32)?
   local_types : Int32
   local_count : Int32
   registry : Int32
@@ -71,6 +70,10 @@ pub(all) struct InlineHeapLayout {
   identity_window_limit : Int32
   identity_window_page : Int32
   identity_page_bits : Int32
+  header_size : Int32
+  header_kind : Int32
+  header_reserved : Int32
+  struct_kind : Int32
 }
 
 pub(all) struct StructViewLayout {

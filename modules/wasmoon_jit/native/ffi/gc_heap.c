@@ -303,6 +303,9 @@ static GcHeap* gc_heap_new(size_t initial_capacity) {
         return heap;
     }
     atomic_fetch_add_explicit(&gc_heap_live_count, 1, memory_order_relaxed);
+    (void)gc_read_positive_env_cached("WASMOON_GC_FAIL_ALLOC_AT", &gc_fail_alloc_at_cached);
+    (void)gc_read_positive_env_cached("WASMOON_GC_FAIL_ALLOC_EVERY", &gc_fail_alloc_every_cached);
+    (void)gc_verify_enabled();
     heap->allocation_control = &gc_allocation_control;
     heap->capacity = initial_capacity;
     heap->free_capacity = DEFAULT_FREE_CAPACITY;
