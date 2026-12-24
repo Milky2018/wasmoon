@@ -65,7 +65,7 @@ fn reference_leaf_cost(
   allow_packed~ : Bool = false,
 ) -> Int32? {
   guard classify_leaf(body, false, reference_target=true)
-    is Some((cost, ScalarLeafBody)) else {
+    is Some((cost, ScalarLeafBody, _)) else {
     return None
   }
   for id in body.blocks[0].instruction_ids() {
@@ -104,7 +104,7 @@ fn reference_target_leaf(
   }
   guard expand_adapters &&
     classify_leaf(body, false, reference_target=true, allow_direct_wrapper=true)
-    is Some((cost, ScalarLeafBody)) else {
+    is Some((cost, ScalarLeafBody, _)) else {
     return None
   }
   let mut nested : (Int32, ScalarLeaf)? = None
@@ -131,7 +131,16 @@ fn reference_target_leaf(
           @wasm_milkir.verify_function_with_context(inner_fn, context)
         }
         nested = Some(
-          (inner, { body: inner_fn, cost: inner_cost, kind: ScalarLeafBody, }),
+          (
+            inner,
+            {
+              body: inner_fn,
+              cost: inner_cost,
+              kind: ScalarLeafBody,
+              traps_or_polls: true,
+              nested: [],
+            },
+          ),
         )
       }
       _ => return None
@@ -246,7 +255,13 @@ fn inline_guarded_reference_calls(
         if verify_ir {
           @wasm_milkir.verify_function_with_context(callee, context)
         }
-        templates[index] = { body: callee, cost, kind: ScalarLeafBody, }
+        templates[index] = {
+          body: callee,
+          cost,
+          kind: ScalarLeafBody,
+          traps_or_polls: true,
+          nested: [],
+        }
         if nested is Some((inner_idx, inner_leaf)) {
           templates[inner_idx] = inner_leaf
         }
@@ -294,6 +309,8 @@ fn inline_guarded_reference_calls(
           body: callees[selected],
           cost: selected_cost,
           kind: ScalarLeafBody,
+          traps_or_polls: true,
+          nested: [],
         }
         if selected_nested is Some((inner_idx, inner_leaf)) {
           templates[inner_idx] = inner_leaf

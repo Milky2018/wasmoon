@@ -955,7 +955,7 @@ fn compile_trusted_module_to_jit(
 ///|
 priv enum InlineCandidate {
   Scalar
-  Product
+  Product(also_scalar~ : Bool)
 }
 
 ///|
@@ -978,14 +978,14 @@ fn InlineLeaves::collect(
   let pending : Map[Int32, InlineCandidate] = Map([])
   let by_type : Map[Int32, Array[Int32]] = Map([])
   for i, code in module_.codes {
-    if promotion &&
+    let is_scalar = promotion &&
       @wasm_frontend.scalar_callee_candidate(
         module_,
         i,
         include_void_leaves=formbt,
-      ) {
+      )
+    if is_scalar {
       let index = imports + i
-      pending[index] = Scalar
       let type_index = module_.funcs[i]
       if module_.validated_func_type_at(type_index).results.length() == 1 {
         match by_type.get(type_index) {
@@ -993,23 +993,26 @@ fn InlineLeaves::collect(
           None => by_type[type_index] = [index]
         }
       }
-      continue
     }
-    // Limb multiplication often exceeds the raw scalar leaf limit.
-    guard code.locals.length() <= 8 &&
+    // Limb multiplication often exceeds the raw scalar leaf limit and needs
+    // scalar folding into `umulh` before classification.
+    if code.locals.length() <= 8 &&
       code.body.length() <= 96 &&
       code.body is [.., I64Store(_, _, _)] &&
       code.body.any(op => op is (I64Mul | I64MulWideU)) &&
       !code.body.any(op => {
         op is (Block(_, _) | Loop(_, _) | If(_, _, _) | TryTable(_, _, _))
-      }) else {
-      continue
+      }) {
+      let ty = module_.validated_func_type_at(module_.funcs[i])
+      if ty.results.is_empty() &&
+        ty.params.all(p => p is (I32 | I64)) &&
+        @wasm_frontend.independent_scalar_body(code, ty, false) {
+        pending[imports + i] = Product(also_scalar=is_scalar)
+        continue
+      }
     }
-    let ty = module_.validated_func_type_at(module_.funcs[i])
-    if ty.results.is_empty() &&
-      ty.params.all(p => p is (I32 | I64)) &&
-      @wasm_frontend.independent_scalar_body(code, ty, false) {
-      pending[imports + i] = Product
+    if is_scalar {
+      pending[imports + i] = Scalar
     }
   }
   { pending, by_type, templates: Map([]), osr: Map([]), }
@@ -1031,13 +1034,7 @@ fn InlineLeaves::prepare(
 ) -> Unit {
   let worklist : Array[@milkir.Function] = [caller]
   let call_ref_types : Array[Int32] = []
-  fn materialize_one(index : Int32) -> @milkir.Function? {
-    if scalar_callees.get(index) is Some(existing) {
-      return Some(existing)
-    }
-    guard self.pending.get(index) is Some(kind) else { return None }
-    self.pending.remove(index)
-    let i = index - num_imports
+  fn translate_one(i : Int32, index : Int32) -> @milkir.Function {
     let code = mod_.codes[i]
     let body = @wasm_frontend.translate_function_body(
       translation_ctx,
@@ -1050,15 +1047,31 @@ fn InlineLeaves::prepare(
     if nan_canonicalization {
       @optimize.canonicalize_nans(body)
     }
-    if kind is Product {
+    body
+  }
+  fn materialize_one(index : Int32) -> @milkir.Function? {
+    if scalar_callees.get(index) is Some(existing) {
+      return Some(existing)
+    }
+    guard self.pending.get(index) is Some(kind) else { return None }
+    self.pending.remove(index)
+    let i = index - num_imports
+    let mut body = translate_one(i, index)
+    let mut scan_callees = kind is Scalar
+    if kind is Product(also_scalar~) {
       @optimize.optimize(body) |> ignore
-      guard body.blocks is [leaf] &&
+      let is_wide_product = body.blocks is [leaf] &&
         leaf
         .instruction_ids()
         .any(j => {
           body.instruction_at(j).opcode is Scalar(IntBinary(UnsignedMulHigh))
-        }) else {
-        return None
+        })
+      if !is_wide_product {
+        if !also_scalar {
+          return None
+        }
+        body = translate_one(i, index)
+        scan_callees = true
       }
     }
     scalar_callees[index] = body
@@ -1075,7 +1088,7 @@ fn InlineLeaves::prepare(
       }) {
       self.osr[index] = body
     }
-    if promotion && kind is Scalar {
+    if promotion && scan_callees {
       worklist.push(body)
     }
     Some(body)

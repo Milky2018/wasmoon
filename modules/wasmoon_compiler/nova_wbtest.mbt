@@ -494,3 +494,93 @@ test "OSR keeps allocating leaves out of private code even after promotion" {
     }
   }
 }
+
+///|
+test "promoted entries and OSR inline multi-block and short-loop helpers without retaining direct imports" {
+  let wat =
+    #|(module
+    #| (func $step (param i32) (result i32)
+    #|   (local i32 i32)
+    #|   (if (i32.le_s (local.get 0) (i32.const 1))
+    #|     (then (return (local.get 0))))
+    #|   (loop $l
+    #|     (local.set 2 (i32.add (local.get 2) (local.get 1)))
+    #|     (local.set 1 (i32.add (local.get 1) (i32.const 1)))
+    #|     (br_if $l (i32.lt_u (local.get 1) (local.get 0))))
+    #|   (local.get 2))
+    #| (func (param i32) (result i32)
+    #|   (local i32)
+    #|   (loop $outer
+    #|     (local.set 1 (i32.add (local.get 1) (call $step (i32.const 6))))
+    #|     (local.set 0 (i32.sub (local.get 0) (i32.const 1)))
+    #|     (br_if $outer (local.get 0)))
+    #|   (local.get 1)))
+  let input = @validator.ValidatedModule::new(@core_wat.parse(wat))
+  for target in [NativeTarget::AArch64, X64] {
+    let c = NovaCompiler::prepare(input, target)
+    c.compile_entry(1, budget=Some(1)) |> ignore
+    for ordinal in [0, 1] {
+      let image = c.compile_entry(1, optimize=true, osr_ordinal=ordinal)
+      assert_true(image.imports.is_empty())
+    }
+  }
+}
+
+///|
+test "promoted call_ref callers lazily translate unique leaf targets" {
+  let wat =
+    #|(module
+    #| (type $fn_t (func (param i32) (result i32)))
+    #| (elem declare func $inc)
+    #| (func $inc (type $fn_t) (param i32) (result i32)
+    #|   (i32.add (local.get 0) (i32.const 1)))
+    #| (func (param (ref $fn_t) i32) (result i32)
+    #|   (local i32)
+    #|   (loop $l
+    #|     (local.set 2 (call_ref $fn_t (local.get 2) (local.get 0)))
+    #|     (local.set 1 (i32.sub (local.get 1) (i32.const 1)))
+    #|     (br_if $l (local.get 1)))
+    #|   (local.get 2)))
+  let input = @validator.ValidatedModule::new(@core_wat.parse(wat))
+  for target in [NativeTarget::AArch64, X64] {
+    let c = NovaCompiler::prepare(input, target)
+    let image = c.compile_entry(1, optimize=true)
+    // `$inc` is inlined into the guarded hit arm; only the fallback `call_ref`
+    // remains, with zero direct Wasm function import relocations.
+    assert_true(image.imports.is_empty())
+  }
+}
+
+///|
+test "promoted candidate preparation rescans depth-limited wrappers and falls back non-wide products to loop accessors" {
+  let wat =
+    #|(module
+    #|  (memory 1)
+    #|  (func $leaf (param i32) (result i32) (i32.add (local.get 0) (i32.const 1)))
+    #|  (func $w2 (param i32) (result i32) (call $leaf (local.get 0)))
+    #|  (func $w1 (param i32) (result i32) (call $w2 (local.get 0)))
+    #|  (func $w0 (param i32) (result i32) (call $w1 (local.get 0)))
+    #|  (func $deep_caller (param i32) (result i32) (call $w0 (local.get 0)))
+    #|  (func $shallow_caller (param i32) (result i32) (call $w2 (local.get 0)))
+    #|  (func $mul_store (param i32 i64)
+    #|    (i64.store (local.get 0) (i64.mul (local.get 1) (i64.const 3))))
+    #|  (func $loop_mul_caller (param i32 i64)
+    #|    (loop $l
+    #|      (call $mul_store (local.get 0) (local.get 1))
+    #|      (local.set 0 (i32.sub (local.get 0) (i32.const 8)))
+    #|      (br_if $l (i32.gt_s (local.get 0) (i32.const 0))))))
+  let input = @validator.ValidatedModule::new(@core_wat.parse(wat))
+  for target in [NativeTarget::AArch64, X64] {
+    let c = NovaCompiler::prepare(input, target)
+    // Promoting `deep_caller` visits `$w2` at depth 2 without translating `$leaf`.
+    c.compile_entry(4, optimize=true) |> ignore
+    // Promoting `shallow_caller` next reaches `$w2` at depth 0 and must rescan it
+    // so `$w2 -> $leaf` collapses completely.
+    let shallow = c.compile_entry(5, optimize=true)
+    assert_true(shallow.imports.is_empty())
+    // `$mul_store` matches the `I64Mul + I64Store` pre-filter without folding to
+    // `umulh`, and must still fall back to `LoopAccessor` inside `$loop_mul_caller`.
+    let loop_img = c.compile_entry(7, optimize=true)
+    assert_true(loop_img.imports.is_empty())
+  }
+}

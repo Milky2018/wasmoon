@@ -1,33 +1,118 @@
 ///|
-/// Count nested conditional bodies against the same fixed translation
-/// allowance. Loops, explicit block scopes and exception regions remain
-/// outside the bounded checked-leaf collection.
-fn count_leaf_body(
+priv struct CalleeAstSummary {
+  mut remaining : Int32
+  mut controls : Int32
+  mut loops : Int32
+  mut direct_calls : Int32
+  mut indirect_calls : Int32
+  mut ref_calls : Int32
+}
+
+///|
+/// Walk bounded structured control flow before translating a candidate body.
+/// Exception regions, tail calls, linear-memory resizing, nested loops, and
+/// calls inside loops are excluded before building MilkIR.
+fn scan_callee_body(
   body : ReadOnlyArray[@types.Instruction],
-  budget : Int32,
-) -> Int32 {
-  let mut remaining = budget
+  num_imports : Int32,
+  has_tables : Bool,
+  in_loop : Bool,
+  depth : Int32,
+  summary : CalleeAstSummary,
+) -> Bool {
+  if depth > 6 {
+    return false
+  }
   for instruction in body[:] {
-    if remaining <= 0 {
-      return -1
+    if summary.remaining <= 0 {
+      return false
     }
-    remaining -= 1
+    summary.remaining -= 1
     match instruction {
-      If(_, yes, no) => {
-        remaining = count_leaf_body(yes, remaining)
-        if remaining < 0 {
-          return -1
-        }
-        remaining = count_leaf_body(no, remaining)
-        if remaining < 0 {
-          return -1
+      Block(_, nested) => {
+        summary.controls += 1
+        if summary.controls > 8 ||
+          !scan_callee_body(
+            nested,
+            num_imports,
+            has_tables,
+            in_loop,
+            depth + 1,
+            summary,
+          ) {
+          return false
         }
       }
-      Block(_, _) | Loop(_, _) | TryTable(_, _, _) => return -1
+      If(_, yes, no) => {
+        summary.controls += 1
+        if summary.controls > 8 ||
+          !scan_callee_body(
+            yes,
+            num_imports,
+            has_tables,
+            in_loop,
+            depth + 1,
+            summary,
+          ) ||
+          !scan_callee_body(
+            no,
+            num_imports,
+            has_tables,
+            in_loop,
+            depth + 1,
+            summary,
+          ) {
+          return false
+        }
+      }
+      Loop(_, nested) => {
+        if in_loop || summary.loops >= 1 {
+          return false
+        }
+        summary.loops += 1
+        summary.controls += 1
+        if summary.controls > 8 ||
+          !scan_callee_body(
+            nested,
+            num_imports,
+            has_tables,
+            true,
+            depth + 1,
+            summary,
+          ) {
+          return false
+        }
+      }
+      Call(target) => {
+        if in_loop || target < num_imports {
+          return false
+        }
+        summary.direct_calls += 1
+      }
+      CallIndirect(_, _) => {
+        if in_loop || !has_tables {
+          return false
+        }
+        summary.indirect_calls += 1
+      }
+      CallRef(_) => {
+        if in_loop {
+          return false
+        }
+        summary.ref_calls += 1
+      }
+      TryTable(_, _, _)
+      | Throw(_)
+      | ThrowRef
+      | ReturnCall(_)
+      | ReturnCallIndirect(_, _)
+      | ReturnCallRef(_)
+      | MemoryGrow(_)
+      | MemorySize(_) => return false
       _ => ()
     }
   }
-  remaining
+  true
 }
 
 ///|
@@ -38,50 +123,74 @@ pub fn scalar_callee_candidate(
   include_void_leaves~ : Bool = false,
 ) -> Bool {
   let code = module_.codes[index]
+  let max_ops = if include_void_leaves { 96 } else { 80 }
   // Bound translation work structurally, then let the IR cost/effect model
   // decide eligibility. Do not maintain an opcode or integer-only whitelist.
-  if code.locals.length() > 8 ||
-    code.body.length() > (if include_void_leaves { 96 } else { 24 }) {
+  if code.locals.length() > 12 || code.body.length() > max_ops {
     return false
   }
   let ty = module_.validated_func_type_at(module_.funcs[index])
-  // A size-normalizing helper, a retry wrapper and a bounded allocation
-  // body can form a constant-size call chain. Never collect loops.
-  let size_helper = include_void_leaves &&
-    ty.params is [I32] &&
-    ty.results is [I32] &&
-    code.body.any(i => i is If(_, _, _)) &&
-    count_leaf_body(code.body, 96) >= 0
-  if code.body.length() > 24 && !size_helper {
+  if ty.results.length() > 1 {
     return false
   }
-  let straight_line = (
-      ty.results.length() == 1 || (include_void_leaves && ty.results.is_empty())
-    ) &&
-    !code.body.any(instruction => {
-      instruction
-      is (Block(_, _) | Loop(_, _) | If(_, _, _) | TryTable(_, _, _))
-    })
-  let guards_only = ty.results.is_empty() &&
-    ty.params is [I32, I32, I32] &&
-    code.body.any(instruction => instruction is If(_, _, _)) &&
-    count_leaf_body(code.body, 16) >= 0
-  let conditional_store = include_void_leaves &&
-    ty.params is [I32] &&
-    ty.results.is_empty() &&
-    code.body is [.., If(_, _, _)] &&
-    count_leaf_body(code.body, 24) >= 0
-  straight_line || guards_only || conditional_store || size_helper
+  let num_imports = @types.count_func_imports(module_.imports)
+  let summary : CalleeAstSummary = {
+    remaining: max_ops,
+    controls: 0,
+    loops: 0,
+    direct_calls: 0,
+    indirect_calls: 0,
+    ref_calls: 0,
+  }
+  if !scan_callee_body(
+      code.body,
+      num_imports,
+      !module_.tables.is_empty(),
+      false,
+      0,
+      summary,
+    ) {
+    return false
+  }
+  let total_calls = summary.direct_calls +
+    summary.indirect_calls +
+    summary.ref_calls
+  if total_calls == 0 {
+    return true
+  }
+  if summary.loops > 0 {
+    return false
+  }
+  if summary.indirect_calls > 0 {
+    return summary.direct_calls == 0 &&
+      summary.ref_calls == 0 &&
+      summary.indirect_calls <= 2 &&
+      ty.results.length() == 1 &&
+      summary.controls == 0
+  }
+  if summary.ref_calls > 0 {
+    return summary.direct_calls == 0 &&
+      summary.ref_calls <= 2 &&
+      ty.results.length() == 1 &&
+      summary.controls <= 4
+  }
+  if include_void_leaves {
+    summary.direct_calls <= 6
+  } else {
+    summary.direct_calls == 1 &&
+    summary.controls == 0 &&
+    code.body.length() <= 24
+  }
 }
 
 ///|
 /// Bounded leaf candidates from the validated module, using the ordinary
-/// embedding/linker environment. The optimizer admits scalar/vector IR by cost
-/// plus small GC reads and constructors. Semantic entry polls are preserved;
-/// tuned memory leaves may also contain bounded linear-memory stores.
-/// The formbt switch `include_void_leaves` also admits size helpers that
-/// return an i32. Imports are excluded. Supply the local body mask only when
-/// private table specialization cannot introduce additional inline targets.
+/// embedding/linker environment. The optimizer admits scalar/vector IR by cost,
+/// small GC reads and constructors, bounded multi-block acyclic helpers, and
+/// short scalar/read-only single-loop leaves. Semantic polls are preserved.
+/// The formbt switch `include_void_leaves` also admits fixed-size allocation
+/// chains. Imports are excluded. Supply the local body mask only when private
+/// table specialization cannot introduce additional inline targets.
 pub fn TranslationContext::scalar_callees(
   self : TranslationContext,
   module_ : @types.Module,

@@ -193,6 +193,8 @@ priv struct ScalarLeaf {
   body : @milkir.Function
   cost : Int32
   kind : LeafKind
+  traps_or_polls : Bool
+  nested : Array[InlineStep]
 }
 
 ///|
@@ -203,9 +205,12 @@ fn scalar_leaf(
   context : @wasm_milkir.WasmValidationContext,
   expand : Bool,
   private_table~ : (Int32) -> Bool = _ => false,
+  allow_direct_wrapper~ : Bool = false,
   verify_ir~ : Bool = true,
 ) -> ScalarLeaf? raise @milkir.VerifyError {
-  guard classify_leaf(callee, expand, private_table~) is Some((cost, kind)) &&
+  guard classify_leaf(callee, expand, private_table~, allow_direct_wrapper~)
+    is Some((cost, kind, traps_or_polls)) &&
+    !(kind is DirectWrapper(target~, ..) && target == index) &&
     (
       kind is ScalarLeafBody ||
       (has_environment && context.admits_function_body(index, callee))
@@ -215,7 +220,7 @@ fn scalar_leaf(
   if verify_ir {
     @wasm_milkir.verify_function_with_context(callee, context)
   }
-  Some({ body: callee, cost, kind, })
+  Some({ body: callee, cost, kind, traps_or_polls, nested: [], })
 }
 
 ///|
@@ -231,9 +236,123 @@ fn inline_calls(
   // Validate the original call sites before any rewriting can merge or remove them.
   let scalar_templates : Map[Int32, ScalarLeaf] = Map([])
   let checked_templates : Map[Int32, (@milkir.Function, Int32)] = Map([])
+  let structured_templates : Map[Int32, StructuredCallee] = Map([])
   let seen : Set[Int32] = Set([])
   let mut has_constructor = false
   let has_environment = function.params is [(_, I64), ..]
+  fn classify_candidate(
+    index : Int32,
+    arity_hint : Int32?,
+    depth : Int32,
+  ) -> Unit raise @milkir.VerifyError {
+    if seen.contains(index) {
+      return
+    }
+    guard callees.get(index) is Some(callee) else { return }
+    seen.insert(index)
+    let arity = arity_hint.unwrap_or(
+      if callee.params.is_empty() {
+        0
+      } else {
+        callee.params.length() - 1
+      },
+    )
+    let checked_candidate = has_environment &&
+      (arity == 3 || (expand_checked_leaves && arity == 1)) &&
+      callee.results.is_empty() &&
+      context.admits_function_body(index, callee)
+    if verify_ir {
+      callee.verify()
+    }
+    if scalar_leaf(
+        index,
+        callee,
+        has_environment,
+        context,
+        expand_checked_leaves,
+        private_table~,
+        allow_direct_wrapper=has_environment,
+        verify_ir~,
+      )
+      is Some(leaf) {
+      if leaf.kind is DirectWrapper(site~, target~, forwards_const~) {
+        if depth < 2 {
+          classify_candidate(target, None, depth + 1)
+          // Attach thin wrappers atomically to non-trapping terminal targets so
+          // uninlined or trapping callees never lose their physical stack frame.
+          match scalar_templates.get(target) {
+            Some(
+              {
+                body: inner_body,
+                cost: inner_cost,
+                kind: ScalarLeafBody,
+                traps_or_polls: false,
+                nested: inner_nested,
+              },
+            ) if leaf.cost + inner_cost <= 48 => {
+              let steps = [{ site, index: target, body: inner_body, }]
+              steps.append(inner_nested)
+              scalar_templates[index] = {
+                body: callee,
+                cost: leaf.cost + inner_cost,
+                kind: ScalarLeafBody,
+                traps_or_polls: false,
+                nested: steps,
+              }
+            }
+            _ =>
+              match structured_templates.get(target) {
+                Some(
+                  {
+                    body: inner_body,
+                    cost: inner_cost,
+                    kind: inner_kind,
+                    has_non_memory_trap: false,
+                    wrapper_forwards_const: inner_const,
+                    nested: inner_nested,
+                  },
+                ) if leaf.cost + inner_cost <= 60 => {
+                  let steps = [{ site, index: target, body: inner_body, }]
+                  steps.append(inner_nested)
+                  structured_templates[index] = {
+                    body: callee,
+                    cost: leaf.cost + inner_cost,
+                    kind: inner_kind,
+                    has_non_memory_trap: false,
+                    wrapper_forwards_const: forwards_const || inner_const,
+                    nested: steps,
+                  }
+                }
+                _ => ()
+              }
+          }
+        }
+      } else {
+        scalar_templates[index] = leaf
+      }
+    } else if checked_candidate &&
+      ({
+        let cost = checked_leaf_cost(callee, conditional_store=arity == 1)
+        if cost >= 0 {
+          if verify_ir {
+            @wasm_milkir.verify_function_with_context(callee, context)
+          }
+          checked_templates[index] = (callee, cost)
+          true
+        } else {
+          false
+        }
+      }) {
+      ()
+    } else if has_environment &&
+      context.admits_function_body(index, callee) &&
+      classify_structured_callee(callee) is Some(structured) {
+      if verify_ir {
+        @wasm_milkir.verify_function_with_context(callee, context)
+      }
+      structured_templates[index] = structured
+    }
+  }
   for block in function.blocks {
     for id in function.block_instruction_ids(block) {
       let inst = function.instruction_at(id)
@@ -242,44 +361,8 @@ fn inline_calls(
       if op is Some(StructNew(_)) {
         has_constructor = true
       }
-      guard op is Some(WasmCall(index)) &&
-        !seen.contains(index) &&
-        callees.get(index) is Some(callee) else {
-        continue
-      }
-      seen.insert(index)
-      let checked_candidate = has_environment &&
-        (
-          inst.args.length() == 3 ||
-          (expand_checked_leaves && inst.args.length() == 1)
-        ) &&
-        callee.results.is_empty() &&
-        context.admits_function_body(index, callee)
-      if verify_ir {
-        callee.verify()
-      }
-      if scalar_leaf(
-          index,
-          callee,
-          has_environment,
-          context,
-          expand_checked_leaves,
-          private_table~,
-          verify_ir~,
-        )
-        is Some(leaf) {
-        scalar_templates[index] = leaf
-      } else if checked_candidate {
-        let cost = checked_leaf_cost(
-          callee,
-          conditional_store=inst.args.length() == 1,
-        )
-        if cost >= 0 {
-          if verify_ir {
-            @wasm_milkir.verify_function_with_context(callee, context)
-          }
-          checked_templates[index] = (callee, cost)
-        }
+      if op is Some(WasmCall(index)) {
+        classify_candidate(index, Some(inst.args.length()), 0)
       }
     }
   }
@@ -321,12 +404,35 @@ fn inline_calls(
       fold_immutable_constructor_reads(function, context) |> ignore
     }
   }
+  let mut caller_summary = if !checked_templates.is_empty() ||
+    !structured_templates.is_empty() {
+    Some(CallerCfgSummary::build(function))
+  } else {
+    None
+  }
   let checked = !checked_templates.is_empty() &&
     inline_checked_leaf_calls(
-      function, checked_templates, expand_checked_leaves,
+      function,
+      checked_templates,
+      expand_checked_leaves,
+      caller_summary.unwrap().loops,
     )
-  if (fresh || guarded || checked) && verify_ir {
+  if checked && !structured_templates.is_empty() {
+    caller_summary = Some(CallerCfgSummary::build(function))
+  }
+  let structured = !structured_templates.is_empty() &&
+    inline_structured_calls(
+      function,
+      structured_templates,
+      scalar_budget,
+      caller_summary.unwrap(),
+    )
+  if structured {
+    @generic.cleanup(function) |> ignore
+    @generic.simplify_cfg(function) |> ignore
+  }
+  if (fresh || guarded || checked || structured) && verify_ir {
     @wasm_milkir.verify_function_with_context(function, context)
   }
-  fresh || guarded || cfg_changed || scalar || checked
+  fresh || guarded || cfg_changed || scalar || checked || structured
 }
