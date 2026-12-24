@@ -59,16 +59,25 @@ pub fn optimize(
   if bounds_changed || balanced {
     @generic.simplify_cfg(function) |> ignore
   }
-  let memory_changed = optimize_bounds &&
-    expand_checked_leaves &&
-    simplify_linear_accesses(function, context.memory32_min_bytes())
+  let linear_accesses : LinearAccessResult = if optimize_bounds {
+    simplify_linear_accesses(
+      function,
+      context.memory32_min_bytes(),
+      formbt_profile=expand_checked_leaves,
+    )
+  } else {
+    { changed: false, needs_cleanup: false, needs_cfg_cleanup: false, }
+  }
   let needs_cleanup = bulk ||
     direct ||
     bounds_changed ||
-    memory_changed ||
+    linear_accesses.needs_cleanup ||
     balanced ||
     fixed_size
-  let changed = needs_cleanup || calls_changed || generic_result.changed
+  let changed = needs_cleanup ||
+    linear_accesses.changed ||
+    calls_changed ||
+    generic_result.changed
   if needs_cleanup {
     if verify_ir {
       @wasm_milkir.verify_function_with_context(function, context)
@@ -79,9 +88,11 @@ pub fn optimize(
     } else {
       @generic.cleanup(function) |> ignore
     }
-    if memory_changed {
+    if linear_accesses.needs_cfg_cleanup {
       @generic.simplify_cfg(function) |> ignore
     }
+  } else if linear_accesses.changed && verify_ir {
+    @wasm_milkir.verify_function_with_context(function, context)
   }
   // These passes need a struct allocation, a field read, or a guarded/hoistable
   // reference operation. Scalar functions need none of their loop analyses.

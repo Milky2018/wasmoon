@@ -21,18 +21,10 @@ fn is_constant(
 }
 
 ///|
-/// Identify a Wasm heap-zero load by its byte offset, base SSA value and
-/// zero-extended index. Only constants may be equal across distinct SSA IDs.
-fn heap_i32_address(
+fn heap_zero_base_and_index(
   function : @milkir.Function,
-  inst : @milkir.Inst,
-) -> (@milkir.Value, @milkir.Value, Int64)? {
-  let (address, offset) = match (inst.opcode, inst.args) {
-    (Memory(LoadAt(I32, offset)), [address])
-    | (Memory(StoreAt(I32, offset)), [address, _]) => (address, offset)
-    (Memory(Load(I32)), [address]) => (address, 0L)
-    _ => return None
-  }
+  address : @milkir.Value,
+) -> (@milkir.Value, @milkir.Value)? {
   guard function.defining_inst(address)
     is Some({ opcode: Scalar(IntBinary(Add)), args: [base, index], .. }) &&
     function.defining_inst(index) is Some(index_def) &&
@@ -44,6 +36,29 @@ fn heap_i32_address(
     is Some({ opcode: Scalar(Convert(Bitcast)), args: [ptr], .. }) &&
     function.defining_inst(ptr) is Some({ opcode: GlobalValue(g), .. }) &&
     function.global_value_data(g) is Some(ContextField(_, _, Heap(0))) else {
+    return None
+  }
+  Some((base, index))
+}
+
+///|
+/// Identify a Wasm heap-zero load by its byte offset, base SSA value and
+/// zero-extended index. Only constants may be equal across distinct SSA IDs.
+fn heap_i32_address(
+  function : @milkir.Function,
+  inst : @milkir.Inst,
+) -> (@milkir.Value, @milkir.Value, Int64)? {
+  let (address, offset) = match (inst.opcode, inst.args) {
+    (Memory(LoadAt(I32, offset)), [address])
+    | (Memory(StoreAt(I32, offset)), [address, _]) => (address, offset)
+    (Memory(Load(I32)), [address, off_val]) =>
+      match function.defining_inst(off_val) {
+        Some({ opcode: Scalar(IntConst(offset)), .. }) => (address, offset)
+        _ => return None
+      }
+    _ => return None
+  }
+  guard heap_zero_base_and_index(function, address) is Some((base, index)) else {
     return None
   }
   Some((base, index, offset))
