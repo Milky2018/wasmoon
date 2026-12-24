@@ -18,7 +18,10 @@ pub fn private_table_targets(module_ : @types.Module) -> Map[Int32, Int32] {
 ///|
 /// The host must keep locally defined tables private for the lifetime of
 /// the code. Prove immutability independently for each table index.
-fn private_tables(module_ : @types.Module) -> Map[Int32, Map[Int32, Int32]] {
+fn private_tables(
+  module_ : @types.Module,
+  mutated_tables? : ReadOnlyArray[Bool],
+) -> Map[Int32, Map[Int32, Int32]] {
   let targets : Map[Int32, Map[Int32, Int32]] = Map([])
   let imported = module_.imports.iter().count_if(i => i.desc is Table(_))
   let functions = @types.count_func_imports(module_.imports)
@@ -56,6 +59,14 @@ fn private_tables(module_ : @types.Module) -> Map[Int32, Map[Int32, Int32]] {
     }
   }
   if targets.is_empty() {
+    return targets
+  }
+  if mutated_tables is Some(mutated) {
+    for t, is_mutated in mutated[:] {
+      if is_mutated {
+        targets.remove(t)
+      }
+    }
     return targets
   }
   for code in module_.codes {

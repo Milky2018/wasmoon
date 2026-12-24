@@ -53,6 +53,36 @@ fn ReachableFunctions::drain(
 }
 
 ///|
+fn ReachableFunctions::seed_module_roots(
+  self : ReachableFunctions,
+  mod_ : @types.Module,
+  roots : ArrayView[Int32],
+) -> Unit {
+  for index in roots {
+    self.mark(index)
+  }
+  if mod_.start is Some(index) {
+    self.mark(index)
+  }
+  for global in mod_.globals {
+    self.visit(global.init)
+  }
+  for table in mod_.tables {
+    if table.init is Some(initializer) {
+      self.visit(initializer)
+    }
+  }
+  for element in mod_.elems {
+    if element.mode is Active(_, offset) {
+      self.visit(offset)
+    }
+    for initializer in element.init {
+      self.visit(initializer)
+    }
+  }
+}
+
+///|
 /// Select entry roots, initialization roots, and their transitive callees.
 pub fn build_compile_mask(
   mod_ : @types.Module,
@@ -64,28 +94,7 @@ pub fn build_compile_mask(
     pending: [],
     pending_tables: Map([]),
   }
-  for index in roots {
-    reachable.mark(index)
-  }
-  if mod_.start is Some(index) {
-    reachable.mark(index)
-  }
-  for global in mod_.globals {
-    reachable.visit(global.init)
-  }
-  for table in mod_.tables {
-    if table.init is Some(initializer) {
-      reachable.visit(initializer)
-    }
-  }
-  for element in mod_.elems {
-    if element.mode is Active(_, offset) {
-      reachable.visit(offset)
-    }
-    for initializer in element.init {
-      reachable.visit(initializer)
-    }
-  }
+  reachable.seed_module_roots(mod_, roots)
   reachable.drain(mod_.codes)
   let count = reachable.pending.length()
   if count == 0 || count == reachable.selected.length() {

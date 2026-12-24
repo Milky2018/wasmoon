@@ -1,7 +1,7 @@
 ///|
 /// Unknown instructions remain collecting. Only operations whose existing
 /// lowering cannot allocate guest objects, invoke host code or suspend qualify.
-fn noncollecting_instruction(instruction : @types.Instruction) -> Bool {
+pub fn noncollecting_instruction(instruction : @types.Instruction) -> Bool {
   match instruction {
     SelectTyped(_)
     | GlobalGet(_)
@@ -192,87 +192,29 @@ fn scalar_instruction(instruction : @types.Instruction) -> Bool {
 const NO_INLINE_USER : Int32 = -1
 
 ///|
-/// A least fixed point admits only closed acyclic local call chains. Imports,
-/// recursion, unknown operations and exhausted analysis bounds keep full roots.
-/// Keep polling summaries separate from the noncollecting call protocol.
-fn noncollecting_local_functions(
-  module_ : @types.Module,
+/// Per-function non-collecting call-effect summary produced by streaming
+/// prevalidated Section-10 bodies without allocating AST slices.
+pub(all) struct FunctionEffectSummary {
+  admitted : ReadOnlyArray[Bool]
+  read_only : ReadOnlyArray[Bool]
+  reads_memory0 : ReadOnlyArray[Bool]
+  direct_local_callees : ReadOnlyArray[ReadOnlyArray[Int32]]
+  can_track_last_users : Bool
+}
+
+///|
+fn finish_noncollecting_fixed_point(
+  callers : Array[Array[Int32]],
+  dependencies : Array[Int32],
+  admitted : ArrayView[Bool],
+  read_only : Array[Bool],
+  reads_memory : Array[Bool],
+  ready : Array[Int32],
+  can_track_last_users : Bool,
   imports : Int32,
   base : Int32,
-  polling~ : Bool,
-  linear_reads~ : Bool,
+  polling : Bool,
 ) -> (Map[Int32, @wasm_milkir.WasmFunctionEffects], Array[Int32]) {
-  let count = module_.codes.length()
-  if count > 65536 {
-    return (Map([]), [])
-  }
-  let callers : Array[Array[Int32]] = Array::makei(count, _ => [])
-  let dependencies = Array::make(count, 0)
-  let admitted = Array::make(count, true)
-  let read_only = Array::make(count, true)
-  let reads_memory = Array::make(count, false)
-  let ready : Array[Int32] = []
-  let mut can_track_last_users = true
-  let mut work = 0
-  for index, code in module_.codes {
-    let pending = [code.body]
-    while pending.pop() is Some(body) {
-      for instruction in body[:] {
-        work += 1
-        if work > 1048576 {
-          return (Map([]), [])
-        }
-        if instruction is (GlobalSet(_) | StructSet(_, _) | ArraySet(_)) {
-          read_only[index] = false
-        }
-        match instruction {
-          I32Load(0, _, _)
-          | I64Load(0, _, _)
-          | F32Load(0, _, _)
-          | F64Load(0, _, _)
-          | I32Load8S(0, _, _)
-          | I32Load8U(0, _, _)
-          | I32Load16S(0, _, _)
-          | I32Load16U(0, _, _)
-          | I64Load8S(0, _, _)
-          | I64Load8U(0, _, _)
-          | I64Load16S(0, _, _)
-          | I64Load16U(0, _, _)
-          | I64Load32S(0, _, _)
-          | I64Load32U(0, _, _) if linear_reads => reads_memory[index] = true
-          Block(_, nested) | Loop(_, nested) => pending.push(nested)
-          If(_, yes, no) => {
-            pending.push(yes)
-            pending.push(no)
-          }
-          Call(target) | ReturnCall(target) => {
-            // Tail calls have a known target but keep their existing GC protocol.
-            if instruction is ReturnCall(_) {
-              admitted[index] = false
-            }
-            if target >= imports && target - imports < count {
-              let callee_index = target - imports
-              dependencies[index] += 1
-              callers[callee_index].push(index)
-            } else {
-              admitted[index] = false
-            }
-          }
-          TryTable(_, _, _) | CallRef(_) | ReturnCallRef(_) => {
-            can_track_last_users = false
-            admitted[index] = false
-          }
-          _ =>
-            if !noncollecting_instruction(instruction) {
-              admitted[index] = false
-            }
-        }
-      }
-    }
-    if admitted[index] && dependencies[index] == 0 {
-      ready.push(index)
-    }
-  }
   let result : Map[Int32, @wasm_milkir.WasmFunctionEffects] = Map([])
   while ready.pop() is Some(index) {
     if !polling || read_only[index] {
@@ -301,7 +243,7 @@ fn noncollecting_local_functions(
   let last_users = if can_track_last_users {
     let users = callers.map(indices => indices.last().unwrap_or(NO_INLINE_USER))
     for _ in 0..<2 {
-      for callee_idx in 0..<count {
+      for callee_idx in 0..<callers.length() {
         let mut max_user = users[callee_idx]
         for caller_idx in callers[callee_idx] {
           max_user = max_user.max(caller_idx).max(users[caller_idx])
@@ -314,6 +256,252 @@ fn noncollecting_local_functions(
     []
   }
   (result, last_users)
+}
+
+///|
+fn noncollecting_local_functions_from_summary(
+  summary : FunctionEffectSummary,
+  imports : Int32,
+  base : Int32,
+  polling~ : Bool,
+  linear_reads~ : Bool,
+) -> (Map[Int32, @wasm_milkir.WasmFunctionEffects], Array[Int32]) {
+  let count = summary.admitted.length()
+  if count == 0 || count > 65536 {
+    return (Map([]), [])
+  }
+  let callers : Array[Array[Int32]] = Array::makei(count, _ => [])
+  let dependencies = Array::make(count, 0)
+  let read_only = summary.read_only[:].to_owned()
+  let reads_memory = Array::makei(count, i => {
+    linear_reads && summary.reads_memory0[i]
+  })
+  let ready : Array[Int32] = []
+  for index in 0..<count {
+    let callees = summary.direct_local_callees[index]
+    dependencies[index] = callees.length()
+    for callee_index in callees[:] {
+      callers[callee_index].push(index)
+    }
+    if summary.admitted[index] && dependencies[index] == 0 {
+      ready.push(index)
+    }
+  }
+  finish_noncollecting_fixed_point(
+    callers,
+    dependencies,
+    summary.admitted[:],
+    read_only,
+    reads_memory,
+    ready,
+    summary.can_track_last_users,
+    imports,
+    base,
+    polling,
+  )
+}
+
+///|
+const MAX_EFFECT_ANALYSIS_FUNCTIONS : Int32 = 65536
+
+///|
+const MAX_EFFECT_ANALYSIS_WORK : Int32 = 1048576
+
+///|
+/// Shared per-module collector for whole-module non-collecting call-effect
+/// proofs across both decoded ASTs and zero-AST Section-10 instruction streams.
+struct FunctionEffectCollector {
+  num_imports : Int32
+  local_count : Int32
+  admitted : Array[Bool]
+  read_only : Array[Bool]
+  reads_memory0 : Array[Bool]
+  direct_local_callees : Array[ReadOnlyArray[Int32]]
+  scratch_direct : Array[Int32]
+  mut can_track_last_users : Bool
+  mut work : Int32
+}
+
+///|
+pub fn FunctionEffectCollector::new(
+  num_imports~ : Int32,
+  local_count~ : Int32,
+) -> FunctionEffectCollector? {
+  if local_count <= 0 || local_count > MAX_EFFECT_ANALYSIS_FUNCTIONS {
+    return None
+  }
+  let empty_i32 : ReadOnlyArray[Int32] = ReadOnlyArray::from_array([])
+  Some({
+    num_imports,
+    local_count,
+    admitted: Array::make(local_count, true),
+    read_only: Array::make(local_count, true),
+    reads_memory0: Array::make(local_count, false),
+    direct_local_callees: Array::make(local_count, empty_i32),
+    scratch_direct: [],
+    can_track_last_users: true,
+    work: 0,
+  })
+}
+
+///|
+pub fn FunctionEffectCollector::begin_body(
+  self : FunctionEffectCollector,
+) -> Unit {
+  self.scratch_direct.clear()
+}
+
+///|
+pub fn FunctionEffectCollector::visit_control(
+  self : FunctionEffectCollector,
+  body_index : Int32,
+  is_try_table~ : Bool,
+) -> Bool {
+  self.work += 1
+  if self.work > MAX_EFFECT_ANALYSIS_WORK {
+    return false
+  }
+  if is_try_table {
+    self.can_track_last_users = false
+    self.admitted[body_index] = false
+  }
+  true
+}
+
+///|
+pub fn FunctionEffectCollector::visit_instruction(
+  self : FunctionEffectCollector,
+  body_index : Int32,
+  instruction : @types.Instruction,
+) -> Bool {
+  self.work += 1
+  if self.work > MAX_EFFECT_ANALYSIS_WORK {
+    return false
+  }
+  if instruction is (GlobalSet(_) | StructSet(_, _) | ArraySet(_)) {
+    self.read_only[body_index] = false
+  }
+  match instruction {
+    I32Load(0, _, _)
+    | I64Load(0, _, _)
+    | F32Load(0, _, _)
+    | F64Load(0, _, _)
+    | I32Load8S(0, _, _)
+    | I32Load8U(0, _, _)
+    | I32Load16S(0, _, _)
+    | I32Load16U(0, _, _)
+    | I64Load8S(0, _, _)
+    | I64Load8U(0, _, _)
+    | I64Load16S(0, _, _)
+    | I64Load16U(0, _, _)
+    | I64Load32S(0, _, _)
+    | I64Load32U(0, _, _) => self.reads_memory0[body_index] = true
+    Call(target) | ReturnCall(target) => {
+      // Tail calls have a known target but keep their existing GC protocol.
+      if instruction is ReturnCall(_) {
+        self.admitted[body_index] = false
+      }
+      let local_callee = target - self.num_imports
+      if local_callee >= 0 && local_callee < self.local_count {
+        self.scratch_direct.push(local_callee)
+      } else {
+        self.admitted[body_index] = false
+      }
+    }
+    CallRef(_) | ReturnCallRef(_) => {
+      self.can_track_last_users = false
+      self.admitted[body_index] = false
+    }
+    _ =>
+      if !noncollecting_instruction(instruction) {
+        self.admitted[body_index] = false
+      }
+  }
+  true
+}
+
+///|
+pub fn FunctionEffectCollector::finish_body(
+  self : FunctionEffectCollector,
+  body_index : Int32,
+) -> Unit {
+  if !self.scratch_direct.is_empty() {
+    self.direct_local_callees[body_index] = ReadOnlyArray::from_array(
+      self.scratch_direct[:],
+    )
+  }
+}
+
+///|
+pub fn FunctionEffectCollector::finish(
+  self : FunctionEffectCollector,
+) -> FunctionEffectSummary {
+  {
+    admitted: ReadOnlyArray::from_array(self.admitted),
+    read_only: ReadOnlyArray::from_array(self.read_only),
+    reads_memory0: ReadOnlyArray::from_array(self.reads_memory0),
+    direct_local_callees: ReadOnlyArray::from_array(self.direct_local_callees),
+    can_track_last_users: self.can_track_last_users,
+  }
+}
+
+///|
+/// A least fixed point admits only closed acyclic local call chains. Imports,
+/// recursion, unknown operations and exhausted analysis bounds keep full roots.
+/// Keep polling summaries separate from the noncollecting call protocol.
+fn noncollecting_local_functions(
+  module_ : @types.Module,
+  imports : Int32,
+  base : Int32,
+  polling~ : Bool,
+  linear_reads~ : Bool,
+) -> (Map[Int32, @wasm_milkir.WasmFunctionEffects], Array[Int32]) {
+  guard FunctionEffectCollector::new(
+      num_imports=imports,
+      local_count=module_.codes.length(),
+    )
+    is Some(collector) else {
+    return (Map([]), [])
+  }
+  for index, code in module_.codes {
+    collector.begin_body()
+    let pending = [code.body]
+    while pending.pop() is Some(body) {
+      for instruction in body[:] {
+        match instruction {
+          Block(_, nested) | Loop(_, nested) => {
+            if !collector.visit_control(index, is_try_table=false) {
+              return (Map([]), [])
+            }
+            pending.push(nested)
+          }
+          If(_, yes, no) => {
+            if !collector.visit_control(index, is_try_table=false) {
+              return (Map([]), [])
+            }
+            pending.push(yes)
+            pending.push(no)
+          }
+          TryTable(_, _, _) =>
+            if !collector.visit_control(index, is_try_table=true) {
+              return (Map([]), [])
+            }
+          _ =>
+            if !collector.visit_instruction(index, instruction) {
+              return (Map([]), [])
+            }
+        }
+      }
+    }
+    collector.finish_body(index)
+  }
+  noncollecting_local_functions_from_summary(
+    collector.finish(),
+    imports,
+    base,
+    polling~,
+    linear_reads~,
+  )
 }
 
 ///|

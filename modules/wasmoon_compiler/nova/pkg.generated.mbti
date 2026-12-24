@@ -23,6 +23,8 @@ pub(all) suberror ExperimentalInstruction {
 pub struct Context {
   module_ : @types.Module
   signatures : Array[@native_types.Signature]
+  func_types : FixedArray[Int32]
+  type_plans : FixedArray[(@vcode.InternalCallPlan, @native_types.Signature)?]
   abi : @vcode.InternalAbi
   arm : Bool
   imports : Int32

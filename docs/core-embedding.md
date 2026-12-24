@@ -45,7 +45,7 @@ to its engine caller; use `*_with_init` for a standalone initialized instance.
 | --- | --- | --- |
 | `types.Module`, parsers, encoders, `Module.snapshot` | Portable tooling | Editable sections; immutable nested syntax. A raw model is not validation evidence. |
 | `validator.validate_module`, `validate_module_with_context` | Validation operations | Check input at the time of the call; return no reusable ownership proof. |
-| `validator.ValidatedModule` | Protected validation evidence | Private accepted snapshot; returned containers do not alias it. |
+| `validator.ValidatedModule`, `ValidatedModule::from_skeleton` | Protected validation evidence | Private accepted snapshot (or zero-AST Section-10 streaming-validated `ModuleSkeleton` with on-demand body and `"name"` decoding); returned containers do not alias it. |
 | `ValidatedModule::from_trusted_cache_skeleton`, `try_load_skeleton_jit_cache`, `load_or_compile_binary_jit`, `load_or_compile_skeleton_jit` | Trusted native cache capabilities | Require a verified `.cwasm` hit whose source digest and recorded `required_wasm_features` match the binary and active policy; declaration sections are validated on hit, and deferred Section-10 bodies still enforce `ParseLimits` and `validate_function` before escaping. |
 | Executor `instantiate_module*`, `instantiate_with_linker*`, `instantiate_validated_module*` | Checked instantiation | Validate or consume protected evidence, check imports and Store membership, publish coherent instances. |
 | `executor.Function` and `runtime.RootedValue` | Checked embedding calls | Bind a function to a live instance/Store; check argument/result types, reference provenance, and root lifetimes. Sync and async interpreter execution. |
@@ -71,17 +71,29 @@ to constructing a `RootedValue` through a checked function result.
 
 ## Native Core instantiation
 
-Use `jit/execution.instantiate_nova` with a validated module and imports
-from the same Store. It binds the instance and runs its start function in
-one transaction. Omit the budget for Nova alone or pass a positive budget
-for [tiered execution](nova.md). Close the returned context before the Store.
+Use `jit/execution.instantiate_nova` with a validated module (including
+streaming-validated `ValidatedModule::from_skeleton` evidence) and imports from
+the same Store. It automatically enables `store.enable_c_heap()` before
+evaluating constant initializers when `validated.declares_gc_objects()` is true,
+binds the instance, and runs its start function in one transaction. Omit the
+budget for Nova alone or pass a positive budget for [tiered execution](nova.md).
+Pass `closed_store=true` only when no other module can share or mutate tables
+or introduce cross-module funcref subtypes in the Store (the standalone CLI
+enables `closed_store` automatically when running a single module without
+`--preload`), or override private-table and indirect-call specialization
+explicitly with `closed_table` and `force_subtype_indirect_check`. Close the
+returned context before the Store.
 
 An engine that selects a compiler after resolving imports can instead create
 an unstarted instance, call `bind_nova` and invoke `JITModuleContext::run_start`
-once in the same transaction. For a cached image, pass `start=validated.start()`
-to `JITModule::load_with_import_resolver` before binding.
-An imported start uses its bound entry, including the exporting instance's
-compiler and resource policy. Close the context on rollback.
+once in the same transaction. `bind_nova` also auto-enables `c_heap` for WasmGC
+modules when no interpreter heap objects exist yet; if any module in a two-step
+Store allocates GC objects inside `global`, `table`, or `elem` constant
+initializers, call `store.enable_c_heap()` before
+`instantiate_validated_module_with_imports_unstarted`. For a cached image, pass
+`start=validated.start()` to `JITModule::load_with_import_resolver` before
+binding. An imported start uses its bound entry, including the exporting
+instance's compiler and resource policy. Close the context on rollback.
 
 `Store::record_native_error` and `Store::take_native_error` are native engine
 operations. The dispatcher records the cause under the active invocation ID.

@@ -515,13 +515,26 @@ test "promoted entries and OSR inline multi-block and short-loop helpers without
     #|     (local.set 0 (i32.sub (local.get 0) (i32.const 1)))
     #|     (br_if $outer (local.get 0)))
     #|   (local.get 1)))
-  let input = @validator.ValidatedModule::new(@core_wat.parse(wat))
-  for target in [NativeTarget::AArch64, X64] {
-    let c = NovaCompiler::prepare(input, target)
-    c.compile_entry(1, budget=Some(1)) |> ignore
-    for ordinal in [0, 1] {
-      let image = c.compile_entry(1, optimize=true, osr_ordinal=ordinal)
-      assert_true(image.imports.is_empty())
+  let bytes = @encoder.encode_bytes(@core_wat.parse(wat))
+  let eager = @validator.ValidatedModule::new(@parser.parse_module(bytes))
+  let streamed = @validator.ValidatedModule::from_skeleton(
+    @parser.parse_module_skeleton(bytes),
+  ) catch {
+    _ => fail("unexpected skeleton validation error")
+  }
+  for input in [eager, streamed] {
+    for target in [NativeTarget::AArch64, X64] {
+      let c = NovaCompiler::prepare(
+        input,
+        target,
+        source_module=Some(bytes),
+        force_subtype_indirect_check=None,
+      )
+      c.compile_entry(1, budget=Some(1)) |> ignore
+      for ordinal in [0, 1] {
+        let image = c.compile_entry(1, optimize=true, osr_ordinal=ordinal)
+        assert_true(image.imports.is_empty())
+      }
     }
   }
 }
@@ -569,18 +582,151 @@ test "promoted candidate preparation rescans depth-limited wrappers and falls ba
     #|      (call $mul_store (local.get 0) (local.get 1))
     #|      (local.set 0 (i32.sub (local.get 0) (i32.const 8)))
     #|      (br_if $l (i32.gt_s (local.get 0) (i32.const 0))))))
-  let input = @validator.ValidatedModule::new(@core_wat.parse(wat))
+  let bytes = @encoder.encode_bytes(@core_wat.parse(wat))
+  let eager = @validator.ValidatedModule::new(@parser.parse_module(bytes))
+  let streamed = @validator.ValidatedModule::from_skeleton(
+    @parser.parse_module_skeleton(bytes),
+  ) catch {
+    _ => fail("unexpected skeleton validation error")
+  }
+  for input in [eager, streamed] {
+    for target in [NativeTarget::AArch64, X64] {
+      let c = NovaCompiler::prepare(
+        input,
+        target,
+        source_module=Some(bytes),
+        force_subtype_indirect_check=None,
+      )
+      // Promoting `deep_caller` visits `$w2` at depth 2 without translating `$leaf`.
+      c.compile_entry(4, optimize=true) |> ignore
+      // Promoting `shallow_caller` next reaches `$w2` at depth 0 and must rescan it
+      // so `$w2 -> $leaf` collapses completely.
+      let shallow = c.compile_entry(5, optimize=true)
+      assert_true(shallow.imports.is_empty())
+      // `$mul_store` matches the `I64Mul + I64Store` pre-filter without folding to
+      // `umulh`, and must still fall back to `LoopAccessor` inside `$loop_mul_caller`.
+      let loop_img = c.compile_entry(7, optimize=true)
+      assert_true(loop_img.imports.is_empty())
+    }
+  }
+}
+
+///|
+test "lazy ValidatedModule::from_skeleton promotions preserve NonCollecting call-effect codegen parity" {
+  let wat =
+    #|(module
+    #|  (type $box (struct (field (mut i32))))
+    #|  (func $read_field (param (ref $box)) (result i32)
+    #|    local.get 0
+    #|    struct.get $box 0)
+    #|  (func (export "caller") (param (ref $box)) (result i32)
+    #|    local.get 0
+    #|    call $read_field
+    #|    local.get 0
+    #|    struct.get $box 0
+    #|    i32.add))
+  let bytes = @encoder.encode_bytes(@core_wat.parse(wat))
+  let eager = @validator.ValidatedModule::new(@parser.parse_module(bytes))
+  let streamed = @validator.ValidatedModule::from_skeleton(
+    @parser.parse_module_skeleton(bytes),
+  ) catch {
+    _ => fail("unexpected skeleton validation error")
+  }
   for target in [NativeTarget::AArch64, X64] {
-    let c = NovaCompiler::prepare(input, target)
-    // Promoting `deep_caller` visits `$w2` at depth 2 without translating `$leaf`.
-    c.compile_entry(4, optimize=true) |> ignore
-    // Promoting `shallow_caller` next reaches `$w2` at depth 0 and must rescan it
-    // so `$w2 -> $leaf` collapses completely.
-    let shallow = c.compile_entry(5, optimize=true)
-    assert_true(shallow.imports.is_empty())
-    // `$mul_store` matches the `I64Mul + I64Store` pre-filter without folding to
-    // `umulh`, and must still fall back to `LoopAccessor` inside `$loop_mul_caller`.
-    let loop_img = c.compile_entry(7, optimize=true)
-    assert_true(loop_img.imports.is_empty())
+    let eager_compiler = NovaCompiler::prepare(
+      eager,
+      target,
+      source_module=Some(bytes),
+      force_subtype_indirect_check=None,
+    )
+    let lazy_compiler = NovaCompiler::prepare(
+      streamed,
+      target,
+      source_module=Some(bytes),
+      force_subtype_indirect_check=None,
+    )
+    let eager_code = eager_compiler.compile_entry(1, optimize=true).functions[0].code
+    let lazy_code = lazy_compiler.compile_entry(1, optimize=true).functions[0].code
+    assert_eq(lazy_code, eager_code)
+  }
+}
+
+///|
+test "lazy NovaCompiler promotion probes folded constant targets in >64-slot private tables" {
+  let elem_funcs = Array::make(70, "$noop")
+  elem_funcs[69] = "$add7"
+  let elem_list = elem_funcs.join(" ")
+  let wat =
+    $|(module
+    #|  (type $fn_ty (func (param i32) (result i32)))
+    #|  (table 70 70 funcref)
+    $|  (elem (i32.const 0) \{elem_list})
+    #|  (func $noop (type $fn_ty) (param i32) (result i32) local.get 0)
+    #|  (func $add7 (type $fn_ty) (param i32) (result i32)
+    #|    local.get 0 i32.const 7 i32.add)
+    #|  (func (export "run") (param i32) (result i32)
+    #|    local.get 0 i32.const 71 i32.const 2 i32.sub call_indirect (type $fn_ty)))
+  let bytes = @encoder.encode_bytes(@core_wat.parse(wat))
+  let streamed = @validator.ValidatedModule::from_skeleton(
+    @parser.parse_module_skeleton(bytes),
+  ) catch {
+    _ => fail("unexpected skeleton validation error")
+  }
+  for target in [NativeTarget::AArch64, X64] {
+    let compiler = NovaCompiler::prepare(
+      streamed,
+      target,
+      source_module=Some(bytes),
+      force_subtype_indirect_check=None,
+      closed_table=true,
+    )
+    let promoted = compiler.compile_entry(2, optimize=true)
+    assert_true(promoted.functions[0].relocations.is_empty())
+  }
+}
+
+///|
+test "lazy NovaCompiler promotion matches eager codegen across transitive inlining, call_ref, and formbt" {
+  let wat =
+    #|(module
+    #|  (type $fn_ty (func (param i32) (result i32)))
+    #|  (elem declare func $target)
+    #|  (func $leaf (param i32) (result i32)
+    #|    local.get 0 i32.const 5 i32.add)
+    #|  (func $target (type $fn_ty) (param i32) (result i32)
+    #|    local.get 0 call $leaf)
+    #|  (func (export "run") (param i32) (result i32)
+    #|    local.get 0 ref.func $target call_ref $fn_ty))
+  let bytes = @encoder.encode_bytes(@core_wat.parse(wat))
+  let eager = @validator.ValidatedModule::new(@parser.parse_module(bytes))
+  let streamed = @validator.ValidatedModule::from_skeleton(
+    @parser.parse_module_skeleton(bytes),
+  ) catch {
+    _ => fail("unexpected skeleton validation error")
+  }
+  for target in [NativeTarget::AArch64, X64] {
+    for formbt in [false, true] {
+      let eager_compiler = NovaCompiler::prepare(
+        eager,
+        target,
+        source_module=Some(bytes),
+        formbt~,
+        force_subtype_indirect_check=None,
+      )
+      let lazy_compiler = NovaCompiler::prepare(
+        streamed,
+        target,
+        source_module=Some(bytes),
+        formbt~,
+        force_subtype_indirect_check=None,
+      )
+      assert_eq(
+        lazy_compiler.promotion_manifest(),
+        eager_compiler.promotion_manifest(),
+      )
+      let eager_code = eager_compiler.compile_entry(2, optimize=true).functions[0].code
+      let lazy_code = lazy_compiler.compile_entry(2, optimize=true).functions[0].code
+      assert_eq(lazy_code, eager_code)
+    }
   }
 }

@@ -11,8 +11,14 @@ pub fn instantiate_nova(
   formbt~ : Bool = false,
   source_module~ : Bytes? = None,
   instruction_sources~ : Array[Array[@types.InstructionSource]] = [],
+  closed_store~ : Bool = false,
+  closed_table~ : Bool? = None,
+  force_subtype_indirect_check~ : Bool? = None,
 ) -> (@runtime.ModuleInstance, JITModuleContext) raise @runtime.RuntimeError {
   store.with_instantiation(fn() raise @runtime.RuntimeError {
+    if validated.declares_gc_objects() {
+      store.enable_c_heap()
+    }
     let instance = @executor.instantiate_validated_module_with_imports_unstarted(
       store, validated, imports,
     )
@@ -25,6 +31,9 @@ pub fn instantiate_nova(
       formbt~,
       source_module~,
       instruction_sources~,
+      closed_store~,
+      closed_table~,
+      force_subtype_indirect_check~,
     )
     errdefer ctx.close()
     ctx.run_start(store, instance, validated)
@@ -34,6 +43,10 @@ pub fn instantiate_nova(
 
 ///|
 /// Bind an unstarted instance after its imports have been resolved.
+/// Automatically enables `store.enable_c_heap()` when `validated.declares_gc_objects()`;
+/// two-step callers that evaluate WasmGC `global`/`table`/`elem` constant
+/// initializers before binding must enable `c_heap` prior to unstarted
+/// instantiation (or use `instantiate_nova`).
 pub fn bind_nova(
   store : @runtime.Store,
   validated : @validator.ValidatedModule,
@@ -43,32 +56,81 @@ pub fn bind_nova(
   formbt~ : Bool = false,
   source_module~ : Bytes?,
   instruction_sources~ : Array[Array[@types.InstructionSource]],
+  closed_store~ : Bool = false,
+  closed_table~ : Bool? = None,
+  force_subtype_indirect_check~ : Bool? = None,
 ) -> JITModuleContext raise @runtime.RuntimeError {
-  let mod_ = validated.snapshot()
-  let lowered = rewrite_module_alias_indices_for_jit(mod_, instance)
+  if validated.declares_gc_objects() {
+    store.enable_c_heap()
+  }
+  let actual_memory_max : Int32? = if instance.mem_addrs.length() > 0 {
+    let (_, max) = store.get_mem(instance.mem_addrs[0]).get_limits()
+    max
+  } else {
+    None
+  }
+  let effective_force_subtype = match force_subtype_indirect_check {
+    Some(flag) => Some(flag)
+    None => if closed_store { None } else { Some(true) }
+  }
+  let header = validated.header_snapshot()
+  let needs_alias_rewrite = has_aliased_mutable_globals_or_tags(
+    header, instance,
+  )
   try {
-    let unchanged = physical_equal(mod_, lowered)
-    let evidence = if unchanged {
-      validated
+    let (lowered, unchanged, evidence, effective_sources) = if !needs_alias_rewrite {
+      (header, true, validated, instruction_sources)
     } else {
-      @validator.ValidatedModule::new_with_context(
-        lowered,
-        features=validated.features(),
-      )
+      let mod_ = validated.snapshot()
+      let rewritten = rewrite_module_alias_indices_for_jit(mod_, instance)
+      let same = physical_equal(mod_, rewritten)
+      let ev = if same {
+        validated
+      } else {
+        @validator.ValidatedModule::new_with_context(
+          rewritten,
+          features=validated.features(),
+        )
+      }
+      let sources = if !same &&
+        instruction_sources.is_empty() &&
+        validated.has_source_skeleton() {
+        Array::makei(validated.local_function_count(), i => {
+          let (_, src, _, _) = validated.function_with_sources_checked(i) catch {
+            _ => return []
+          }
+          if src.is_empty() {
+            []
+          } else {
+            src[:].to_owned()
+          }
+        })
+      } else {
+        instruction_sources
+      }
+      (rewritten, same, ev, sources)
+    }
+    let effective_closed_table = match closed_table {
+      Some(flag) => flag
+      None => @compiler.use_closed_table(lowered, closed_store~)
     }
     let compiler = @compiler.NovaCompiler::prepare(
       evidence,
       @compiler.host_native_target(),
       source_module=if unchanged { source_module } else { None },
-      instruction_sources~,
+      instruction_sources=effective_sources,
       enable_cancellation~,
       nan_canonicalization=store.nan_canonicalization,
       formbt~,
+      actual_memory_max~,
+      force_subtype_indirect_check=effective_force_subtype,
+      closed_table=effective_closed_table,
     )
+    let readonly_signatures = build_validated_readonly_func_signatures(evidence)
     let resolve = jit_import_resolver(instance, store)
     let jm = @compiled_jit.JITModule::load_nova(
       compiler,
-      build_func_signatures(lowered),
+      readonly_signatures,
       imp => {
         let binding = resolve(imp)
         if binding is HostImportFunctionAddr(addr) &&
@@ -79,7 +141,7 @@ pub fn bind_nova(
         }
       },
       budget~,
-      function_names=@wasmoon_jit.build_jit_function_names(lowered),
+      name_resolver=Some(idx => evidence.jit_function_name_opt(idx)),
       resource_budget=store.resource_budget,
     )
     bind_owned_jit_module_context(

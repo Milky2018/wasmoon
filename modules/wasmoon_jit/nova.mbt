@@ -22,6 +22,22 @@ fn link_nova_stub(
 }
 
 ///|
+/// Lightweight metadata for a single lazy body bump-allocated in `ExecArena`.
+pub struct InstalledNovaBody {
+  function_index : Int32
+  code_address : Int64
+  entry_address : Int64
+  code_size : Int32
+  slab_base : Int64
+  slab_committed_end : Int64
+  is_new_slab : Bool
+  priv prev_slab_used : Int32
+  priv prev_reserved_bytes : Int64
+  sources : Array[@code_object.SourceSite]
+  safepoints : Array[@code_object.SafepointSite]
+}
+
+///|
 struct NativeEntryTable {
   first : Int32
   cells : FixedArray[Int64]
@@ -29,6 +45,9 @@ struct NativeEntryTable {
   runtime : RuntimeSymbolResolver
   bridge : InstalledTrampoline
   slow : InstalledTrampoline
+  arena : @jit_ffi.ExecArenaHandle
+  mut arena_reservation : @jit_ffi.Reservation?
+  mut arena_reserved_bytes : Int64
   arm : Bool
 }
 
@@ -59,6 +78,7 @@ pub fn NativeEntryTable::new(
     e => raise PublicationFailed(message=e.to_string())
   }
   let slow = installer.install_trampoline_bytes(resolver)
+  let arena = @jit_ffi.ExecArenaHandle::new()
   let cells = FixedArray::make(count * 2, 0L)
   let runtime = RuntimeSymbolResolver::with_wasmoon_runtime_symbols()
   runtime.add_symbol("nova.bridge", bridge.entry_address())
@@ -68,6 +88,9 @@ pub fn NativeEntryTable::new(
     targets: FixedArray::make(count, 0L),
     bridge,
     slow,
+    arena,
+    arena_reservation: None,
+    arena_reserved_bytes: 0L,
     arm,
     runtime,
   }
@@ -86,13 +109,222 @@ fn NativeEntryTable::bind(
 }
 
 ///|
+/// Return the current direct-call target address for `index` within this instance.
+pub fn NativeEntryTable::target_address(
+  self : NativeEntryTable,
+  index : Int32,
+) -> Int64 {
+  if index >= 0 && index < self.targets.length() {
+    self.targets[index]
+  } else {
+    0L
+  }
+}
+
+///|
 /// Only a final local body has a negative budget. Baseline bodies still
 /// dispatch through the entry stub, even after their budget reaches zero.
-fn NativeEntryTable::is_mutable_callee(
+pub fn NativeEntryTable::is_mutable_callee(
   self : NativeEntryTable,
   index : Int32,
 ) -> Bool {
   index >= self.first && self.cells[2 * index + 1] >= 0L
+}
+
+///|
+fn NativeEntryTable::reserve_arena_bytes(
+  self : NativeEntryTable,
+  code_quota : @jit_ffi.Quota?,
+  code_size : Int32,
+) -> Int64 raise JitInstallError {
+  let prev = self.arena_reserved_bytes
+  guard code_quota is Some(quota) else { return prev }
+  let next = prev + code_size.to_int64()
+  match self.arena_reservation {
+    Some(reservation) => {
+      guard reservation.resize(next) else { raise CodeQuotaExceeded }
+    }
+    None => {
+      let reservation = @jit_ffi.Reservation::new(quota, next)
+      guard reservation.valid() else { raise CodeQuotaExceeded }
+      self.arena.bind_reservation(reservation)
+      self.arena_reservation = Some(reservation)
+    }
+  }
+  self.arena_reserved_bytes = next
+  prev
+}
+
+///|
+fn NativeEntryTable::restore_arena_bytes(
+  self : NativeEntryTable,
+  prev : Int64,
+) -> Unit {
+  if self.arena_reserved_bytes == prev {
+    return
+  }
+  if self.arena_reservation is Some(reservation) {
+    if prev <= 0L {
+      reservation.close()
+      self.arena_reservation = None
+    } else {
+      reservation.resize(prev) |> ignore
+    }
+  }
+  self.arena_reserved_bytes = prev
+}
+
+///|
+/// Fast single-body link and installation directly into the shared `ExecArena`
+/// without `Artifact` wrapping, `verify_artifact`, or `O(max_func_idx)` tables.
+pub fn NativeEntryTable::install_single(
+  self : NativeEntryTable,
+  compiler : @compiler.NovaCompiler,
+  index : Int32,
+  budget~ : Int32?,
+  optimize~ : Bool,
+  osr_ordinal~ : Int32 = 0,
+  cache~ : TieredCache? = None,
+  code_quota~ : @jit_ffi.Quota?,
+) -> InstalledNovaBody raise Error {
+  if osr_ordinal != 0 &&
+    self.has_body(index) is Some(true) &&
+    self.cells[2 * index + 1] > 0L {
+    self.cells[2 * index + 1] = 0L
+  }
+  let compiled = compiler.compile_single_body(
+    index,
+    budget~,
+    optimize~,
+    osr_ordinal~,
+    mutable_callee=Some(fn(i) {
+      !(i == index && budget is None) && self.is_mutable_callee(i)
+    }),
+  )
+  let object = compiled.object
+  let has_relocs = !object.relocations().is_empty()
+  let arm_plan = if has_relocs && self.arm {
+    Some(
+      @aarch64_target.prepare_aarch64_link(object) catch {
+        e =>
+          raise @installer.JitInstallError::RelocationFailed(
+            function_index=index,
+            message=e.to_string(),
+          )
+      },
+    )
+  } else {
+    None
+  }
+  let x64_plan = if has_relocs && !self.arm {
+    Some(
+      @x64_target.prepare_x64_link(object) catch {
+        e =>
+          raise @installer.JitInstallError::RelocationFailed(
+            function_index=index,
+            message=e.to_string(),
+          )
+      },
+    )
+  } else {
+    None
+  }
+  let code_size = match (arm_plan, x64_plan) {
+    (Some(plan), _) => plan.code().length()
+    (_, Some(plan)) => plan.code().length()
+    _ => object.code().length()
+  }
+  if compiled.entry_offset < 0 || compiled.entry_offset >= code_size {
+    raise @installer.JitInstallError::RegistrationFailed(
+      function_index=index,
+      message="entry offset is outside linked code",
+    )
+  }
+  let prev_reserved = self.reserve_arena_bytes(code_quota, code_size)
+  let code_address = self.arena.stage(code_size)
+  if code_address == 0L {
+    self.restore_arena_bytes(prev_reserved)
+    raise @installer.JitInstallError::AllocationFailed(function_index=index)
+  }
+  let targets = self.targets
+  let runtime = self.runtime
+  let entry_offset = compiled.entry_offset
+  fn resolve_symbol(target : @code_object.RelocationTarget) -> Int64? {
+    let name = match target {
+      Code(s) => s.name
+      External(s) => s.name
+      Data(_) => return None
+    }
+    if @artifact.parse_default_wasm_func_symbol(name) is Some(callee) {
+      if callee == index && entry_offset == 0 {
+        return Some(code_address)
+      }
+      if callee >= 0 && callee < targets.length() {
+        let addr = targets[callee]
+        if addr != 0L {
+          return Some(addr)
+        }
+      }
+      return None
+    }
+    runtime.resolve(name)
+  }
+  let mut committed = false
+  errdefer (if !committed {
+    self.arena.abort_stage()
+    self.restore_arena_bytes(prev_reserved)
+  })
+  let linked_array = match (arm_plan, x64_plan) {
+    (Some(plan), _) =>
+      plan.link(code_address, resolve_symbol) catch {
+        e =>
+          raise @installer.JitInstallError::RelocationFailed(
+            function_index=index,
+            message=e.to_string(),
+          )
+      }
+    (_, Some(plan)) =>
+      plan.link(code_address, resolve_symbol) catch {
+        e =>
+          raise @installer.JitInstallError::RelocationFailed(
+            function_index=index,
+            message=e.to_string(),
+          )
+      }
+    _ => object.code()
+  }
+  let bytes = Bytes::from_array(linked_array[:])
+  guard self.arena.commit_body(bytes, code_size) is Some(slab_commit) else {
+    raise @installer.JitInstallError::ProtectionFailed(function_index=index)
+  }
+  committed = true
+  let installed : InstalledNovaBody = {
+    function_index: index,
+    code_address,
+    entry_address: code_address + entry_offset.to_int64(),
+    code_size,
+    slab_base: slab_commit.slab_base,
+    slab_committed_end: slab_commit.slab_committed_end,
+    is_new_slab: slab_commit.is_new_slab,
+    prev_slab_used: slab_commit.prev_slab_used,
+    prev_reserved_bytes: prev_reserved,
+    sources: object.sources(),
+    safepoints: object.safepoints(),
+  }
+  errdefer self.rollback_last_body(installed)
+  if optimize && osr_ordinal == 0 && cache is Some(c) {
+    c.record(compiler, compiled.to_artifact(compiler))
+  }
+  installed
+}
+
+///|
+pub fn NativeEntryTable::rollback_last_body(
+  self : NativeEntryTable,
+  body : InstalledNovaBody,
+) -> Unit {
+  self.arena.rollback_body(body.prev_slab_used, body.is_new_slab)
+  self.restore_arena_bytes(body.prev_reserved_bytes)
 }
 
 ///|
@@ -212,6 +444,9 @@ pub fn NativeEntryTable::publish(
 
 ///|
 pub fn NativeEntryTable::release(self : NativeEntryTable) -> Unit {
+  self.arena.release()
+  self.arena_reservation = None
+  self.arena_reserved_bytes = 0L
   self.slow.release()
   self.bridge.release()
 }

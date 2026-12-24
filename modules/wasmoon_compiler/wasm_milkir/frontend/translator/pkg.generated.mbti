@@ -11,6 +11,8 @@ import {
 // Values
 pub fn independent_scalar_body(@types.FunctionCode, @types.FuncType, Bool) -> Bool
 
+pub fn noncollecting_instruction(@types.Instruction) -> Bool
+
 pub fn scalar_callee_candidate(@types.Module, Int32, include_void_leaves? : Bool) -> Bool
 
 pub fn translate_function(@types.Module, Int32, @embedding.EmbeddingEnvironment, name? : String, memory_max_override? : Int32?) -> @milkir.Function
@@ -20,8 +22,24 @@ pub fn translate_function_body(TranslationContext, String, @types.FuncType, Arra
 // Errors
 
 // Types and methods
+type FunctionEffectCollector
+pub fn FunctionEffectCollector::begin_body(Self) -> Unit
+pub fn FunctionEffectCollector::finish(Self) -> FunctionEffectSummary
+pub fn FunctionEffectCollector::finish_body(Self, Int32) -> Unit
+pub fn FunctionEffectCollector::new(num_imports~ : Int32, local_count~ : Int32) -> Self?
+pub fn FunctionEffectCollector::visit_control(Self, Int32, is_try_table~ : Bool) -> Bool
+pub fn FunctionEffectCollector::visit_instruction(Self, Int32, @types.Instruction) -> Bool
+
+pub(all) struct FunctionEffectSummary {
+  admitted : ReadOnlyArray[Bool]
+  read_only : ReadOnlyArray[Bool]
+  reads_memory0 : ReadOnlyArray[Bool]
+  direct_local_callees : ReadOnlyArray[ReadOnlyArray[Int32]]
+  can_track_last_users : Bool
+}
+
 type TranslationContext
-pub fn TranslationContext::from_module(@types.Module, @embedding.EmbeddingEnvironment, memory_max_override? : Int32?, func_base? : Int32, import_remap? : Array[Int32]) -> Self
+pub fn TranslationContext::from_module(@types.Module, @embedding.EmbeddingEnvironment, memory_max_override? : Int32?, func_base? : Int32, import_remap? : Array[Int32], analyze_whole_module_effects? : Bool, effect_summary? : FunctionEffectSummary?) -> Self
 pub fn TranslationContext::scalar_callees(Self, @types.Module, local_compile_mask? : Array[Bool], include_void_leaves? : Bool, instruction_sources? : Array[Array[@types.InstructionSource]]) -> Map[Int32, @milkir.Function]
 pub fn TranslationContext::specialize_bulk_memory(Self, @milkir.Function) -> Bool
 pub fn TranslationContext::take_scalar_callee(Self, Map[Int32, @milkir.Function], Int32) -> @milkir.Function?

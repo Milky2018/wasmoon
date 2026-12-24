@@ -72,13 +72,17 @@ distance from its loop header plus 20. A return or tail call costs the byte
 offset in the body plus 1,020, including a 1,000-unit call allowance. The
 compiler caps each debit at `max(1, initial_budget / 4)`. The counter stops at zero.
 
-The first promotion builds the module's MilkIR contexts and indexes bounded
-inline candidates (including wide multiplication helpers and, under `--formbt`,
-void range-check, conditional-store and allocation helpers). Promotion lazily
-translates referenced direct and function-reference targets transitively, along
-with bounded `call_ref` specialization candidates, caching templates for later
-promotions while excluding allocating templates from OSR continuations.
-Only the selected function gets a new native entry.
+The first promotion streams prevalidated Section-10 bodies once on binary
+`ModuleSkeleton` inputs to compute whole-module non-collecting call-effect
+summaries, reuses the table-mutation summary recorded during
+`ValidatedModule::from_skeleton` validation, builds the module's MilkIR
+contexts, and indexes or lazily probes bounded inline candidates (including wide
+multiplication helpers and, under `--formbt`, void range-check,
+conditional-store and allocation helpers). Promotion lazily translates
+referenced direct, function-reference, and specialized private-table targets
+transitively, along with bounded `call_ref` specialization candidates, caching
+templates for later promotions while excluding allocating templates from OSR
+continuations. Only the selected function gets a new native entry.
 
 ### On-stack replacement
 
@@ -134,7 +138,15 @@ compile_function(context, absolute_function_index) -> FunctionCode | CompileErro
 
 `prepare` records the target, [internal ABI](../modules/wasmoon_compiler/native_call_abi.mbt),
 [VMContext layout](../modules/wasmoon_compiler/native/layout/layout.mbt),
-signatures, cancellation, NaN and `formbt` policy once per context.
+type-deduplicated signatures, cancellation, NaN and `formbt` policy, and
+optional instance specialization facts (`actual_memory_max`,
+`force_subtype_indirect_check`, and `closed_table`) once per context. When
+backed by `ValidatedModule::from_skeleton`, `prepare` avoids decoding Section-10
+ASTs or `"name"` custom sections upfront; baseline compilations release
+transient ASTs immediately after emission. Whenever `formbt` or specialization
+options depart from the conservative open-Store defaults, `prepare` hashes
+semantic feature bytes into `promotion_manifest` so `.cwasm.tiered` files cannot
+mix specialized and unspecialized bodies across incompatible instances.
 
 `compile_function` rejects imports. Subtract the number of function imports
 only for [local body lookup](../modules/wasm_core/validator/validated_module.mbt).
@@ -222,24 +234,26 @@ first publication in baseline-only mode. Callers compiled before that
 switch load the slot inline. Later callers link directly to the body,
 as do recursive calls inside a final body. Published code stays immutable.
 
-When Nova installs a single promoted MilkIR function in an anonymous mapping,
-the installer spreads small helpers across page offsets. For images up to
-512 bytes it uses the function index times 256 bytes modulo the host page
-size, provided the image still fits in the same number of pages. Baseline
-bodies, OSR continuations, larger images and multi-function cache batches
-retain their original layout. Linking and PC lookup use the placed address.
-Protection and release use the original mapping base. Padding does not
-count against the code quota.
+Single baseline, promoted, and OSR bodies are installed into a shared geometric
+executable slab arena rather than creating a separate mapping per function. On
+macOS `MAP_JIT`, bodies bump-allocate at 16-byte alignment inside `64 KiB`–`2 MiB`
+slabs, toggling thread-local `pthread_jit_write_protect_np` and flushing the
+body's instruction cache range without per-function `mmap` syscalls. On Linux
+and Windows, the arena reserves `256 KiB`–`8 MiB` `PROT_NONE` / `MEM_RESERVE`
+virtual slabs (leaving unused tail pages uncommitted) and commits page-aligned
+bodies to `RX` individually so already-published code pages never revert to
+`RW`. Multi-function `.cwasm.tiered` cache batches still verify and install as
+standalone artifact images.
 
 1. The resolver preserves arguments, return area and VMContext. Allow one
    compilation in flight per function.
-2. Keep [FunctionCode](../modules/wasmoon_compiler/artifact/pkg.generated.mbti)
-   and its relocations in a private image. `wasmoon_jit` must
+2. Direct single-body installation links unlinked code objects against the
+   instance's target table in `O(code_size + relocs)`, charges exact code bytes
+   against the [code budget](resource-budgets.md), registers safepoints per
+   ordinary body, and extends the active slab's coarse trap-ownership interval
+   in place (`O(1)`). Multi-function cached images go through
    [verify](../modules/wasmoon_jit/artifact/loader/loader.mbt) and
-   [install](../modules/wasmoon_jit/artifact/installer/install.mbt) the image,
-   charge the [code budget](resource-budgets.md) and register traps, roots
-   and unwind data. The publisher registers safepoints per ordinary body
-   and refreshes the instance’s code ranges once per image.
+   [install](../modules/wasmoon_jit/artifact/installer/install.mbt).
 3. Switch the target before entering guest code so recursive calls see a
    complete entry. Retain published bodies and metadata until all active
    and suspended invocations have finished.

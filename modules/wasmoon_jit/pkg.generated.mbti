@@ -361,6 +361,19 @@ pub fn ImportFunctionResolution::equal(Self, Self) -> Bool
 pub fn ImportFunctionResolution::not_equal(Self, Self) -> Bool
 pub fn ImportFunctionResolution::to_repr(Self) -> @debug.Repr
 
+pub struct InstalledNovaBody {
+  function_index : Int32
+  code_address : Int64
+  entry_address : Int64
+  code_size : Int32
+  slab_base : Int64
+  slab_committed_end : Int64
+  is_new_slab : Bool
+  sources : Array[@code_object.SourceSite]
+  safepoints : Array[@code_object.SafepointSite]
+  // private fields
+}
+
 pub struct InstanceMetadata {
   target : @wasmoon_compiler.NativeTarget
   imports : Array[@artifact.ImportIdentity]
@@ -440,9 +453,13 @@ pub fn NativeCallableBatch::release(Self) -> Unit
 type NativeEntryTable
 pub fn NativeEntryTable::has_body(Self, Int32) -> Bool?
 pub fn NativeEntryTable::install(Self, @wasmoon_compiler.NovaCompiler, Int32, budget~ : Int32?, optimize~ : Bool, osr_ordinal? : Int32, cache? : TieredCache?, code_quota~ : @ffi.Quota?) -> @installer.InstalledCode raise
+pub fn NativeEntryTable::install_single(Self, @wasmoon_compiler.NovaCompiler, Int32, budget~ : Int32?, optimize~ : Bool, osr_ordinal? : Int32, cache? : TieredCache?, code_quota~ : @ffi.Quota?) -> InstalledNovaBody raise
+pub fn NativeEntryTable::is_mutable_callee(Self, Int32) -> Bool
 pub fn NativeEntryTable::new(Int32, Int32, code_quota~ : @ffi.Quota?) -> Self raise @installer.JitInstallError
 pub fn NativeEntryTable::publish(Self, Int32, Int64, Int64) -> Unit
 pub fn NativeEntryTable::release(Self) -> Unit
+pub fn NativeEntryTable::rollback_last_body(Self, InstalledNovaBody) -> Unit
+pub fn NativeEntryTable::target_address(Self, Int32) -> Int64
 
 type NativeFiber
 pub fn NativeFiber::cancel(Self) -> Unit raise NativeFiberError

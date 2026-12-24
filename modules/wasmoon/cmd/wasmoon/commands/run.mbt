@@ -267,6 +267,44 @@ async fn load_run_module_input(
           record_run_phase(run_metrics, "jit_plan_and_cache_lookup")
         }
       }
+      if engine is (Nova | Tiered) && explore_output is None {
+        if !preload && !cache_probed {
+          record_run_phase(run_metrics, "read_and_parse")
+        }
+        let validated = @validator.ValidatedModule::from_skeleton(
+          skeleton,
+          features~,
+          with_context=true,
+        ) catch {
+          Parse(e) => raise LoadFailed("\{ParseModuleError(e.to_string())}")
+          Validate(err) =>
+            raise ValidateFailed(
+              "\{ValidateModuleError(@options.validation_message(err))}",
+            )
+        }
+        if features.stack_switching &&
+          features.gc &&
+          validated.uses_continuation_gc_storage() {
+          raise ValidateFailed(
+            @runtime.RuntimeError::UnsupportedGcContinuationStorage.to_string(),
+          )
+        }
+        if !preload {
+          @logger.debug(
+            "Module loaded: \{decl_mod.funcs.length()} functions, \{decl_mod.imports.length()} imports",
+          )
+          record_run_phase(run_metrics, "validate")
+        }
+        return {
+          module_: validated.header_snapshot(),
+          validated,
+          bytes: Some(bytes),
+          sources: [],
+          skeleton: Some(skeleton),
+          cached_loaded: None,
+          cache_probed,
+        }
+      }
       let (full_mod, sources) = skeleton.decode_all_bodies_with_sources() catch {
         e => raise LoadFailed("\{ParseModuleError(e.to_string())}")
       }
@@ -602,7 +640,8 @@ async fn run_with_options_in_cache(
         store, evidence, imports,
       )
       if @core_jit.has_aliased_mutable_globals_or_tags(module_, instance) {
-        if cached_artifact is Some(_) && loaded_input.skeleton is Some(skeleton) {
+        if (cached_artifact is Some(_) || evidence.has_lazy_bodies()) &&
+          loaded_input.skeleton is Some(skeleton) {
           let (full_mod, full_sources) = skeleton.decode_all_bodies_with_sources() catch {
             err => raise InvalidModule(err.to_string())
           }
@@ -775,6 +814,7 @@ async fn run_with_options_in_cache(
           instruction_sources=sources,
           budget=if engine is Tiered { Some(32_000_000) } else { None },
           formbt=engine is Tiered && formbt,
+          closed_store=!preload && closed_store,
         )
       }
       errdefer close_context(ctx)

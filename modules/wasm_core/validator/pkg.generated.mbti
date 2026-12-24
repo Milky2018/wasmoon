@@ -65,6 +65,11 @@ pub(all) suberror FeatureConflict {
   FeatureConflict(Array[String])
 }
 
+pub(all) suberror SkeletonValidationError {
+  Parse(@parser.ParserError)
+  Validate(ValidationError)
+}
+
 #derive(@debug.Debug)
 pub(all) suberror ValidationError {
   DisabledFeature(String, String?)
@@ -116,20 +121,28 @@ pub fn ValidatedModule::declares_gc_objects(Self) -> Bool
 pub fn ValidatedModule::elems(Self) -> ReadOnlyArray[@types.Element]
 pub fn ValidatedModule::exports(Self) -> ReadOnlyArray[@types.Export]
 pub fn ValidatedModule::features(Self) -> WasmFeatures
+pub fn ValidatedModule::from_skeleton(@parser.ModuleSkeleton, features? : WasmFeatures, with_context? : Bool) -> Self raise SkeletonValidationError
 pub fn ValidatedModule::from_trusted_cache_skeleton(@parser.ModuleSkeleton, features? : WasmFeatures, required_feature_bits? : Int32, compilation_summary? : (Int64, Int32)?, uses_continuation_gc_storage? : Bool?) -> Self raise ValidationError
 pub fn ValidatedModule::funcs(Self) -> ReadOnlyArray[Int32]
 pub fn ValidatedModule::function(Self, Int32) -> (@types.FunctionCode, Int32, @types.FuncType)?
+pub fn ValidatedModule::function_body_byte_length(Self, Int32) -> Int32
 pub fn ValidatedModule::function_checked(Self, Int32) -> (@types.FunctionCode, Int32, @types.FuncType) raise ValidationError
 pub fn ValidatedModule::function_name(Self, Int32) -> String?
+pub fn ValidatedModule::function_with_sources_checked(Self, Int32, capture_sources? : Bool, retain? : Bool) -> (@types.FunctionCode, ReadOnlyArray[@types.InstructionSource], Int32, @types.FuncType) raise ValidationError
 pub fn ValidatedModule::globals(Self) -> ReadOnlyArray[@types.Global]
+pub fn ValidatedModule::has_lazy_bodies(Self) -> Bool
+pub fn ValidatedModule::has_source_skeleton(Self) -> Bool
+pub fn ValidatedModule::header_snapshot(Self) -> @types.Module
 pub fn ValidatedModule::imports(Self) -> ReadOnlyArray[@types.Import]
 pub fn ValidatedModule::jit_function_name(Self, Int32) -> String
 pub fn ValidatedModule::jit_function_name_opt(Self, Int32) -> String?
 pub fn ValidatedModule::local_function_count(Self) -> Int32
 pub fn ValidatedModule::memories(Self) -> ReadOnlyArray[@types.MemoryType]
+pub fn ValidatedModule::mutated_tables(Self) -> ReadOnlyArray[Bool]?
 pub fn ValidatedModule::new(@types.Module, features? : WasmFeatures) -> Self raise ValidationError
 pub fn ValidatedModule::new_with_context(@types.Module, features? : WasmFeatures) -> Self raise ValidationError
 pub fn ValidatedModule::required_feature_bits(Self) -> Int32
+pub fn ValidatedModule::scan_prevalidated_bodies(Self, (Int32, ((@parser.ScannedControlOp) -> Bool, (@types.Instruction) -> Bool) -> Bool) -> Bool) -> Bool
 pub fn ValidatedModule::snapshot(Self) -> @types.Module
 pub fn ValidatedModule::start(Self) -> Int32?
 pub fn ValidatedModule::tables(Self) -> ReadOnlyArray[@types.Table]

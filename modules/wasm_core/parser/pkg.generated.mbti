@@ -27,8 +27,13 @@ pub fn ModuleSkeleton::declarations(Self) -> @types.Module
 pub fn ModuleSkeleton::decode_all_bodies_with_sources(Self, limits? : ParseLimits, admit_work? : (Int64) -> Bool) -> (@types.Module, Array[Array[@types.InstructionSource]]) raise ParserError
 pub fn ModuleSkeleton::decode_all_function_names(Self) -> Map[Int32, String] raise ParserError
 pub fn ModuleSkeleton::decode_function_body(Self, Int32) -> @types.FunctionCode raise ParserError
+pub fn ModuleSkeleton::decode_function_body_with_sources(Self, Int32, capture_sources? : Bool, charge_work? : Bool) -> (@types.FunctionCode, Array[@types.InstructionSource]) raise ParserError
+pub fn ModuleSkeleton::function_body_byte_length(Self, Int32) -> Int32
 pub fn ModuleSkeleton::local_function_count(Self) -> Int32
 pub fn ModuleSkeleton::lookup_function_name(Self, Int32) -> String?
+pub fn ModuleSkeleton::measure_function_name_units(Self) -> Int64 raise ParserError
+pub fn ModuleSkeleton::scan_all_function_bodies(Self, (Int32, ArrayView[@types.ValueType], ((ScannedControlOp) -> Unit raise, (@types.Instruction) -> Unit raise) -> Unit raise) -> Unit raise) -> Unit raise
+pub fn ModuleSkeleton::scan_prevalidated_function_bodies(Self, (Int32, ((ScannedControlOp) -> Bool, (@types.Instruction) -> Bool) -> Bool) -> Bool) -> Bool
 
 #derive(@debug.Debug)
 pub(all) struct ParseLimits {
@@ -42,6 +47,15 @@ type Parser
 pub fn Parser::Parser(Bytes) -> Self
 pub fn Parser::to_repr(Self) -> @debug.Repr
 pub impl @debug.Debug for Parser
+
+pub(all) enum ScannedControlOp {
+  Block(@types.BlockType)
+  Loop(@types.BlockType)
+  If(@types.BlockType)
+  TryTable(@types.BlockType, Array[@types.CatchHandler])
+  Else
+  End
+}
 
 // Type aliases
 

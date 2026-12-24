@@ -3,8 +3,18 @@ priv struct LazyValidatedBodies {
   validation_ctx : ValidationContext
   skeleton : @parser.ModuleSkeleton
   decoded_codes : FixedArray[@types.FunctionCode?]
+  decoded_sources : FixedArray[ReadOnlyArray[@types.InstructionSource]?]
+  bodies_prevalidated : Bool
+  mutated_tables : ReadOnlyArray[Bool]?
   mut all_codes_materialized : Bool
   mut names_materialized : Bool
+}
+
+///|
+/// Structured error returned when validating a binary `@parser.ModuleSkeleton`.
+pub(all) suberror SkeletonValidationError {
+  Parse(@parser.ParserError)
+  Validate(ValidationError)
 }
 
 ///|
@@ -469,6 +479,9 @@ pub fn ValidatedModule::from_trusted_cache_skeleton(
     validation_ctx,
     skeleton,
     decoded_codes: FixedArray::make(count, None),
+    decoded_sources: FixedArray::make(count, None),
+    bodies_prevalidated: false,
+    mutated_tables: None,
     all_codes_materialized: count == 0,
     names_materialized: false,
   }
@@ -484,34 +497,182 @@ pub fn ValidatedModule::from_trusted_cache_skeleton(
 }
 
 ///|
-fn ValidatedModule::materialize_one_code_checked(
+fn measure_declaration_compilation_units(
+  module_ : @types.Module,
+) -> (Int64, Int32) {
+  let decl_only : @types.Module = { ..module_, codes: [], func_names: Map([]), }
+  let (base_units, base_depth) = measure_module_compilation_units(decl_only)
+  (base_units + module_.funcs.length().to_int64(), base_depth)
+}
+
+///|
+/// Validate an entire `@parser.ModuleSkeleton` eagerly—including every
+/// Section-10 function body via zero-AST streaming validation—while keeping
+/// per-function ASTs, `InstructionSource` arrays, and `"name"` entries lazy.
+pub fn ValidatedModule::from_skeleton(
+  skeleton : @parser.ModuleSkeleton,
+  features~ : WasmFeatures = WasmFeatures(),
+  with_context~ : Bool = false,
+) -> ValidatedModule raise SkeletonValidationError {
+  let module_ = { ..skeleton.declarations(), codes: [], func_names: Map([]), }
+  let validation_ctx = validate_declarations_and_context(module_, features) catch {
+    err => raise Validate(decorate_validation_error(err, with_context))
+  }
+  let count = module_.funcs.length()
+  let num_imports = @types.count_func_imports(module_.imports)
+  let total_tables = validation_ctx.tables.length()
+  let mutated_tables = FixedArray::make(total_tables, false)
+  let has_cont_types = types_declare_continuation_gc_storage(module_.types[:])
+  let cont_gc_type_mask = if has_cont_types {
+    FixedArray::makei(module_.types.length(), idx => {
+      match module_.types[idx].composite {
+        Struct(st) =>
+          st.fields.any(f => {
+            f.storage_type is Val(ty) && ty.is_continuation_ref()
+          })
+        Array(arr) =>
+          arr.element.storage_type is Val(ty) && ty.is_continuation_ref()
+        Func(_) | Cont(_) => false
+      }
+    })
+  } else {
+    []
+  }
+  let uses_cont_gc = Ref(
+    if has_cont_types {
+      detect_continuation_gc_storage(module_)
+    } else {
+      false
+    },
+  )
+  let (decl_units, decl_depth) = measure_declaration_compilation_units(module_)
+  let units = Ref(decl_units)
+  let max_depth = Ref(decl_depth)
+  skeleton.scan_all_function_bodies(fn(i, locals, stream) raise Error {
+    let func_idx = num_imports + i
+    let type_idx = validation_ctx.funcs[func_idx]
+    if type_idx < 0 || type_idx >= validation_ctx.types.length() {
+      raise decorate_validation_error(
+        InvalidTypeIndex(type_idx),
+        with_context,
+        func_idx~,
+      )
+    }
+    let func_type = validation_ctx.get_func_type(type_idx)
+    validate_streamed_function(
+      validation_ctx,
+      func_type,
+      locals,
+      stream,
+      func_idx=if with_context { Some(func_idx) } else { None },
+      mutated_tables,
+      cont_gc_type_mask,
+      uses_cont_gc,
+      units,
+      max_depth,
+    )
+  }) catch {
+    @parser.ParserError::_ as err => raise Parse(err)
+    ValidationError::_ as err => raise Validate(err)
+    other => raise Validate(TypeMismatch(other.to_string()))
+  }
+  let name_units = skeleton.measure_function_name_units() catch {
+    err => raise Parse(err)
+  }
+  let canonical = ReadOnlyArray::from_array(
+    validation_ctx.subtyping_ctx.canonical1.to_owned(),
+  )
+  let mutated_readonly = ReadOnlyArray::from_array(
+    Array::makei(mutated_tables.length(), i => mutated_tables[i]),
+  )
+  let lazy_bodies : LazyValidatedBodies = {
+    validation_ctx,
+    skeleton,
+    decoded_codes: FixedArray::make(count, None),
+    decoded_sources: FixedArray::make(count, None),
+    bodies_prevalidated: true,
+    mutated_tables: Some(mutated_readonly),
+    all_codes_materialized: count == 0,
+    names_materialized: false,
+  }
+  make_validated_module(
+    module_,
+    features,
+    required_feature_bits=validation_ctx.used_features.val,
+    canonical~,
+    compilation_summary=Some((units.val + name_units, max_depth.val)),
+    uses_continuation_gc_storage_hint=Some(uses_cont_gc.val),
+    lazy_bodies=Some(lazy_bodies),
+  ) catch {
+    err => raise Validate(decorate_validation_error(err, with_context))
+  }
+}
+
+///|
+fn ValidatedModule::materialize_one_code_with_sources_checked(
   self : ValidatedModule,
   index : Int32,
-) -> @types.FunctionCode raise ValidationError {
+  capture_sources~ : Bool,
+  retain~ : Bool = true,
+) -> (@types.FunctionCode, ReadOnlyArray[@types.InstructionSource]) raise ValidationError {
   let count = self.funcs_view.length()
   guard index >= 0 && index < count else { raise InvalidFunctionIndex(index) }
+  let empty_sources : ReadOnlyArray[@types.InstructionSource] = []
   match self.lazy_bodies {
     None =>
       if index < self.module_.codes.length() {
-        self.module_.codes[index]
+        (self.module_.codes[index], empty_sources)
       } else {
         raise InvalidFunctionIndex(index)
       }
     Some(deferred) => {
       if deferred.decoded_codes[index] is Some(code) {
-        return code
+        if !capture_sources {
+          return (
+            code,
+            deferred.decoded_sources[index].unwrap_or(empty_sources),
+          )
+        }
+        if deferred.decoded_sources[index] is Some(sources) {
+          return (code, sources)
+        }
       }
-      let code = deferred.skeleton.decode_function_body(index) catch {
+      let (code, raw_sources) = deferred.skeleton.decode_function_body_with_sources(
+        index,
+        capture_sources~,
+        charge_work=!deferred.bodies_prevalidated &&
+          deferred.decoded_codes[index] is None,
+      ) catch {
         err =>
           raise TypeMismatch("malformed lazy function body \{index}: \{err}")
       }
-      let type_idx = self.funcs_view[index]
-      let func_type = self.module_.validated_func_type_at(type_idx)
-      validate_function(deferred.validation_ctx, func_type, code)
-      deferred.decoded_codes[index] = Some(code)
-      code
+      if !deferred.bodies_prevalidated {
+        let type_idx = self.funcs_view[index]
+        let func_type = self.module_.validated_func_type_at(type_idx)
+        validate_function(deferred.validation_ctx, func_type, code)
+      }
+      let sources = if raw_sources.is_empty() {
+        empty_sources
+      } else {
+        ReadOnlyArray::from_array(raw_sources)
+      }
+      if retain || !deferred.bodies_prevalidated {
+        deferred.decoded_codes[index] = Some(code)
+        if capture_sources {
+          deferred.decoded_sources[index] = Some(sources)
+        }
+      }
+      (code, sources)
     }
   }
+}
+
+///|
+fn ValidatedModule::materialize_one_code_checked(
+  self : ValidatedModule,
+  index : Int32,
+) -> @types.FunctionCode raise ValidationError {
+  self.materialize_one_code_with_sources_checked(index, capture_sources=false).0
 }
 
 ///|
@@ -588,6 +749,97 @@ pub fn ValidatedModule::declaration_snapshot(
     tags: self.module_.tags.copy(),
     func_names: Map([]),
   }
+}
+
+///|
+/// Copy module-level declarations including local function type indices (`funcs`)
+/// without duplicating per-function code bodies or debug function-name maps.
+pub fn ValidatedModule::header_snapshot(
+  self : ValidatedModule,
+) -> @types.Module {
+  { ..self.declaration_snapshot(), funcs: self.module_.funcs.copy(), }
+}
+
+///|
+/// Return true when Section-10 function bodies are still stored lazily in a
+/// backing `ModuleSkeleton` rather than materialized in memory.
+pub fn ValidatedModule::has_lazy_bodies(self : ValidatedModule) -> Bool {
+  self.lazy_bodies is Some(deferred) && !deferred.all_codes_materialized
+}
+
+///|
+/// Return true when this evidence retains a backing `ModuleSkeleton` from
+/// which per-function `InstructionSource` offsets can be decoded on demand,
+/// even after `snapshot()` has materialized all `FunctionCode` bodies.
+pub fn ValidatedModule::has_source_skeleton(self : ValidatedModule) -> Bool {
+  self.lazy_bodies is Some(_)
+}
+
+///|
+/// Return the raw Section-10 byte length of local function `index` when backed
+/// by a `ModuleSkeleton`, or `0` when unavailable.
+pub fn ValidatedModule::function_body_byte_length(
+  self : ValidatedModule,
+  index : Int32,
+) -> Int32 {
+  match self.lazy_bodies {
+    Some(deferred) => deferred.skeleton.function_body_byte_length(index)
+    None => 0
+  }
+}
+
+///|
+/// Precomputed whole-module mutated-table mask (`table.set`/`grow`/`fill`/`init`/`copy`)
+/// recorded during streaming Section-10 validation, if available.
+pub fn ValidatedModule::mutated_tables(
+  self : ValidatedModule,
+) -> ReadOnlyArray[Bool]? {
+  match self.lazy_bodies {
+    Some(deferred) => deferred.mutated_tables
+    None => None
+  }
+}
+
+///|
+/// Stream prevalidated Section-10 function bodies without allocating ASTs,
+/// stopping early when any visitor callback returns `false`. Returns `false` if
+/// this module is not backed by prevalidated `ModuleSkeleton` slices or if the
+/// visitor requested an early stop.
+pub fn ValidatedModule::scan_prevalidated_bodies(
+  self : ValidatedModule,
+  on_body : (
+    Int32,
+    ((@parser.ScannedControlOp) -> Bool, (@types.Instruction) -> Bool) -> Bool,
+  ) -> Bool,
+) -> Bool {
+  match self.lazy_bodies {
+    Some(deferred) if deferred.bodies_prevalidated =>
+      deferred.skeleton.scan_prevalidated_function_bodies(on_body)
+    _ => false
+  }
+}
+
+///|
+/// On-demand lookup of a defined function's validated code, immutable parser
+/// `InstructionSource` table, type index, and signature.
+pub fn ValidatedModule::function_with_sources_checked(
+  self : ValidatedModule,
+  index : Int32,
+  capture_sources~ : Bool = true,
+  retain~ : Bool = true,
+) -> (
+  @types.FunctionCode,
+  ReadOnlyArray[@types.InstructionSource],
+  Int32,
+  @types.FuncType,
+) raise ValidationError {
+  let (code, sources) = self.materialize_one_code_with_sources_checked(
+    index,
+    capture_sources~,
+    retain~,
+  )
+  let type_index = self.funcs_view[index]
+  (code, sources, type_index, self.module_.validated_func_type_at(type_index))
 }
 
 ///|
