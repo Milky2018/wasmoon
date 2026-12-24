@@ -1,11 +1,37 @@
 ///|
+const MAX_COVERED_BASES : Int32 = 4
+
+///|
 const MAX_WORD_PAIR_LOOKAHEAD : Int32 = 8
+
+///|
+const MAX_WORD_PAIR_BASE_OFFSET : Int64 = 252L
+
+///|
+const MAX_WORD_PAIR_MEMBER_OFFSET : Int64 = 256L
+
+///|
+const MAX_U32_OFFSET : Int64 = 0xffffffffL
 
 ///|
 priv struct LinearAccessResult {
   changed : Bool
   needs_cleanup : Bool
   needs_cfg_cleanup : Bool
+}
+
+///|
+priv struct HeapAccessRange {
+  mem_base : @milkir.Value
+  index : @milkir.Value
+  offset : Int64
+  width : Int64
+}
+
+///|
+priv struct CoveredRange {
+  addr : @milkir.Value
+  end : Int64
 }
 
 ///|
@@ -22,60 +48,58 @@ fn access_type_bytes(ty : @milkir.Type) -> Int64 {
 fn heap_access_range(
   function : @milkir.Function,
   inst : @milkir.Inst,
-) -> (@milkir.Value, @milkir.Value, Int64, Int64)? {
-  let (offset, width) = match inst.opcode {
-    Memory(Load(ty) | Store(ty)) => (0L, access_type_bytes(ty))
-    Memory(LoadAt(ty, off) | StoreAt(ty, off)) => (off, access_type_bytes(ty))
-    Memory(LoadNarrow(_, bits, _) | StoreNarrow(bits)) =>
-      (0L, (bits / 8).to_int64())
-    Memory(LoadNarrowAt(_, bits, _, off) | StoreNarrowAt(bits, off)) =>
-      (off, (bits / 8).to_int64())
+) -> HeapAccessRange? {
+  let width = match inst.opcode {
+    Memory(Load(ty) | Store(ty) | LoadAt(ty, _) | StoreAt(ty, _)) =>
+      access_type_bytes(ty)
+    Memory(
+      LoadNarrow(_, bits, _)
+      | StoreNarrow(bits)
+      | LoadNarrowAt(_, bits, _, _)
+      | StoreNarrowAt(bits, _),
+    ) => (bits / 8).to_int64()
     _ => return None
+  }
+  let offset = match inst.scalar_memory_offset() {
+    Some(Immediate(off)) => off
+    Some(Operand(off_val)) =>
+      match function.defining_inst(off_val) {
+        Some({ opcode: Scalar(IntConst(off)), .. }) => off
+        _ => return None
+      }
+    None => return None
   }
   guard width > 0L &&
     offset >= 0L &&
-    offset <= 0xffffffffL &&
-    inst.args.length() >= 1 else {
+    offset <= MAX_U32_OFFSET &&
+    inst.args.get(0) is Some(address) &&
+    heap_zero_base_and_index(function, address) is Some((mem_base, index)) else {
     return None
   }
-  let address = inst.args[0]
-  guard function.defining_inst(address)
-    is Some({ opcode: Scalar(IntBinary(Add)), args: [base, index], .. }) &&
-    function.defining_inst(index) is Some(index_def) &&
-    (
-      index_def.opcode is Scalar(Convert(UnsignedExtend)) ||
-      (index_def.opcode is Scalar(IntConst(k)) && k >= 0L && k <= 0xffffffffL)
-    ) &&
-    function.defining_inst(base)
-    is Some({ opcode: Scalar(Convert(Bitcast)), args: [ptr], .. }) &&
-    function.defining_inst(ptr) is Some({ opcode: GlobalValue(g), .. }) &&
-    function.global_value_data(g) is Some(ContextField(_, _, Heap(0))) else {
-    return None
-  }
-  Some((base, index, offset, width))
+  Some({ mem_base, index, offset, width, })
 }
 
 ///|
 fn record_covered_range(
-  covered : Array[(@milkir.Value, Int64)],
+  covered : Array[CoveredRange],
   addr : @milkir.Value,
   end : Int64,
 ) -> Unit {
   for i, entry in covered {
-    if entry.0 == addr {
-      if end > entry.1 {
-        covered[i] = (addr, end)
+    if entry.addr == addr {
+      if end > entry.end {
+        covered[i] = { addr, end, }
       }
       return
     }
   }
-  if covered.length() < 4 {
-    covered.push((addr, end))
+  if covered.length() < MAX_COVERED_BASES {
+    covered.push({ addr, end, })
   } else {
-    covered[0] = covered[1]
-    covered[1] = covered[2]
-    covered[2] = covered[3]
-    covered[3] = (addr, end)
+    for i in 0..<(MAX_COVERED_BASES - 1) {
+      covered[i] = covered[i + 1]
+    }
+    covered[MAX_COVERED_BASES - 1] = { addr, end, }
   }
 }
 
@@ -91,7 +115,7 @@ fn simplify_linear_accesses(
   let mut needs_cleanup = false
   let mut needs_cfg_cleanup = false
   let mut uses : Array[Int32]? = None
-  let covered : Array[(@milkir.Value, Int64)] = Array(capacity=4)
+  let covered : Array[CoveredRange] = Array(capacity=MAX_COVERED_BASES)
   for block in f.blocks {
     covered.clear()
     let mut previous : @milkir.Inst? = None
@@ -129,6 +153,9 @@ fn simplify_linear_accesses(
         continue
       }
       if pure_non_trapping_op(inst.opcode) {
+        if !pure_address_op(inst.opcode) {
+          previous = None
+        }
         continue
       }
       if inst.opcode is (Call(_) | Ext(_, _)) {
@@ -136,18 +163,18 @@ fn simplify_linear_accesses(
         covered.clear()
         continue
       }
-      guard heap_access_range(f, inst)
-        is Some((mem_base, index, raw_offset, width)) else {
+      guard heap_access_range(f, inst) is Some(access) else {
         previous = None
         continue
       }
       let is_word_at = inst.opcode is Memory(LoadAt(I32, _) | StoreAt(I32, _))
-      let mut offset = raw_offset
+      let mut offset = access.offset
       let mut addr = inst.args[0]
       let mut matched_slot = -1
       let mut prior = 0L
       for slot, entry in covered {
-        let (base, end) = entry
+        let base = entry.addr
+        let end = entry.end
         if @generic.same_address_expression(f, base, addr, 6) {
           if is_word_at && addr != base {
             inst.args[0] = base
@@ -166,10 +193,11 @@ fn simplify_linear_accesses(
           mem_a == mem_b &&
           f.defining_inst(idx_a)
           is Some({ opcode: Scalar(IntConst(k_base)), .. }) &&
-          f.defining_inst(index) is Some({ opcode: Scalar(IntConst(k)), .. }) &&
+          f.defining_inst(access.index)
+          is Some({ opcode: Scalar(IntConst(k)), .. }) &&
           k_base >= 0L &&
           k + offset >= k_base &&
-          k + offset - k_base <= 252L {
+          k + offset - k_base <= MAX_WORD_PAIR_BASE_OFFSET {
           let rel = k + offset - k_base
           inst.args[0] = base
           addr = base
@@ -187,9 +215,9 @@ fn simplify_linear_accesses(
           break
         }
       }
-      let end = offset + width
+      let end = offset + access.width
       if matched_slot >= 0 {
-        covered[matched_slot] = (addr, prior.max(end))
+        covered[matched_slot] = { addr, end: prior.max(end), }
       } else {
         record_covered_range(covered, addr, end)
       }
@@ -256,10 +284,11 @@ fn simplify_linear_accesses(
             Some((addr, offset, second_bits, first_bits))
           }
         } else if heap_i32_address(f, first) is Some((first_mem, first_idx, _)) &&
-          first_mem == mem_base &&
+          first_mem == access.mem_base &&
           f.defining_inst(first_idx)
           is Some({ opcode: Scalar(IntConst(k1)), .. }) &&
-          f.defining_inst(index) is Some({ opcode: Scalar(IntConst(k2)), .. }) &&
+          f.defining_inst(access.index)
+          is Some({ opcode: Scalar(IntConst(k2)), .. }) &&
           k1 >= 0L &&
           k2 >= 0L {
           let c1 = k1 + off
@@ -318,6 +347,21 @@ fn simplify_linear_accesses(
 }
 
 ///|
+fn word_pair_candidate(inst : @milkir.Inst) -> (Int64, Bool)? {
+  guard inst.metadata.contains(NonTrappingUnshared) else { return None }
+  let (off, is_load) = match inst.opcode {
+    Memory(LoadAt(I32, off)) if inst.args.length() == 1 => (off, true)
+    Memory(StoreAt(I32, off)) if inst.args.length() == 2 => (off, false)
+    _ => return None
+  }
+  if off >= 0L && off <= MAX_WORD_PAIR_MEMBER_OFFSET && (off & 3L) == 0L {
+    Some((off, is_load))
+  } else {
+    None
+  }
+}
+
+///|
 /// Group two proven non-trapping 32-bit word accesses separated only by a
 /// bounded run of pure non-trapping operations so target lowering can select
 /// paired load/store opcodes in linear time.
@@ -334,19 +378,9 @@ fn pair_adjacent_word_accesses(
   let mut i = 0
   while i + 1 < insts.length() {
     let first = insts[i]
-    let (off_a, is_load) = match first.opcode {
-      Memory(LoadAt(I32, off)) if first.metadata.contains(NonTrappingUnshared) &&
-        off >= 0L &&
-        off <= 256L &&
-        (off & 3L) == 0L => (off, true)
-      Memory(StoreAt(I32, off)) if first.metadata.contains(NonTrappingUnshared) &&
-        off >= 0L &&
-        off <= 256L &&
-        (off & 3L) == 0L => (off, false)
-      _ => {
-        i += 1
-        continue
-      }
+    guard word_pair_candidate(first) is Some((off_a, is_load)) else {
+      i += 1
+      continue
     }
     let limit = (i + 1 + MAX_WORD_PAIR_LOOKAHEAD).min(insts.length() - 1)
     let mut j = i + 1
@@ -354,23 +388,15 @@ fn pair_adjacent_word_accesses(
       j += 1
     }
     let second = insts[j]
-    let matched_off = match (is_load, second.opcode) {
-      (true, Memory(LoadAt(I32, off_b))) if second.metadata.contains(
-          NonTrappingUnshared,
-        ) &&
-        second.args.length() == 1 &&
-        second.args[0] == first.args[0] => Some(off_b)
-      (false, Memory(StoreAt(I32, off_b))) if second.metadata.contains(
-          NonTrappingUnshared,
-        ) &&
-        second.args.length() == 2 &&
+    let matched_off = match word_pair_candidate(second) {
+      Some((off_b, second_load)) if second_load == is_load &&
         second.args[0] == first.args[0] => Some(off_b)
       _ => None
     }
     if matched_off is Some(off_b) {
       let low = off_a.min(off_b)
       if low >= 0L &&
-        low <= 252L &&
+        low <= MAX_WORD_PAIR_BASE_OFFSET &&
         (low & 3L) == 0L &&
         off_a.max(off_b) == low + 4L {
         if j == i + 1 {

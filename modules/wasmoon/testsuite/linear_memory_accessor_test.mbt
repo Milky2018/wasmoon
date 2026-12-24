@@ -101,3 +101,44 @@ test "bounds-covered dual-pointer word pairs and wrapping i32 addresses match in
     ),
   )
 }
+
+///|
+test "memory64 and custom 1-byte page memories preserve exact adjacent word bounds" {
+  let mem64_source =
+    #|(module (memory i64 1)
+    #|  (func (export "pair64") (param $p i64) (result i32)
+    #|    (i32.store (local.get $p) (i32.const 19))
+    #|    (i32.store offset=4 (local.get $p) (i32.const 23))
+    #|    (i32.add (i32.load (local.get $p)) (i32.load offset=4 (local.get $p)))))
+  inspect(
+    @testsuite.compare_jit_interp(mem64_source, "pair64", [I64(16L)]),
+    content="matched",
+  )
+  assert_true(
+    @testsuite.compare_result_errors_contain(
+      @testsuite.compare_jit_interp(mem64_source, "pair64", [I64(65532L)]),
+      "out of bounds memory access",
+    ),
+  )
+
+  let custom_page_source =
+    #|(module (memory 8 16 (pagesize 1))
+    #|  (func (export "in_min") (result i32)
+    #|    (i32.store (i32.const 0) (i32.const 13))
+    #|    (i32.store (i32.const 4) (i32.const 29))
+    #|    (i32.add (i32.load (i32.const 0)) (i32.load (i32.const 4))))
+    #|  (func (export "past_min") (result i32)
+    #|    (i32.store (i32.const 4) (i32.const 13))
+    #|    (i32.store (i32.const 8) (i32.const 29))
+    #|    (i32.add (i32.load (i32.const 4)) (i32.load (i32.const 8)))))
+  inspect(
+    @testsuite.compare_jit_interp(custom_page_source, "in_min", []),
+    content="matched",
+  )
+  assert_true(
+    @testsuite.compare_result_errors_contain(
+      @testsuite.compare_jit_interp(custom_page_source, "past_min", []),
+      "out of bounds memory access",
+    ),
+  )
+}
