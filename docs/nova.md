@@ -3,6 +3,9 @@
 Nova is Wasmoon's experimental single-pass baseline compiler for AArch64 and x64.
 Native Core `wasmoon run` defaults to `--engine tiered`, which promotes hot
 functions to the optimizing JIT. Use `--engine nova` for Nova alone.
+`--formbt` tunes Tier 1 promotions in `--engine tiered` as well as
+`--engine eager` (on `run` and `test`), using separate `.cwasm` and
+`.cwasm.tiered` cache identities; baseline-only `--engine nova` rejects it.
 
 Before running the start function, Tiered probes the JIT cache independently
 for each binary preload and for a binary main module with an entry export.
@@ -69,9 +72,12 @@ distance from its loop header plus 20. A return or tail call costs the byte
 offset in the body plus 1,020, including a 1,000-unit call allowance. The
 compiler caps each debit at `max(1, initial_budget / 4)`. The counter stops at zero.
 
-The first promotion builds the module's MilkIR contexts and indexes potential
-wide multiplication helpers. On a direct call, the optimizer simplifies the
-candidate once and caches the resulting inline template for later promotions.
+The first promotion builds the module's MilkIR contexts and indexes bounded
+inline candidates (including wide multiplication helpers and, under `--formbt`,
+void range-check, conditional-store and allocation helpers). Promotion lazily
+translates referenced direct and function-reference targets transitively, along
+with bounded `call_ref` specialization candidates, caching templates for later
+promotions while excluding allocating templates from OSR continuations.
 Only the selected function gets a new native entry.
 
 ### On-stack replacement
@@ -128,7 +134,7 @@ compile_function(context, absolute_function_index) -> FunctionCode | CompileErro
 
 `prepare` records the target, [internal ABI](../modules/wasmoon_compiler/native_call_abi.mbt),
 [VMContext layout](../modules/wasmoon_compiler/native/layout/layout.mbt),
-signatures, cancellation and NaN policy once per context.
+signatures, cancellation, NaN and `formbt` policy once per context.
 
 `compile_function` rejects imports. Subtract the number of function imports
 only for [local body lookup](../modules/wasm_core/validator/validated_module.mbt).

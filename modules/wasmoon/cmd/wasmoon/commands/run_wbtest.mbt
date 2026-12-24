@@ -1526,7 +1526,8 @@ async test "CLI warm skeleton load skips Section-10 decoding, isolates compile_r
   inspect(formbt_warm.cached_loaded is Some(_), content="true")
   inspect(formbt_warm.module_.codes.length(), content="0")
 
-  // 5. `--engine tiered` reuses the prewarmed complete `.cwasm` image without decoding Section 10.
+  // 5. `--engine tiered` (with and without `--formbt`) reuses the matching
+  //    prewarmed complete `.cwasm` image without decoding Section 10.
   let tiered_warm = load_run_module_input(
     wasm_path,
     tiered_opts,
@@ -1538,6 +1539,17 @@ async test "CLI warm skeleton load skips Section-10 decoding, isolates compile_r
   )
   inspect(tiered_warm.cached_loaded is Some(_), content="true")
   inspect(tiered_warm.module_.codes.length(), content="0")
+  let tiered_formbt_warm = load_run_module_input(
+    wasm_path,
+    skeleton_test_run_options(engine=Tiered, formbt=true),
+    preload=false,
+    func_name="fast_path",
+    closed_store=true,
+    run_metrics=None,
+    cache_dir_override=Some(cache_dir),
+  )
+  inspect(tiered_formbt_warm.cached_loaded is Some(_), content="true")
+  inspect(tiered_formbt_warm.module_.codes.length(), content="0")
 
   // 6. Invalid Section-10 body still fails cold validation cleanly.
   let bad_path = root + "/bad_body.wasm"

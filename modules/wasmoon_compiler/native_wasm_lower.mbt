@@ -59,26 +59,25 @@ fn wasmoon_native_environment(
     function_table_field,
     fn(helper) { ExternalSymbol(runtime_symbols.symbol_name(helper)) },
     mutable_callee~,
-    indirect_targets=if layout.table0_base_offset >= 0 &&
-      layout.table0_base_offset != 255 &&
-      layout.table0_elements_offset >= 0 &&
-      layout.table0_elements_offset != 255 {
-      Some({
-        table_base: layout.table0_base_offset,
-        table_size: layout.table0_elements_offset,
-        local_types: native_layout_field(CallableLocalTypes),
-        local_count: native_layout_field(CallableLocalTypeCount),
-        registry: native_layout_field(CallableRegistry),
-        origin: native_layout_field(RegistryFunctionOrigin),
-        span: native_layout_field(RegistryDirectSpan),
-        positions: native_layout_field(RegistryFunctionPositions),
-        pointers: native_layout_field(RegistryFunctionPointers),
-        first_reference: @context_layout.encode_store_funcref(0).reinterpret_as_uint64(),
-        pointer_limit: @context_layout.EXCEPTION_REF_TAG.reinterpret_as_uint64(),
-      })
-    } else {
-      None
-    },
+    indirect_targets=Some({
+      table0: if layout.table0_base_offset >= 0 &&
+        layout.table0_base_offset != 255 &&
+        layout.table0_elements_offset >= 0 &&
+        layout.table0_elements_offset != 255 {
+        Some((layout.table0_base_offset, layout.table0_elements_offset))
+      } else {
+        None
+      },
+      local_types: native_layout_field(CallableLocalTypes),
+      local_count: native_layout_field(CallableLocalTypeCount),
+      registry: native_layout_field(CallableRegistry),
+      origin: native_layout_field(RegistryFunctionOrigin),
+      span: native_layout_field(RegistryDirectSpan),
+      positions: native_layout_field(RegistryFunctionPositions),
+      pointers: native_layout_field(RegistryFunctionPointers),
+      first_reference: @context_layout.encode_store_funcref(0).reinterpret_as_uint64(),
+      pointer_limit: @context_layout.EXCEPTION_REF_TAG.reinterpret_as_uint64(),
+    }),
     heap_cast_pages=Some(native_layout_field(HeapIdentityPages)),
     struct_views=Some(native_struct_view_layout),
     array_views=Some({
@@ -118,6 +117,10 @@ fn wasmoon_native_environment(
       identity_page_bits: native_layout_field(IdentityPageBits),
       identity_window_limit: native_layout_field(HeapIdentityWindowLimit),
       identity_window_page: native_layout_field(HeapIdentityWindowPage),
+      header_size: @context_layout.GC_HEADER_SIZE,
+      header_kind: @context_layout.GC_HEADER_KIND_OFFSET,
+      header_reserved: @context_layout.GC_HEADER_RESERVED_OFFSET,
+      struct_kind: @context_layout.GC_KIND_STRUCT_CODE,
     }),
     poll_budget_offset=Some(PollLayoutField::PollBudget.offset()),
     gc_heap_field=if layout.gc_heap_offset >= 0 && layout.gc_heap_offset != 255 {

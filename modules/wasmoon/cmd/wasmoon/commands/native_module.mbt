@@ -76,6 +76,7 @@ async fn bind_cached_jit(
   directory : String,
   closed_store~ : Bool,
   entry~ : Int32?,
+  formbt~ : Bool = false,
 ) -> @core_jit.JITModuleContext? raise @runtime.RuntimeError {
   let preload = entry is None
   let input = match
@@ -100,6 +101,7 @@ async fn bind_cached_jit(
     force_subtype_indirect_check=if preload { Some(true) } else { None },
     enable_cancellation=preload,
     nan_canonicalization=store.nan_canonicalization,
+    formbt~,
     closed_table=!preload && use_closed_table(input.lowered, closed_store~),
   ) catch {
     _ => return None

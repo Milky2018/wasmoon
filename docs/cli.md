@@ -17,7 +17,8 @@ For [registry installation](../modules/wasmoon/README.mbt.md#installation) check
 Use `-W` for WebAssembly proposals, `-S` for Preview 1 host settings and
 `-D` for diagnostics. Ask the subcommand for its supported keys.
 Use `--formbt` to tune the JIT for MoonBit-generated Wasm. On `run` and `test`,
-this option requires `--engine eager`.
+this option works with `--engine tiered` and `--engine eager`, and conflicts
+with `--engine interp` and `--engine nova` (exit code 2).
 
 ```sh
 ./wasmoon run -W help
@@ -50,7 +51,7 @@ Options:
 - `--engine nova` compiles functions on first call without promotion.
 - `--engine interp` runs the interpreter.
 - `--explore-output FILE` saves an [interactive JIT report](#capturing-a-run).
-  This option and enabled `debug-info`, `dump-on-trap` and `formbt` switches
+  This option and enabled `debug-info` and `dump-on-trap` switches
   require `--engine eager`. All engines accept `-D logging`.
 - `--apply-priority` requests higher scheduling priority for this run on
   macOS, Linux and Windows. It is off by default. Use `-D logging` to check

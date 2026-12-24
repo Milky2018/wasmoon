@@ -294,15 +294,23 @@ fn lower_projection(
       return None
     }
     let delta = field * 16 - offset
-    if read && delta > 0 && delta.popcnt() == 1 {
-      // The legacy flag is exactly zero or one. Scaling it by the layout
-      // difference avoids materializing two offsets and a boolean select.
+    if read && delta > 0 && delta.popcnt() <= 2 {
+      // The legacy flag is zero or one. Scaling it by up to two power-of-two
+      // bit positions folds 1- and 2-bit layout differences (such as 12- and
+      // 24-byte deltas after narrow fields) without materializing dual
+      // constants, compares or selects; 3+-bit deltas retain the select below.
       let legacy = context.emit(IntBinaryImmediate(And, 1UL), [view], [I64])[0]
       let address = context.emit(
           IntAddShiftedLeft(delta.ctz()),
           [raw, legacy],
           [I64],
         )[0]
+      let rest = delta & (delta - 1)
+      let address = if rest == 0 {
+        address
+      } else {
+        context.emit(IntAddShiftedLeft(rest.ctz()), [address, legacy], [I64])[0]
+      }
       let address = if offset == 0 {
         address
       } else {

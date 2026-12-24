@@ -15,7 +15,7 @@ import {
 // Values
 pub fn bind_instance_tables(@runtime.ModuleInstance, @runtime.Store, @jit.JITModule) -> Unit raise @runtime.RuntimeError
 
-pub fn bind_nova(@runtime.Store, @validator.ValidatedModule, @runtime.ModuleInstance, budget~ : Int32?, enable_cancellation? : Bool, source_module~ : Bytes?, instruction_sources~ : Array[Array[@types.InstructionSource]]) -> JITModuleContext raise @runtime.RuntimeError
+pub fn bind_nova(@runtime.Store, @validator.ValidatedModule, @runtime.ModuleInstance, budget~ : Int32?, enable_cancellation? : Bool, formbt? : Bool, source_module~ : Bytes?, instruction_sources~ : Array[Array[@types.InstructionSource]]) -> JITModuleContext raise @runtime.RuntimeError
 
 pub fn bind_owned_jit_module_context(@types.Module, @jit.JITModule, @runtime.ModuleInstance, @runtime.Store, classify_suspension? : (@runtime.RuntimeError) -> Bool, require_fiber_stack? : Bool) -> (JITModuleContext, FuncrefRegistration) raise JITInstanceBindError
 
@@ -37,7 +37,7 @@ pub fn init_jit_globals_from_store(@runtime.ModuleInstance, @runtime.Store, @jit
 
 pub fn init_jit_memories_from_store(@runtime.ModuleInstance, @runtime.Store, @jit.JITModule) -> Array[@ffi.MemoryInfo] raise @runtime.RuntimeError
 
-pub fn instantiate_nova(@runtime.Store, @validator.ValidatedModule, @runtime.Imports, budget? : Int32?, enable_cancellation? : Bool, source_module? : Bytes?, instruction_sources? : Array[Array[@types.InstructionSource]]) -> (@runtime.ModuleInstance, JITModuleContext) raise @runtime.RuntimeError
+pub fn instantiate_nova(@runtime.Store, @validator.ValidatedModule, @runtime.Imports, budget? : Int32?, enable_cancellation? : Bool, formbt? : Bool, source_module? : Bytes?, instruction_sources? : Array[Array[@types.InstructionSource]]) -> (@runtime.ModuleInstance, JITModuleContext) raise @runtime.RuntimeError
 
 pub fn jit_import_resolver(@runtime.ModuleInstance, @runtime.Store) -> (@artifact.ImportIdentity) -> @wasmoon_jit.ImportFunctionResolution
 

@@ -183,6 +183,18 @@ pub fn PollLayoutField::offset(self : PollLayoutField) -> Int32 {
 }
 
 ///|
+pub const GC_HEADER_SIZE : Int32 = 16
+
+///|
+pub const GC_HEADER_KIND_OFFSET : Int32 = 0
+
+///|
+pub const GC_HEADER_RESERVED_OFFSET : Int32 = 8
+
+///|
+pub const GC_KIND_STRUCT_CODE : Int32 = 1
+
+///|
 /// Serialize the 64-bit ABI in the order used by wasmoon_codegen_layout.
 /// The native runtime checks its own C layout when loading a cached image.
 pub fn codegen_layout() -> Bytes {
@@ -283,8 +295,21 @@ pub fn codegen_layout() -> Bytes {
   for field in polls {
     word(field.offset())
   }
-  // Struct view stride, frame size and fields.
-  for value in [32, 32, 0, 8, 16, 24, 28] {
+  // Struct view stride, function root frame layout, and GC object header ABI.
+  for
+    value in [
+      32,
+      32,
+      0,
+      8,
+      16,
+      24,
+      28,
+      GC_HEADER_SIZE,
+      GC_HEADER_KIND_OFFSET,
+      GC_HEADER_RESERVED_OFFSET,
+      GC_KIND_STRUCT_CODE,
+    ] {
     word(value)
   }
   Bytes::from_array(bytes)

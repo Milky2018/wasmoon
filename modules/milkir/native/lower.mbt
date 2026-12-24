@@ -27,6 +27,7 @@ pub impl Show for NativeLowerError with fn output(self, logger) {
 priv struct DialectLowering {
   name : String
   prefer_scoped_root_site : (@milkir.ExtOp) -> Bool
+  single_scoped_root_call_extension : (@milkir.ExtOp) -> Bool
   root_free_extension : (@milkir.ExtOp) -> Bool
   environment_parameters : Array[(Int32, @native_types.ValueType)]
   lower : (InstructionContext, @milkir.ExtOp) -> String?
@@ -1914,6 +1915,14 @@ fn lower_verified_construction(
   }
   let mut prefer_scopes = dialect is Some(_)
   if gc_roots is Some(roots) {
+    let mut non_scoped_sites = 0
+    let mut non_scoped_in_entry = false
+    let mut non_scoped_supports_call_scope = true
+    let entry_id = if function.blocks.is_empty() {
+      -1
+    } else {
+      function.blocks[0].id
+    }
     for block in function.blocks {
       for id in function.block_instruction_ids(block) {
         if !roots[id].is_empty() {
@@ -1921,10 +1930,30 @@ fn lower_verified_construction(
           if !(dialect is Some(lowering) &&
             inst.opcode is Ext(op, _) &&
             (lowering.prefer_scoped_root_site)(op)) {
-            prefer_scopes = false
+            non_scoped_sites += 1
+            if block.id == entry_id {
+              non_scoped_in_entry = true
+            }
+            match inst.opcode {
+              Call(_) => ()
+              Ext(op, _) if dialect is Some(lowering) &&
+                (lowering.single_scoped_root_call_extension)(op) => ()
+              _ => non_scoped_supports_call_scope = false
+            }
           }
         }
       }
+    }
+    if non_scoped_sites > 1 ||
+      (
+        non_scoped_sites == 1 &&
+        (
+          non_scoped_in_entry ||
+          !non_scoped_supports_call_scope ||
+          !cfg.find_loops().is_empty()
+        )
+      ) {
+      prefer_scopes = false
     }
   }
   let call_abi = call_abi.map(abi => {
@@ -2129,8 +2158,9 @@ pub fn lower_core_to_sink(
 ///
 /// `verify_input=false` is reserved for compiler-owned IR that has already
 /// crossed a checked boundary. Public callers should keep the default.
-/// `prefer_scoped_root_site` is a cost hint. It changes only frame lifetime;
-/// every collecting call must still publish its complete live root set.
+/// `prefer_scoped_root_site` and `single_scoped_root_call_extension` are cost
+/// hints. They change only frame lifetime; every collecting call must still
+/// publish its complete live root set, and unknown extensions default to false.
 /// `root_free_extension` is a validated lowering contract, not a cost hint:
 /// only operations proved to perform no collecting/cooperative/reentrant edge
 /// may return true. Observability and address stability alone do not prove it.
@@ -2147,6 +2177,7 @@ pub fn lower_dialect_to_sink(
   call_abi? : @lowering.CallAbiElaboration,
   verify_input~ : Bool = true,
   prefer_scoped_root_site~ : (@milkir.ExtOp) -> Bool = fn(_) { false },
+  single_scoped_root_call_extension~ : (@milkir.ExtOp) -> Bool = fn(_) { false },
   root_free_extension~ : (@milkir.ExtOp) -> Bool = fn(_) { false },
   on_event~ : (NativeLowerEvent) -> Unit = fn(_) { () },
 ) -> Unit raise NativeLowerError {
@@ -2163,6 +2194,7 @@ pub fn lower_dialect_to_sink(
     Some({
       name: dialect,
       prefer_scoped_root_site,
+      single_scoped_root_call_extension,
       root_free_extension,
       environment_parameters: environment_parameters.copy(),
       lower,

@@ -22,20 +22,15 @@ fn inline_struct_admission(
   let objects = heap_load(context, heap, layout.object_reservation, Ptr64)
   let enabled = context.emit(IntBinaryImmediate(And, 1UL), [enabled], [I32])[0]
   view_guard_immediate(context, Equal, enabled, 1UL, slow)
-  view_guard_immediate(
-    context,
-    Equal,
-    context.emit(Convert(Bitcast(Ptr64, I64)), [bytes], [I64])[0],
-    0UL,
-    slow,
-  )
-  view_guard_immediate(
-    context,
-    Equal,
-    context.emit(Convert(Bitcast(Ptr64, I64)), [objects], [I64])[0],
-    0UL,
-    slow,
-  )
+  let quota_bits = context.emit(
+      IntBinary(Or),
+      [
+        context.emit(Convert(Bitcast(Ptr64, I64)), [bytes], [I64])[0],
+        context.emit(Convert(Bitcast(Ptr64, I64)), [objects], [I64])[0],
+      ],
+      [I64],
+    )[0]
+  view_guard_immediate(context, Equal, quota_bits, 0UL, slow)
   let ids = heap_load(
     context,
     context.environment()[0],
@@ -117,6 +112,10 @@ pub(all) struct InlineHeapLayout {
   identity_window_limit : Int32
   identity_window_page : Int32
   identity_page_bits : Int32
+  header_size : Int32
+  header_kind : Int32
+  header_reserved : Int32
+  struct_kind : Int32
 }
 
 ///|

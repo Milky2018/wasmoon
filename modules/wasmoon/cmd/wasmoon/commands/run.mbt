@@ -206,7 +206,7 @@ async fn load_run_module_input(
           force_subtype_indirect_check=if preload { Some(true) } else { None },
           enable_cancellation=preload,
           nan_canonicalization~,
-          formbt=if engine is Eager { formbt } else { false },
+          formbt~,
           closed_table~,
           on_debug=if (!preload && debug) || @logger.is_debug_enabled() {
             Some(@logger.debug)
@@ -646,6 +646,7 @@ async fn run_with_options_in_cache(
           group.directory,
           closed_store~,
           entry=if preload { None } else { entry },
+          formbt~,
         )
       } else {
         None
@@ -773,6 +774,7 @@ async fn run_with_options_in_cache(
           source_module=bytes,
           instruction_sources=sources,
           budget=if engine is Tiered { Some(32_000_000) } else { None },
+          formbt=engine is Tiered && formbt,
         )
       }
       errdefer close_context(ctx)
