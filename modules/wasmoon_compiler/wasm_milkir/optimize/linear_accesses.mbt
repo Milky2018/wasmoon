@@ -1,16 +1,106 @@
 ///|
+const MAX_WORD_PAIR_LOOKAHEAD : Int32 = 8
+
+///|
+priv struct LinearAccessResult {
+  changed : Bool
+  needs_cleanup : Bool
+  needs_cfg_cleanup : Bool
+}
+
+///|
+fn access_type_bytes(ty : @milkir.Type) -> Int64 {
+  match ty {
+    I32 | F32 => 4L
+    I64 | F64 => 8L
+    V128 => 16L
+    Ptr | Ref | CallableRef | OpaqueRef => 0L
+  }
+}
+
+///|
+fn heap_access_range(
+  function : @milkir.Function,
+  inst : @milkir.Inst,
+) -> (@milkir.Value, @milkir.Value, Int64, Int64)? {
+  let (offset, width) = match inst.opcode {
+    Memory(Load(ty) | Store(ty)) => (0L, access_type_bytes(ty))
+    Memory(LoadAt(ty, off) | StoreAt(ty, off)) => (off, access_type_bytes(ty))
+    Memory(LoadNarrow(_, bits, _) | StoreNarrow(bits)) =>
+      (0L, (bits / 8).to_int64())
+    Memory(LoadNarrowAt(_, bits, _, off) | StoreNarrowAt(bits, off)) =>
+      (off, (bits / 8).to_int64())
+    _ => return None
+  }
+  guard width > 0L &&
+    offset >= 0L &&
+    offset <= 0xffffffffL &&
+    inst.args.length() >= 1 else {
+    return None
+  }
+  let address = inst.args[0]
+  guard function.defining_inst(address)
+    is Some({ opcode: Scalar(IntBinary(Add)), args: [base, index], .. }) &&
+    function.defining_inst(index) is Some(index_def) &&
+    (
+      index_def.opcode is Scalar(Convert(UnsignedExtend)) ||
+      (index_def.opcode is Scalar(IntConst(k)) && k >= 0L && k <= 0xffffffffL)
+    ) &&
+    function.defining_inst(base)
+    is Some({ opcode: Scalar(Convert(Bitcast)), args: [ptr], .. }) &&
+    function.defining_inst(ptr) is Some({ opcode: GlobalValue(g), .. }) &&
+    function.global_value_data(g) is Some(ContextField(_, _, Heap(0))) else {
+    return None
+  }
+  Some((base, index, offset, width))
+}
+
+///|
+fn record_covered_range(
+  covered : Array[(@milkir.Value, Int64)],
+  addr : @milkir.Value,
+  end : Int64,
+) -> Unit {
+  for i, entry in covered {
+    if entry.0 == addr {
+      if end > entry.1 {
+        covered[i] = (addr, end)
+      }
+      return
+    }
+  }
+  if covered.length() < 4 {
+    covered.push((addr, end))
+  } else {
+    covered[0] = covered[1]
+    covered[1] = covered[2]
+    covered[2] = covered[3]
+    covered[3] = (addr, end)
+  }
+}
+
+///|
 /// Only a successful access or the memory minimum proves the original width.
 /// Guard-page loads may otherwise trap on a byte discarded by the mask.
-fn simplify_linear_accesses(f : @milkir.Function, minimum : Int64) -> Bool {
+fn simplify_linear_accesses(
+  f : @milkir.Function,
+  minimum : Int64,
+  formbt_profile~ : Bool = false,
+) -> LinearAccessResult {
   let mut changed = false
+  let mut needs_cleanup = false
+  let mut needs_cfg_cleanup = false
   let mut uses : Array[Int32]? = None
+  let covered : Array[(@milkir.Value, Int64)] = Array(capacity=4)
   for block in f.blocks {
-    let mut covered : (@milkir.Value, Int64)? = None
+    covered.clear()
     let mut previous : @milkir.Inst? = None
     let mut replacements : Map[Int32, @milkir.Inst]? = None
+    let mut non_trapping_words = 0
     for id in block.instruction_ids() {
       let inst = f.instruction_by_id(id).unwrap()
-      if inst.opcode is Scalar(IntBinary(And)) &&
+      if formbt_profile &&
+        inst.opcode is Scalar(IntBinary(And)) &&
         inst.args is [a, b] &&
         a.ty == I32 {
         let input = if is_constant(f, b, 255L) {
@@ -34,31 +124,42 @@ fn simplify_linear_accesses(f : @milkir.Function, minimum : Int64) -> Bool {
           inst.args.clear()
           inst.args.push(input)
           changed = true
+          needs_cleanup = true
         }
         continue
       }
-      if pure_address_op(inst.opcode) {
+      if pure_non_trapping_op(inst.opcode) {
         continue
       }
-      guard inst.opcode is Memory(LoadAt(I32, _) | StoreAt(I32, _)) &&
-        heap_i32_address(f, inst) is Some((mem_base, index, offset)) &&
-        offset >= 0L &&
-        offset <= 0xffffffffL else {
+      if inst.opcode is (Call(_) | Ext(_, _)) {
         previous = None
-        covered = None
+        covered.clear()
         continue
       }
-      let mut offset = offset
+      guard heap_access_range(f, inst)
+        is Some((mem_base, index, raw_offset, width)) else {
+        previous = None
+        continue
+      }
+      let is_word_at = inst.opcode is Memory(LoadAt(I32, _) | StoreAt(I32, _))
+      let mut offset = raw_offset
       let mut addr = inst.args[0]
-      let prior = if covered is Some((base, end)) {
+      let mut matched_slot = -1
+      let mut prior = 0L
+      for slot, entry in covered {
+        let (base, end) = entry
         if @generic.same_address_expression(f, base, addr, 6) {
-          if addr != base {
+          if is_word_at && addr != base {
             inst.args[0] = base
             addr = base
             changed = true
+            needs_cleanup = true
           }
-          end
-        } else if f.defining_inst(base)
+          matched_slot = slot
+          prior = end
+          break
+        } else if is_word_at &&
+          f.defining_inst(base)
           is Some({ opcode: Scalar(IntBinary(Add)), args: [mem_a, idx_a], .. }) &&
           f.defining_inst(addr)
           is Some({ opcode: Scalar(IntBinary(Add)), args: [mem_b, _], .. }) &&
@@ -80,26 +181,41 @@ fn simplify_linear_accesses(f : @milkir.Function, minimum : Int64) -> Bool {
           )
           offset = rel
           changed = true
-          end
-        } else {
-          0L
+          needs_cleanup = true
+          matched_slot = slot
+          prior = end
+          break
         }
-      } else {
-        0L
       }
-      let end = offset + 4L
+      let end = offset + width
+      if matched_slot >= 0 {
+        covered[matched_slot] = (addr, prior.max(end))
+      } else {
+        record_covered_range(covered, addr, end)
+      }
+      if !is_word_at {
+        previous = None
+        continue
+      }
       let in_bounds = end <= prior ||
         (
-          f.defining_inst(inst.args[0])
+          f.defining_inst(addr)
           is Some({ opcode: Scalar(IntBinary(Add)), args: [_, idx], .. }) &&
           f.defining_inst(idx) is Some({ opcode: Scalar(IntConst(k)), .. }) &&
           k >= 0L &&
           k + end <= minimum
         )
-      covered = Some((inst.args[0], prior.max(end)))
-      if in_bounds && !inst.metadata.contains(NonTrappingUnshared) {
-        inst.add_metadata(NonTrappingUnshared)
-        changed = true
+      if in_bounds {
+        if !inst.metadata.contains(NonTrappingUnshared) {
+          inst.add_metadata(NonTrappingUnshared)
+          changed = true
+        }
+        non_trapping_words += 1
+      } else if inst.metadata.contains(NonTrappingUnshared) {
+        non_trapping_words += 1
+      }
+      if !formbt_profile {
+        continue
       }
       if inst.opcode is Memory(LoadAt(_, _)) {
         // A data segment alone is mutable. A completed initializer of this
@@ -113,6 +229,8 @@ fn simplify_linear_accesses(f : @milkir.Function, minimum : Int64) -> Bool {
           inst.set_opcode(Scalar(IntConst(k)))
           inst.args.clear()
           changed = true
+          needs_cleanup = true
+          needs_cfg_cleanup = true
           continue
         }
         previous = None
@@ -171,9 +289,10 @@ fn simplify_linear_accesses(f : @milkir.Function, minimum : Int64) -> Bool {
           inst.set_opcode(Memory(StoreAt(I64, base_off)))
           inst.args[0] = target_addr
           inst.args[1] = packed
-          covered = Some((target_addr, base_off + 8L))
+          record_covered_range(covered, target_addr, base_off + 8L)
           previous = None
           changed = true
+          needs_cleanup = true
         } else {
           previous = Some(inst)
         }
@@ -191,16 +310,17 @@ fn simplify_linear_accesses(f : @milkir.Function, minimum : Int64) -> Bool {
         f.discard_inst(f.instruction_by_id(id).unwrap())
       }
     }
-    if pair_adjacent_word_accesses(f, block) {
+    if non_trapping_words >= 2 && pair_adjacent_word_accesses(f, block) {
       changed = true
     }
   }
-  changed
+  { changed, needs_cleanup, needs_cfg_cleanup, }
 }
 
 ///|
-/// Group two proven non-trapping 32-bit word accesses separated only by pure
-/// scalar operations so target lowering can select paired load/store opcodes.
+/// Group two proven non-trapping 32-bit word accesses separated only by a
+/// bounded run of pure non-trapping operations so target lowering can select
+/// paired load/store opcodes in linear time.
 fn pair_adjacent_word_accesses(
   f : @milkir.Function,
   block : @milkir.Block,
@@ -212,55 +332,67 @@ fn pair_adjacent_word_accesses(
   let insts = ids.map(id => f.instruction_by_id(id).unwrap())
   let mut changed = false
   let mut i = 0
-  while i + 2 < insts.length() {
+  while i + 1 < insts.length() {
     let first = insts[i]
     let (off_a, is_load) = match first.opcode {
-      Memory(LoadAt(I32, off)) if first.metadata.contains(NonTrappingUnshared) =>
-        (off, true)
-      Memory(StoreAt(I32, off)) if first.metadata.contains(NonTrappingUnshared) =>
-        (off, false)
+      Memory(LoadAt(I32, off)) if first.metadata.contains(NonTrappingUnshared) &&
+        off >= 0L &&
+        off <= 256L &&
+        (off & 3L) == 0L => (off, true)
+      Memory(StoreAt(I32, off)) if first.metadata.contains(NonTrappingUnshared) &&
+        off >= 0L &&
+        off <= 256L &&
+        (off & 3L) == 0L => (off, false)
       _ => {
         i += 1
         continue
       }
     }
+    let limit = (i + 1 + MAX_WORD_PAIR_LOOKAHEAD).min(insts.length() - 1)
     let mut j = i + 1
-    while j < insts.length() && pure_address_op(insts[j].opcode) {
+    while j < limit && pure_non_trapping_op(insts[j].opcode) {
       j += 1
     }
-    if j > i + 1 && j < insts.length() {
-      let second = insts[j]
-      let matched_off = match (is_load, second.opcode) {
-        (true, Memory(LoadAt(I32, off_b)))
-        | (false, Memory(StoreAt(I32, off_b))) if second.metadata.contains(
-            NonTrappingUnshared,
-          ) &&
-          second.args[0] == first.args[0] => Some(off_b)
-        _ => None
-      }
-      if matched_off is Some(off_b) {
-        let low = off_a.min(off_b)
-        if low >= 0L &&
-          low <= 252L &&
-          low % 4L == 0L &&
-          off_a.max(off_b) == low + 4L {
-          if is_load {
-            for k = j; k > i + 1; k = k - 1 {
-              insts[k] = insts[k - 1]
-            }
-            insts[i + 1] = second
-            changed = true
-            i += 2
-            continue
-          } else {
-            for k in i..<(j - 1) {
-              insts[k] = insts[k + 1]
-            }
-            insts[j - 1] = first
-            changed = true
-            i = j + 1
-            continue
+    let second = insts[j]
+    let matched_off = match (is_load, second.opcode) {
+      (true, Memory(LoadAt(I32, off_b))) if second.metadata.contains(
+          NonTrappingUnshared,
+        ) &&
+        second.args.length() == 1 &&
+        second.args[0] == first.args[0] => Some(off_b)
+      (false, Memory(StoreAt(I32, off_b))) if second.metadata.contains(
+          NonTrappingUnshared,
+        ) &&
+        second.args.length() == 2 &&
+        second.args[0] == first.args[0] => Some(off_b)
+      _ => None
+    }
+    if matched_off is Some(off_b) {
+      let low = off_a.min(off_b)
+      if low >= 0L &&
+        low <= 252L &&
+        (low & 3L) == 0L &&
+        off_a.max(off_b) == low + 4L {
+        if j == i + 1 {
+          i += 2
+          continue
+        }
+        if is_load {
+          for k = j; k > i + 1; k = k - 1 {
+            insts[k] = insts[k - 1]
           }
+          insts[i + 1] = second
+          changed = true
+          i += 2
+          continue
+        } else {
+          for k in i..<(j - 1) {
+            insts[k] = insts[k + 1]
+          }
+          insts[j - 1] = first
+          changed = true
+          i = j + 1
+          continue
         }
       }
     }
@@ -270,6 +402,19 @@ fn pair_adjacent_word_accesses(
     block.set_instructions(insts)
   }
   changed
+}
+
+///|
+fn pure_non_trapping_op(op : @milkir.Opcode) -> Bool {
+  match op {
+    GlobalValue(_) | Vector(_) => true
+    Scalar(
+      IntBinary(SignedDiv | UnsignedDiv | SignedRem | UnsignedRem)
+      | Convert(FloatToSignedInt | FloatToUnsignedInt),
+    ) => false
+    Scalar(_) => true
+    _ => false
+  }
 }
 
 ///|

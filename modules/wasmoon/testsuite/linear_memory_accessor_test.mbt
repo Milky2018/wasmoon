@@ -49,3 +49,55 @@ test "overlapping scalar displacements use the same dynamic address" {
     ),
   )
 }
+
+///|
+test "bounds-covered dual-pointer word pairs and wrapping i32 addresses match interpreter" {
+  let source =
+    #|(module (memory 1)
+    #|  (data (i32.const 0) "\11\00\00\00\22\00\00\00\33\00\00\00\44\00\00\00")
+    #|  (func (export "transform") (param $src i32) (param $dst i32) (result i32 i32)
+    #|    (local $w0 i32) (local $w1 i32) (local $w2 i32) (local $w3 i32)
+    #|    (local.set $w3 (i32.load offset=12 (local.get $src)))
+    #|    (i64.store offset=8 (local.get $dst) (i64.const 0))
+    #|    (local.set $w0 (i32.load (local.get $src)))
+    #|    (local.set $w1 (i32.load offset=4 (local.get $src)))
+    #|    (local.set $w2 (i32.load offset=8 (local.get $src)))
+    #|    (i32.store offset=4 (local.get $dst) (i32.rotl (local.get $w1) (i32.const 4)))
+    #|    (i32.store (local.get $dst) (i32.shr_u (local.get $w0) (i32.const 1)))
+    #|    (i32.store offset=12 (local.get $dst) (local.get $w3))
+    #|    (i32.store offset=8 (local.get $dst) (local.get $w2))
+    #|    (i32.sub (i32.load offset=4 (local.get $dst)) (i32.load (local.get $dst)))
+    #|    (i32.sub (i32.load offset=12 (local.get $dst)) (i32.load offset=8 (local.get $dst))))
+    #|  (func (export "wrap_addr") (param $p i32) (result i32)
+    #|    (i32.add
+    #|      (i32.load (i32.add (local.get $p) (i32.const 60)))
+    #|      (i32.load (i32.add (local.get $p) (i32.const 56))))))
+  inspect(
+    @testsuite.compare_jit_interp(source, "transform", [I32(0), I32(64)]),
+    content="matched",
+  )
+  assert_true(
+    @testsuite.compare_result_errors_contain(
+      @testsuite.compare_jit_interp(source, "transform", [I32(65524), I32(64)]),
+      "out of bounds memory access",
+    ),
+  )
+  assert_true(
+    @testsuite.compare_result_errors_contain(
+      @testsuite.compare_jit_interp(source, "transform", [I32(0), I32(65524)]),
+      "out of bounds memory access",
+    ),
+  )
+  // 0xffffffc8 + 60 wraps to 4 (0x22) and + 56 wraps to 0 (0x11) in Wasm i32.
+  inspect(
+    @testsuite.compare_jit_interp(source, "wrap_addr", [I32(-56)]),
+    content="matched",
+  )
+  // 0xffffffc6 + 60 wraps to 2 (in bounds), while + 56 is 0xfffffffe (traps).
+  assert_true(
+    @testsuite.compare_result_errors_contain(
+      @testsuite.compare_jit_interp(source, "wrap_addr", [I32(-58)]),
+      "out of bounds memory access",
+    ),
+  )
+}

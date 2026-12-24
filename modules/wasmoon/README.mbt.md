@@ -198,8 +198,9 @@ numeric getters outside loops or in loops of up to ten blocks. These leaves
 perform at most two ordinary loads or stores in total. Getters take one to
 three arguments and only read memory. Each inlined access retains its Wasm trap
 frame, entry cancellation polls are preserved, balanced RC updates cancel across
-dominating non-trapping reads or merge consecutive increments, and nearby
-covered word accesses merge or pair. On Wasm-GC modules, `--formbt`
+dominating non-trapping reads or merge consecutive increments, and covered tag
+loads, static RC headers, and constant word store pairs fold (bounds-covered
+32-bit word pairing runs by default on unshared linear memory). On Wasm-GC modules, `--formbt`
 also specializes non-escaping closure and trait-adapter calls, forwards same-block
 struct writes, and eliminates unused non-escaping GC struct allocations. The default
 and tuned modes use separate JIT cache entries.
