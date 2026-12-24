@@ -12,6 +12,14 @@ priv struct PreparedNativeModule {
 }
 
 ///|
+fn default_compile_roots(mod_ : @types.Module, entry : Int32?) -> Array[Int32] {
+  match entry {
+    Some(index) => [index]
+    None => @compiler.export_compile_roots(mod_)
+  }
+}
+
+///|
 fn prepare_native_module(
   mod_ : @types.Module,
   instance : @runtime.ModuleInstance,
@@ -42,10 +50,7 @@ fn prepare_native_module(
         error => return Err("JIT strict mode: \{error}")
       }
   }
-  let compile_roots = match entry {
-    Some(index) => [index]
-    None => @compiler.export_compile_roots(lowered_mod)
-  }
+  let compile_roots = default_compile_roots(lowered_mod, entry)
   Ok({
     lowered: lowered_mod,
     validated,
@@ -134,6 +139,8 @@ async fn compile_eager_preload(
   formbt : Bool,
   dump_on_trap : Bool,
   skip_lookup~ : Bool = false,
+  cache_dir_override~ : String? = None,
+  on_cache_hit~ : ((Bool) -> Unit)? = None,
 ) -> Result[@core_jit.JITModuleContext, String] noraise {
   let input = match
     prepare_native_module(
@@ -153,7 +160,11 @@ async fn compile_eager_preload(
     instruction_sources~,
     dump_on_trap~,
     formbt~,
-    cache_dir=run_cache_directory(source_module is Some(_), dump_on_trap~),
+    cache_dir=run_cache_directory(
+      source_module is Some(_),
+      dump_on_trap~,
+      cache_dir_override~,
+    ),
     actual_memory_max=input.actual_memory_max,
     compile_roots=Some(input.compile_roots),
     force_subtype_indirect_check=Some(true),
@@ -164,6 +175,9 @@ async fn compile_eager_preload(
     on_debug=if @logger.is_debug_enabled() { Some(@logger.debug) } else { None },
   ) catch {
     err => return Err("JIT strict mode: compilation failed: \{err}")
+  }
+  if on_cache_hit is Some(notify) {
+    notify(result.cache_hit)
   }
   report_cache_write(result.write_result) |> ignore
   bind_native_module_context(

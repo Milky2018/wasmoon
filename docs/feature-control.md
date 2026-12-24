@@ -251,11 +251,15 @@ preload start function ends the command with the requested exit code.
 ## Cache behavior
 
 Use only a [trusted native cache](../modules/wasmoon_jit/README.mbt.md#persisted-artifacts).
-Source validation precedes cache lookup. Compatible code can be shared across
-validation policies once the module passes the selected policy. Imports bind
-at runtime. NaN canonicalization, cancellation, target, memory limits, code
-selection, profile and table specialization keep their existing roles in
-[artifact identity](../modules/wasmoon_compiler/module_compiler.mbt). DWARF is
-registered on loaded code. Trap dumps, compiler metrics and
+Decoded AST inputs validate source before cache lookup; binary inputs on the
+skeleton cache path probe by full binary SHA-256 and declaration metadata first,
+then enforce declaration validation and persisted Section-10 feature
+requirements (`ModuleCacheSummary`) before admitting a verified hit (falling
+back to full Section-10 decoding and validation on a miss). Compatible code can
+be shared across validation policies once the module passes the selected policy.
+Imports bind at runtime. NaN canonicalization, cancellation, target, memory
+limits, code selection, profile and table specialization keep their existing
+roles in [artifact identity](../modules/wasmoon_compiler/module_compiler.mbt).
+DWARF is registered on loaded code. Trap dumps, compiler metrics and
 [`run --engine eager --explore-output FILE`](cli.md#capturing-a-run) bypass the cache.
 See [command metrics](compile-metrics.md) for host and native heap evidence.

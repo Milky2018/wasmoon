@@ -93,20 +93,52 @@ fn validate_run_input(
 ///|
 async fn load_run_module_input(
   path : String,
+  options : RunOptions,
   preload~ : Bool,
   func_name~ : String,
   closed_store~ : Bool,
-  engine~ : Engine,
-  features~ : @validator.WasmFeatures,
-  nan_canonicalization~ : Bool,
-  formbt~ : Bool,
-  dump_on_trap~ : Bool,
-  explore_output~ : String?,
-  debug~ : Bool,
   run_metrics~ : RunMetrics?,
   cache_dir_override~ : String? = None,
 ) -> LoadedRunModule raise LoadRunInputError {
+  let {
+    engine,
+    features,
+    nan_canonicalization,
+    formbt,
+    dump_on_trap,
+    explore_output,
+    debug,
+    ..
+  } = options
   let use_jit = !(engine is Interp)
+  fn finalize_decoded_module(
+    mod_ : @types.Module,
+    bytes : Bytes?,
+    sources : Array[Array[@types.InstructionSource]],
+    cache_probed : Bool,
+  ) -> LoadedRunModule raise LoadRunInputError {
+    if !preload {
+      @logger.debug(
+        "Module loaded: \{mod_.codes.length()} functions, \{mod_.imports.length()} imports",
+      )
+      record_run_phase(run_metrics, "read_and_parse")
+    }
+    let validated = validate_run_input(mod_, features) catch {
+      e => raise ValidateFailed(e.to_string())
+    }
+    if !preload {
+      record_run_phase(run_metrics, "validate")
+    }
+    {
+      module_: mod_,
+      validated,
+      bytes,
+      sources,
+      skeleton: None,
+      cached_loaded: None,
+      cache_probed,
+    }
+  }
   let raw_input = read_core_input(path) catch { e => raise LoadFailed("\{e}") }
   if preload &&
     explore_output is Some(file) &&
@@ -120,54 +152,14 @@ async fn load_run_module_input(
       let mod_ = @core_wat.parse(content) catch {
         e => raise LoadFailed("\{ParseWatError(e.to_string())}")
       }
-      if !preload {
-        @logger.debug(
-          "Module loaded: \{mod_.codes.length()} functions, \{mod_.imports.length()} imports",
-        )
-        record_run_phase(run_metrics, "read_and_parse")
-      }
-      let validated = validate_run_input(mod_, features) catch {
-        e => raise ValidateFailed(e.to_string())
-      }
-      if !preload {
-        record_run_phase(run_metrics, "validate")
-      }
-      {
-        module_: mod_,
-        validated,
-        bytes: None,
-        sources: [],
-        skeleton: None,
-        cached_loaded: None,
-        cache_probed: false,
-      }
+      finalize_decoded_module(mod_, None, [], false)
     }
     Wasm(bytes) => {
       if !use_jit {
         let mod_ = @parser.parse_module(bytes) catch {
           e => raise LoadFailed("\{ParseModuleError(e.to_string())}")
         }
-        if !preload {
-          @logger.debug(
-            "Module loaded: \{mod_.codes.length()} functions, \{mod_.imports.length()} imports",
-          )
-          record_run_phase(run_metrics, "read_and_parse")
-        }
-        let validated = validate_run_input(mod_, features) catch {
-          e => raise ValidateFailed(e.to_string())
-        }
-        if !preload {
-          record_run_phase(run_metrics, "validate")
-        }
-        return {
-          module_: mod_,
-          validated,
-          bytes: Some(bytes),
-          sources: [],
-          skeleton: None,
-          cached_loaded: None,
-          cache_probed: false,
-        }
+        return finalize_decoded_module(mod_, Some(bytes), [], false)
       }
       let skeleton = @parser.parse_module_skeleton(bytes) catch {
         e => raise LoadFailed("\{ParseModuleError(e.to_string())}")
@@ -203,10 +195,7 @@ async fn load_run_module_input(
           Some(mem) => @types.memory_max_pages32(mem.limits.max)
           None => None
         }
-        let compile_roots = match entry {
-          Some(index) => [index]
-          None => @compiler.export_compile_roots(decl_mod)
-        }
+        let compile_roots = default_compile_roots(decl_mod, entry)
         let closed_table = !preload && use_closed_table(decl_mod, closed_store~)
         let cached = @wasmoon_jit.try_load_skeleton_jit_cache(
           skeleton,
@@ -281,27 +270,7 @@ async fn load_run_module_input(
       let (full_mod, sources) = skeleton.decode_all_bodies_with_sources() catch {
         e => raise LoadFailed("\{ParseModuleError(e.to_string())}")
       }
-      if !preload {
-        @logger.debug(
-          "Module loaded: \{full_mod.codes.length()} functions, \{full_mod.imports.length()} imports",
-        )
-        record_run_phase(run_metrics, "read_and_parse")
-      }
-      let validated = validate_run_input(full_mod, features) catch {
-        e => raise ValidateFailed(e.to_string())
-      }
-      if !preload {
-        record_run_phase(run_metrics, "validate")
-      }
-      {
-        module_: full_mod,
-        validated,
-        bytes: Some(bytes),
-        sources,
-        skeleton: None,
-        cached_loaded: None,
-        cache_probed,
-      }
+      finalize_decoded_module(full_mod, Some(bytes), sources, cache_probed)
     }
   }
 }
@@ -349,6 +318,16 @@ fn Engine::name(self : Engine) -> String {
 pub async fn run_with_options(
   wasm_path : String,
   options : RunOptions,
+) -> Int32 {
+  run_with_options_in_cache(wasm_path, options)
+}
+
+///|
+async fn run_with_options_in_cache(
+  wasm_path : String,
+  options : RunOptions,
+  cache_dir_override~ : String? = None,
+  on_cache_hit~ : ((Bool, Bool) -> Unit)? = None,
 ) -> Int32 {
   let {
     invoke,
@@ -424,17 +403,12 @@ pub async fn run_with_options(
   for (name, path) in paths {
     let loaded = load_run_module_input(
       path,
+      options,
       preload=true,
       func_name~,
       closed_store~,
-      engine~,
-      features~,
-      nan_canonicalization~,
-      formbt~,
-      dump_on_trap~,
-      explore_output~,
-      debug~,
       run_metrics~,
+      cache_dir_override~,
     ) catch {
       LoadFailed(e) => {
         @logger.error("loading preload module '\{name}': \{e}")
@@ -454,17 +428,12 @@ pub async fn run_with_options(
   // Load main module
   let main_input = load_run_module_input(
     wasm_path,
+    options,
     preload=false,
     func_name~,
     closed_store~,
-    engine~,
-    features~,
-    nan_canonicalization~,
-    formbt~,
-    dump_on_trap~,
-    explore_output~,
-    debug~,
     run_metrics~,
+    cache_dir_override~,
   ) catch {
     LoadFailed(e) => {
       @logger.error("loading main module: \{e}")
@@ -580,7 +549,9 @@ pub async fn run_with_options(
   let tiered_caches = if engine is Tiered {
     let has_binary = (entry is Some(_) && wasm_binary is Some(_)) ||
       inputs.any(input => input.loaded.bytes is Some(_))
-    run_cache_directory(has_binary).map(@wasmoon_jit.TieredCaches::new)
+    run_cache_directory(has_binary, cache_dir_override~).map(
+      @wasmoon_jit.TieredCaches::new,
+    )
   } else {
     None
   }
@@ -618,7 +589,7 @@ pub async fn run_with_options(
     let mut evidence = loaded_input.validated
     let bytes = loaded_input.bytes
     let mut sources = loaded_input.sources
-    let mut preloaded_hit = loaded_input.cached_loaded
+    let mut cached_artifact = loaded_input.cached_loaded
     let mut cache_probed = loaded_input.cache_probed
     let imports = linker.build_imports()
     guard use_jit else {
@@ -630,9 +601,8 @@ pub async fn run_with_options(
       let instance = @executor.instantiate_validated_module_with_imports_unstarted(
         store, evidence, imports,
       )
-      if preloaded_hit is Some(_) &&
-        @core_jit.has_aliased_mutable_globals_or_tags(module_, instance) {
-        if loaded_input.skeleton is Some(skeleton) {
+      if @core_jit.has_aliased_mutable_globals_or_tags(module_, instance) {
+        if cached_artifact is Some(_) && loaded_input.skeleton is Some(skeleton) {
           let (full_mod, full_sources) = skeleton.decode_all_bodies_with_sources() catch {
             err => raise InvalidModule(err.to_string())
           }
@@ -643,7 +613,7 @@ pub async fn run_with_options(
           evidence = full_validated
           sources = full_sources
         }
-        preloaded_hit = None
+        cached_artifact = None
         cache_probed = false
       }
       let caches = if bytes is Some(_) && (preload || entry is Some(_)) {
@@ -651,7 +621,7 @@ pub async fn run_with_options(
       } else {
         None
       }
-      let cached = if engine is Tiered && preloaded_hit is Some(loaded) {
+      let cached = if engine is Tiered && cached_artifact is Some(loaded) {
         match
           bind_native_module_context(
             module_,
@@ -682,8 +652,11 @@ pub async fn run_with_options(
       }
       let ctx = if engine is Eager {
         if preload {
-          let ctx = match preloaded_hit {
-            Some(loaded) =>
+          let ctx = match cached_artifact {
+            Some(loaded) => {
+              if on_cache_hit is Some(notify) {
+                notify(true, true)
+              }
               match
                 bind_native_module_context(
                   module_,
@@ -695,6 +668,7 @@ pub async fn run_with_options(
                 Ok(ctx) => ctx
                 Err(message) => raise LinkErrorDetail(message)
               }
+            }
             None =>
               match
                 compile_eager_preload(
@@ -707,6 +681,10 @@ pub async fn run_with_options(
                   formbt,
                   dump_on_trap,
                   skip_lookup=cache_probed,
+                  cache_dir_override~,
+                  on_cache_hit=on_cache_hit.map(notify => {
+                    hit => notify(true, hit)
+                  }),
                 ) {
                 Ok(ctx) => ctx
                 Err(message) => raise LinkErrorDetail(message)
@@ -725,8 +703,11 @@ pub async fn run_with_options(
               "Eager mode does not support these imports. Please re-run with --engine interp.",
             )
           }
-          let ctx = match preloaded_hit {
+          let ctx = match cached_artifact {
             Some(loaded) => {
+              if on_cache_hit is Some(notify) {
+                notify(false, true)
+              }
               report_run_jit_cache(false, None)
               record_run_phase(run_metrics, "cache_write_and_report")
               match
@@ -757,6 +738,10 @@ pub async fn run_with_options(
                 formbt~,
                 closed_store~,
                 skip_lookup=cache_probed,
+                cache_dir_override~,
+                on_cache_hit=on_cache_hit.map(notify => {
+                  hit => notify(false, hit)
+                }),
                 explore=explore_output.map(output => {
                   path: wasm_path,
                   entry: func_name,
@@ -797,8 +782,13 @@ pub async fn run_with_options(
           @logger.debug("Tiered cache lookup: \{@perf.elapsed_us(tick)} us")
         }
       }
-      if !preload && engine is Tiered {
-        report_run_jit_cache(false, None, cache_hit=cached is Some(_))
+      if engine is Tiered {
+        if on_cache_hit is Some(notify) {
+          notify(preload, cached is Some(_))
+        }
+        if !preload {
+          report_run_jit_cache(false, None, cache_hit=cached is Some(_))
+        }
       }
       if debug && evidence.start() is Some(index) {
         @logger.debug("Native start: function \{index}")
@@ -1027,17 +1017,29 @@ fn should_use_run_jit_cache(
 async fn run_cache_directory(
   has_binary : Bool,
   dump_on_trap~ : Bool = false,
+  cache_dir_override~ : String? = None,
 ) -> String? noraise {
-  if has_binary &&
-    should_use_run_jit_cache(
+  if !has_binary ||
+    !should_use_run_jit_cache(
       dump_on_trap~,
       perf_metrics_enabled=@perf.enabled(),
-    ) &&
-    run_jit_cache_location() is Some(location) &&
-    ensure_run_jit_cache_dir(location) {
-    Some(location.directory)
-  } else {
-    None
+    ) {
+    return None
+  }
+  match cache_dir_override {
+    Some(dir) =>
+      if @wasmoon_jit.ensure_jit_cache_dir(dir) {
+        Some(dir)
+      } else {
+        None
+      }
+    None =>
+      if run_jit_cache_location() is Some(location) &&
+        ensure_run_jit_cache_dir(location) {
+        Some(location.directory)
+      } else {
+        None
+      }
   }
 }
 
@@ -1077,6 +1079,8 @@ async fn compile_eager_main(
   formbt~ : Bool = false,
   closed_store~ : Bool = false,
   skip_lookup~ : Bool = false,
+  cache_dir_override~ : String? = None,
+  on_cache_hit~ : ((Bool) -> Unit)? = None,
   explore~ : RunExploration? = None,
 ) -> @core_jit.JITModuleContext raise @runtime.RuntimeError {
   @logger.debug("JIT: Compiling module...")
@@ -1135,7 +1139,11 @@ async fn compile_eager_main(
     input.validated,
     source_module=wasm_binary,
     cache_dir=if explore is None {
-      run_cache_directory(wasm_binary is Some(_), dump_on_trap~)
+      run_cache_directory(
+        wasm_binary is Some(_),
+        dump_on_trap~,
+        cache_dir_override~,
+      )
     } else {
       None
     },
@@ -1176,6 +1184,9 @@ async fn compile_eager_main(
   let debug_db = result.debug_db
   if report is Some(_) {
     write_report(Some(loaded.artifact()))
+  }
+  if on_cache_hit is Some(notify) {
+    notify(result.cache_hit)
   }
   report_run_jit_cache(
     !result.cache_hit,

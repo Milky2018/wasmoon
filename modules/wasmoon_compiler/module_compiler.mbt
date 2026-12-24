@@ -172,11 +172,34 @@ fn append_i64_identity_bytes(bytes : Array[Byte], value : Int64) -> Unit {
 }
 
 ///|
+priv enum CompileSelection {
+  AllFunctions
+  LocalMask(Array[Bool])
+  Roots(Array[Int32])
+}
+
+///|
+fn resolve_compile_selection(
+  local_func_count : Int32,
+  local_compile_mask : Array[Bool]?,
+  compile_roots : Array[Int32]?,
+) -> CompileSelection {
+  match local_compile_mask {
+    Some(mask) if mask.length() == local_func_count && count_true_mask(mask) > 0 =>
+      LocalMask(mask.copy())
+    _ =>
+      match compile_roots {
+        Some(roots) => Roots(canonicalize_compile_roots(roots[:]))
+        None => AllFunctions
+      }
+  }
+}
+
+///|
 fn jit_semantic_feature_bytes(
   actual_memory_max : Int32?,
   use_subtype_indirect_check : Bool,
-  local_compile_mask : Array[Bool]?,
-  compile_roots~ : Array[Int32]? = None,
+  selection : CompileSelection,
   formbt~ : Bool = false,
   closed_table~ : Bool = false,
 ) -> Bytes {
@@ -189,25 +212,22 @@ fn jit_semantic_feature_bytes(
     None => bytes.push(0)
   }
   bytes.push(if use_subtype_indirect_check { 1 } else { 0 })
-  match local_compile_mask {
-    Some(mask) => {
+  match selection {
+    LocalMask(mask) => {
       bytes.push(1)
       append_i64_identity_bytes(bytes, mask.length().to_int64())
       for enabled in mask {
         bytes.push(if enabled { 1 } else { 0 })
       }
     }
-    None =>
-      match compile_roots {
-        Some(roots) => {
-          bytes.push(2)
-          append_i64_identity_bytes(bytes, roots.length().to_int64())
-          for root in roots {
-            append_i64_identity_bytes(bytes, root.to_int64())
-          }
-        }
-        None => bytes.push(0)
+    Roots(roots) => {
+      bytes.push(2)
+      append_i64_identity_bytes(bytes, roots.length().to_int64())
+      for root in roots {
+        append_i64_identity_bytes(bytes, root.to_int64())
       }
+    }
+    AllFunctions => bytes.push(0)
   }
   if formbt {
     bytes.push(5)
@@ -304,25 +324,15 @@ pub fn build_jit_lookup_manifest_from_declarations(
     Some(false) => None
     None => module_indirect_subtype_check_reason(decl_mod)
   }
-  let selected = match local_compile_mask {
-    Some(mask) if mask.length() == decl_mod.funcs.length() =>
-      count_true_mask(mask)
-    _ => 0
-  }
-  let effective_compile_mask = if selected > 0 {
-    local_compile_mask.map(m => m.copy())
-  } else {
-    None
-  }
-  let canonical_roots = match (effective_compile_mask, compile_roots) {
-    (None, Some(roots)) => Some(canonicalize_compile_roots(roots[:]))
-    _ => None
-  }
+  let selection = resolve_compile_selection(
+    decl_mod.funcs.length(),
+    local_compile_mask,
+    compile_roots,
+  )
   let features = jit_semantic_feature_bytes(
     actual_memory_max,
     subtype_reason is Some(_),
-    effective_compile_mask,
-    compile_roots=canonical_roots,
+    selection,
     formbt~,
     closed_table~,
   )
@@ -433,17 +443,15 @@ fn plan_jit_compilation(
     None => module_indirect_subtype_check_reason(mod_)
   }
   let source = source_module.unwrap_or_else(fn() { @encoder.encode_bytes(mod_) })
-  let explicit_selected = match local_compile_mask {
-    Some(mask) if mask.length() == mod_.codes.length() => count_true_mask(mask)
-    _ => 0
-  }
-  let (canonical_roots, candidate_mask) = if explicit_selected > 0 {
-    (None, local_compile_mask)
-  } else if compile_roots is Some(roots) {
-    let canonical = canonicalize_compile_roots(roots[:])
-    (Some(canonical), build_compile_mask(mod_, canonical[:]))
-  } else {
-    (None, None)
+  let selection = resolve_compile_selection(
+    mod_.codes.length(),
+    local_compile_mask,
+    compile_roots,
+  )
+  let candidate_mask = match selection {
+    LocalMask(mask) => Some(mask)
+    Roots(roots) => build_compile_mask(mod_, roots[:])
+    AllFunctions => None
   }
   let selected = match candidate_mask {
     Some(mask) if mask.length() == mod_.codes.length() => count_true_mask(mask)
@@ -457,12 +465,7 @@ fn plan_jit_compilation(
   let features = jit_semantic_feature_bytes(
     actual_memory_max,
     subtype_reason is Some(_),
-    if canonical_roots is Some(_) {
-      None
-    } else {
-      effective_compile_mask
-    },
-    compile_roots=canonical_roots,
+    selection,
     formbt~,
     closed_table~,
   )

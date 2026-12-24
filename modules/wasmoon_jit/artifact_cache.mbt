@@ -370,6 +370,10 @@ pub async fn load_or_compile_skeleton_jit(
     return hit
   }
   let bytes = skeleton.bytes()
+  @validator.validate_module_declarations_only(
+    skeleton.declarations(),
+    features~,
+  )
   let ensured_cache_dir = match cache_dir {
     Some(dir) => if ensure_jit_cache_dir(dir) { Some(dir) } else { None }
     None => None

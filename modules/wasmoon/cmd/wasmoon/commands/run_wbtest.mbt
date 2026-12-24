@@ -1350,6 +1350,35 @@ test "check_jit_import_support advances function import index past non-func and 
 }
 
 ///|
+fn skeleton_test_run_options(
+  engine~ : Engine = Eager,
+  formbt~ : Bool = false,
+  invoke~ : String? = None,
+  preloads~ : Array[String] = [],
+  wasi_options~ : Array[String] = ["cli=n"],
+  features~ : @validator.WasmFeatures = WasmFeatures(),
+) -> RunOptions {
+  {
+    invoke,
+    func_args: [],
+    wasm_args: [],
+    preloads,
+    dirs: [],
+    readonly_dirs: [],
+    envs: [],
+    wasi_options,
+    debug: false,
+    dump_on_trap: false,
+    engine,
+    enable_dwarf: false,
+    explore_output: None,
+    features,
+    nan_canonicalization: false,
+    formbt,
+  }
+}
+
+///|
 async test "CLI warm skeleton load skips Section-10 decoding, isolates compile_roots and formbt, and shares Eager/Tiered cache" {
   let root = @fs.tmpdir(prefix="wasmoon-cli-skeleton-cache-")
   defer (@fs.remove(root, recursive=true) catch { _ => () })
@@ -1376,21 +1405,17 @@ async test "CLI warm skeleton load skips Section-10 decoding, isolates compile_r
   mod_.func_names.set(0, "helper_debug_name")
   let bytes = @encoder.encode_bytes(mod_)
   @fs.write_binary(wasm_path, bytes)
-  let features = @validator.WasmFeatures()
+  let eager_opts = skeleton_test_run_options(engine=Eager)
+  let formbt_opts = skeleton_test_run_options(engine=Eager, formbt=true)
+  let tiered_opts = skeleton_test_run_options(engine=Tiered)
 
   // 1. Cold load misses `.cwasm` and falls back to full Section-10 decoding.
   let cold = load_run_module_input(
     wasm_path,
+    eager_opts,
     preload=false,
     func_name="fast_path",
     closed_store=true,
-    engine=Eager,
-    features~,
-    nan_canonicalization=false,
-    formbt=false,
-    dump_on_trap=false,
-    explore_output=None,
-    debug=false,
     run_metrics=None,
     cache_dir_override=Some(cache_dir),
   )
@@ -1418,16 +1443,10 @@ async test "CLI warm skeleton load skips Section-10 decoding, isolates compile_r
   // 2. Warm Eager load hits the skeleton cache without decoding Section-10 bodies.
   let warm = load_run_module_input(
     wasm_path,
+    eager_opts,
     preload=false,
     func_name="fast_path",
     closed_store=true,
-    engine=Eager,
-    features~,
-    nan_canonicalization=false,
-    formbt=false,
-    dump_on_trap=false,
-    explore_output=None,
-    debug=false,
     run_metrics=None,
     cache_dir_override=Some(cache_dir),
   )
@@ -1462,16 +1481,10 @@ async test "CLI warm skeleton load skips Section-10 decoding, isolates compile_r
   // 3. Different `--invoke` root (`alt_path`) must miss the `fast_path` partial artifact.
   let alt_miss = load_run_module_input(
     wasm_path,
+    eager_opts,
     preload=false,
     func_name="alt_path",
     closed_store=true,
-    engine=Eager,
-    features~,
-    nan_canonicalization=false,
-    formbt=false,
-    dump_on_trap=false,
-    explore_output=None,
-    debug=false,
     run_metrics=None,
     cache_dir_override=Some(cache_dir),
   )
@@ -1481,16 +1494,10 @@ async test "CLI warm skeleton load skips Section-10 decoding, isolates compile_r
   // 4. `--formbt` must isolate its own `.cwasm` entry and hit skeleton fast path once populated.
   let formbt_miss = load_run_module_input(
     wasm_path,
+    formbt_opts,
     preload=false,
     func_name="fast_path",
     closed_store=true,
-    engine=Eager,
-    features~,
-    nan_canonicalization=false,
-    formbt=true,
-    dump_on_trap=false,
-    explore_output=None,
-    debug=false,
     run_metrics=None,
     cache_dir_override=Some(cache_dir),
   )
@@ -1509,16 +1516,10 @@ async test "CLI warm skeleton load skips Section-10 decoding, isolates compile_r
   inspect(compiled_formbt.write_result is Some(Ok(_)), content="true")
   let formbt_warm = load_run_module_input(
     wasm_path,
+    formbt_opts,
     preload=false,
     func_name="fast_path",
     closed_store=true,
-    engine=Eager,
-    features~,
-    nan_canonicalization=false,
-    formbt=true,
-    dump_on_trap=false,
-    explore_output=None,
-    debug=false,
     run_metrics=None,
     cache_dir_override=Some(cache_dir),
   )
@@ -1528,16 +1529,10 @@ async test "CLI warm skeleton load skips Section-10 decoding, isolates compile_r
   // 5. `--engine tiered` reuses the prewarmed complete `.cwasm` image without decoding Section 10.
   let tiered_warm = load_run_module_input(
     wasm_path,
+    tiered_opts,
     preload=false,
     func_name="fast_path",
     closed_store=true,
-    engine=Tiered,
-    features~,
-    nan_canonicalization=false,
-    formbt=false,
-    dump_on_trap=false,
-    explore_output=None,
-    debug=false,
     run_metrics=None,
     cache_dir_override=Some(cache_dir),
   )
@@ -1551,16 +1546,10 @@ async test "CLI warm skeleton load skips Section-10 decoding, isolates compile_r
   let bad_rejected = try {
     load_run_module_input(
       bad_path,
+      eager_opts,
       preload=false,
       func_name="bad",
       closed_store=true,
-      engine=Eager,
-      features~,
-      nan_canonicalization=false,
-      formbt=false,
-      dump_on_trap=false,
-      explore_output=None,
-      debug=false,
       run_metrics=None,
       cache_dir_override=Some(cache_dir),
     )
@@ -1571,4 +1560,116 @@ async test "CLI warm skeleton load skips Section-10 decoding, isolates compile_r
     _ => false
   }
   inspect(bad_rejected, content="true")
+}
+
+///|
+async test "CLI warm cache covers --preload skeleton hits and preserves rewritten .cwasm hits on aliased mutable globals across Eager and Tiered" {
+  let root = @fs.tmpdir(prefix="wasmoon-cli-preload-alias-cache-")
+  defer (@fs.remove(root, recursive=true) catch { _ => () })
+  let cache_dir = root + "/cache"
+  let lib_path = root + "/lib.wasm"
+  let main_path = root + "/main.wasm"
+
+  // Preload module exports a single mutable global under two distinct export names
+  // ("g1" and "g2") plus an exported helper function.
+  let lib_bytes = @encoder.encode_bytes(
+    @core_wat.parse(
+      (
+        #|(module
+        #|  (global $shared (mut i32) (i32.const 10))
+        #|  (export "g1" (global $shared))
+        #|  (export "g2" (global $shared))
+        #|  (func (export "bump")
+        #|    global.get $shared
+        #|    i32.const 5
+        #|    i32.add
+        #|    global.set $shared))
+      ),
+    ),
+  )
+  // Main module imports both "g1" and "g2" as mutable globals (aliasing the same
+  // Store global address -> `has_aliased_mutable_globals_or_tags == true`) and
+  // verifies write-through visibility across both imported indices + preload call.
+  let main_bytes = @encoder.encode_bytes(
+    @core_wat.parse(
+      (
+        #|(module
+        #|  (import "lib" "g1" (global $a (mut i32)))
+        #|  (import "lib" "g2" (global $b (mut i32)))
+        #|  (import "lib" "bump" (func $bump))
+        #|  (func (export "check")
+        #|    i32.const 37
+        #|    global.set $a
+        #|    call $bump
+        #|    global.get $b
+        #|    i32.const 42
+        #|    i32.ne
+        #|    if
+        #|      unreachable
+        #|    end))
+      ),
+    ),
+  )
+  @fs.write_binary(lib_path, lib_bytes)
+  @fs.write_binary(main_path, main_bytes)
+  let preload_spec = "lib=\{lib_path}"
+
+  // 1. Cold Eager run compiles both preload (unrewritten) and main (rewritten).
+  let cold_hits : Array[(Bool, Bool)] = []
+  let cold_status = run_with_options_in_cache(
+    main_path,
+    skeleton_test_run_options(engine=Eager, invoke=Some("check"), preloads=[
+      preload_spec,
+    ]),
+    cache_dir_override=Some(cache_dir),
+    on_cache_hit=Some((is_preload, hit) => cold_hits.push((is_preload, hit))),
+  )
+  inspect(cold_status, content="0")
+  debug_inspect(cold_hits, content="[(true, false), (false, false)]")
+
+  // Verify the preload module itself hits the zero-Section-10 skeleton fast path!
+  let warm_preload = load_run_module_input(
+    lib_path,
+    skeleton_test_run_options(engine=Eager, invoke=Some("check"), preloads=[
+      preload_spec,
+    ]),
+    preload=true,
+    func_name="check",
+    closed_store=false,
+    run_metrics=None,
+    cache_dir_override=Some(cache_dir),
+  )
+  inspect(warm_preload.cached_loaded is Some(_), content="true")
+  inspect(warm_preload.module_.codes.length(), content="0")
+
+  // 2. Warm Eager run hits skeleton cache on preload AND hits the rewritten `.cwasm` on main.
+  let warm_eager_hits : Array[(Bool, Bool)] = []
+  let warm_eager_status = run_with_options_in_cache(
+    main_path,
+    skeleton_test_run_options(engine=Eager, invoke=Some("check"), preloads=[
+      preload_spec,
+    ]),
+    cache_dir_override=Some(cache_dir),
+    on_cache_hit=Some((is_preload, hit) => {
+      warm_eager_hits.push((is_preload, hit))
+    }),
+  )
+  inspect(warm_eager_status, content="0")
+  debug_inspect(warm_eager_hits, content="[(true, true), (false, true)]")
+
+  // 3. Warm Tiered run hits skeleton cache on preload AND resets `cache_probed` on
+  //    aliased mutable globals so `bind_cached_jit` hits the rewritten `.cwasm` on main!
+  let warm_tiered_hits : Array[(Bool, Bool)] = []
+  let warm_tiered_status = run_with_options_in_cache(
+    main_path,
+    skeleton_test_run_options(engine=Tiered, invoke=Some("check"), preloads=[
+      preload_spec,
+    ]),
+    cache_dir_override=Some(cache_dir),
+    on_cache_hit=Some((is_preload, hit) => {
+      warm_tiered_hits.push((is_preload, hit))
+    }),
+  )
+  inspect(warm_tiered_status, content="0")
+  debug_inspect(warm_tiered_hits, content="[(true, true), (false, true)]")
 }

@@ -57,7 +57,7 @@ pub fn CompilationPlan::scalar_cache_keys(
   let features = jit_semantic_feature_bytes(
     self.actual_memory_max,
     false,
-    None,
+    AllFunctions,
     formbt=self.formbt,
   ).to_array()
   if manifest.context_shape is Module(_, tables, globals) {
