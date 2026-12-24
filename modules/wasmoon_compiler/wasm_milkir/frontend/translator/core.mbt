@@ -116,6 +116,8 @@ pub fn TranslationContext::from_module(
   memory_max_override~ : Int32? = None,
   func_base~ : Int32 = 0,
   import_remap~ : Array[Int32] = [],
+  analyze_whole_module_effects~ : Bool = true,
+  effect_summary~ : FunctionEffectSummary? = None,
 ) -> TranslationContext {
   let mut num_imports = 0
   let import_func_type_indices : Array[Int32] = []
@@ -164,13 +166,26 @@ pub fn TranslationContext::from_module(
       @types.memory_max_pages32(memories[0].limits.max)
     None => None
   }
-  let (function_effects, last_inline_users) = noncollecting_local_functions(
-    mod_,
-    num_imports,
-    func_base,
-    polling=embedding_env.cancellation_safepoints,
-    linear_reads=memories is [{ is_shared: false, .. }],
-  )
+  let linear_reads = memories is [{ is_shared: false, .. }]
+  let (function_effects, last_inline_users) = match effect_summary {
+    Some(summary) =>
+      noncollecting_local_functions_from_summary(
+        summary,
+        num_imports,
+        func_base,
+        polling=embedding_env.cancellation_safepoints,
+        linear_reads~,
+      )
+    None if analyze_whole_module_effects =>
+      noncollecting_local_functions(
+        mod_,
+        num_imports,
+        func_base,
+        polling=embedding_env.cancellation_safepoints,
+        linear_reads~,
+      )
+    None => (Map([]), [])
+  }
   {
     function_effects,
     last_inline_users,

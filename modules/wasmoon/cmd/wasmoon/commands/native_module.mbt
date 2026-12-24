@@ -66,7 +66,8 @@ fn prepare_native_module(
 }
 
 ///|
-/// Probe only complete JIT images. A miss must leave compilation to Nova.
+/// Probe only complete JIT images. A miss must leave compilation to Nova
+/// without forcing deferred Section-10 body decoding on lazy evidence.
 async fn bind_cached_jit(
   module_ : @types.Module,
   evidence : @validator.ValidatedModule,
@@ -79,48 +80,82 @@ async fn bind_cached_jit(
   formbt~ : Bool = false,
 ) -> @core_jit.JITModuleContext? raise @runtime.RuntimeError {
   let preload = entry is None
-  let input = match
-    prepare_native_module(
+  let force_subtype_indirect_check = if preload { Some(true) } else { None }
+  let (lowered, validated, manifest) = if evidence.has_lazy_bodies() &&
+    !@core_jit.has_aliased_mutable_globals_or_tags(module_, instance) {
+    guard source is Some(bytes) else { return None }
+    let actual_memory_max : Int32? = if instance.mem_addrs.length() > 0 {
+      let mem = store.get_mem(instance.mem_addrs[0]) catch {
+        _ => raise LinkErrorDetail("JIT strict mode: memory not found")
+      }
+      mem.get_limits().1
+    } else {
+      None
+    }
+    let manifest = @compiler.build_jit_lookup_manifest_from_declarations(
       module_,
-      instance,
-      store,
-      Some(evidence),
-      evidence.features(),
-      source,
-      entry~,
-    ) {
-    Ok(input) => input
-    Err(message) => raise LinkErrorDetail(message)
-  }
-  let plan = @compiler.CompilationPlan::prepare(
-    input.validated,
-    source_module=source,
-    instance_rewritten=input.instance_rewritten,
-    actual_memory_max=input.actual_memory_max,
-    compile_roots=Some(input.compile_roots),
-    force_subtype_indirect_check=if preload { Some(true) } else { None },
-    enable_cancellation=preload,
-    nan_canonicalization=store.nan_canonicalization,
-    formbt~,
-    closed_table=!preload && use_closed_table(input.lowered, closed_store~),
-  ) catch {
-    _ => return None
+      bytes,
+      actual_memory_max~,
+      compile_roots=Some(default_compile_roots(module_, entry)),
+      force_subtype_indirect_check~,
+      enable_cancellation=preload,
+      nan_canonicalization=store.nan_canonicalization,
+      formbt~,
+      closed_table=!preload && use_closed_table(module_, closed_store~),
+    ) catch {
+      _ => return None
+    }
+    (module_, evidence, manifest)
+  } else {
+    let decoded = if evidence.has_lazy_bodies() {
+      evidence.snapshot()
+    } else {
+      module_
+    }
+    let input = match
+      prepare_native_module(
+        decoded,
+        instance,
+        store,
+        Some(evidence),
+        evidence.features(),
+        source,
+        entry~,
+      ) {
+      Ok(input) => input
+      Err(message) => raise LinkErrorDetail(message)
+    }
+    let plan = @compiler.CompilationPlan::prepare(
+      input.validated,
+      source_module=source,
+      instance_rewritten=input.instance_rewritten,
+      actual_memory_max=input.actual_memory_max,
+      compile_roots=Some(input.compile_roots),
+      force_subtype_indirect_check~,
+      enable_cancellation=preload,
+      nan_canonicalization=store.nan_canonicalization,
+      formbt~,
+      closed_table=!preload && use_closed_table(input.lowered, closed_store~),
+    ) catch {
+      _ => return None
+    }
+    (input.lowered, input.validated, plan.manifest)
   }
   guard @wasmoon_jit.load_jit_cache_for_manifest(
       directory,
-      plan.manifest,
-      @wasmoon_jit.jit_artifact_compatibility(plan.manifest),
+      manifest,
+      @wasmoon_jit.jit_artifact_compatibility(manifest),
     )
     is Some(loaded) else {
     return None
   }
   match
     bind_native_module_context(
-      input.lowered,
+      lowered,
       instance,
       store,
       loaded,
-      validated=Some(input.validated),
+      validated=Some(validated),
     ) {
     Ok(context) => {
       @logger.debug("JIT: cache hit (tiered)")

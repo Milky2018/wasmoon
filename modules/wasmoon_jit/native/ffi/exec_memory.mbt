@@ -110,3 +110,93 @@ pub extern "c" fn ExecCodeHandle::bind_reservation(
   self : ExecCodeHandle,
   reservation : Reservation,
 ) -> Bool = "wasmoon_exec_bind_reservation"
+
+///|
+/// Shared bump-allocated executable code slab arena for lazy single-body installation.
+pub type ExecArenaHandle
+
+///|
+pub extern "c" fn ExecArenaHandle::new() -> ExecArenaHandle = "wasmoon_exec_arena_new"
+
+///|
+#borrow(self, reservation)
+pub extern "c" fn ExecArenaHandle::bind_reservation(
+  self : ExecArenaHandle,
+  reservation : Reservation,
+) -> Unit = "wasmoon_exec_arena_bind_reservation"
+
+///|
+#borrow(self)
+pub extern "c" fn ExecArenaHandle::stage(
+  self : ExecArenaHandle,
+  size : Int32,
+) -> Int64 = "wasmoon_exec_arena_stage"
+
+///|
+#borrow(self)
+pub extern "c" fn ExecArenaHandle::abort_stage(self : ExecArenaHandle) -> Unit = "wasmoon_exec_arena_abort_stage"
+
+///|
+/// Slab interval and rollback state returned after committing one body into `ExecArenaHandle`.
+pub struct ExecArenaCommit {
+  slab_base : Int64
+  slab_committed_end : Int64
+  is_new_slab : Bool
+  prev_slab_used : Int32
+}
+
+///|
+#borrow(self, code, out_meta)
+extern "c" fn raw_exec_arena_commit(
+  self : ExecArenaHandle,
+  code : Bytes,
+  size : Int32,
+  out_meta : FixedArray[Int64],
+) -> Int32 = "wasmoon_exec_arena_commit"
+
+///|
+pub fn ExecArenaHandle::commit_body(
+  self : ExecArenaHandle,
+  code : Bytes,
+  size : Int32,
+) -> ExecArenaCommit? {
+  let meta = FixedArray::make(4, 0L)
+  if raw_exec_arena_commit(self, code, size, meta) != 0 {
+    return None
+  }
+  Some({
+    slab_base: meta[0],
+    slab_committed_end: meta[1],
+    is_new_slab: meta[2] != 0L,
+    prev_slab_used: meta[3].to_int(),
+  })
+}
+
+///|
+#borrow(self)
+extern "c" fn raw_exec_arena_rollback_committed(
+  self : ExecArenaHandle,
+  prev_used : Int32,
+  was_new_slab : Int32,
+) -> Unit = "wasmoon_exec_arena_rollback_committed"
+
+///|
+pub fn ExecArenaHandle::rollback_body(
+  self : ExecArenaHandle,
+  prev_used : Int32,
+  is_new_slab : Bool,
+) -> Unit {
+  raw_exec_arena_rollback_committed(
+    self,
+    prev_used,
+    if is_new_slab {
+      1
+    } else {
+      0
+    },
+  )
+}
+
+///|
+#borrow(self)
+pub extern "c" fn ExecArenaHandle::release(self : ExecArenaHandle) -> Unit = "wasmoon_exec_arena_release"

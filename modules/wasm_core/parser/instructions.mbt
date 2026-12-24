@@ -16,6 +16,105 @@ fn Parser::read_resume_handlers(
 // ============================================================
 
 ///|
+/// Zero-AST control-flow event emitted during streaming Section-10 body scans.
+pub(all) enum ScannedControlOp {
+  Block(@types.BlockType)
+  Loop(@types.BlockType)
+  If(@types.BlockType)
+  TryTable(@types.BlockType, Array[@types.CatchHandler])
+  Else
+  End
+}
+
+///|
+priv enum ScannedStep {
+  Control(ScannedControlOp)
+  Leaf(@types.Instruction)
+  EndExpr
+}
+
+///|
+fn Parser::read_scanned_step(
+  self : Parser,
+  if_mask : Array[Bool],
+) -> ScannedStep raise ParserError {
+  let opcode = self.read_byte()
+  if (opcode == 0x02 || opcode == 0x03 || opcode == 0x04 || opcode == 0x1f) &&
+    if_mask.length() >= self.max_depth {
+    raise NestingLimitExceeded
+  }
+  match opcode {
+    0x02 => {
+      let bt = self.read_block_type()
+      if_mask.push(false)
+      Control(Block(bt))
+    }
+    0x03 => {
+      let bt = self.read_block_type()
+      if_mask.push(false)
+      Control(Loop(bt))
+    }
+    0x04 => {
+      let bt = self.read_block_type()
+      if_mask.push(true)
+      Control(If(bt))
+    }
+    0x1f => {
+      let bt = self.read_block_type()
+      let handlers = self.read_catch_handlers()
+      if_mask.push(false)
+      Control(TryTable(bt, handlers))
+    }
+    0x05 => {
+      guard if_mask.pop() is Some(true) else { raise UnknownOpcode(0x05) }
+      if_mask.push(false)
+      Control(Else)
+    }
+    0x0b =>
+      match if_mask.pop() {
+        Some(_) => Control(End)
+        None => EndExpr
+      }
+    other => Leaf(self.read_instruction(other))
+  }
+}
+
+///|
+fn Parser::scan_expr(
+  self : Parser,
+  if_mask : Array[Bool],
+  on_control : (ScannedControlOp) -> Unit raise Error,
+  on_leaf : (@types.Instruction) -> Unit raise Error,
+) -> Unit raise Error {
+  if_mask.clear()
+  for ;; {
+    match self.read_scanned_step(if_mask) {
+      Control(op) => on_control(op)
+      Leaf(instr) => on_leaf(instr)
+      EndExpr => break
+    }
+  }
+}
+
+///|
+fn Parser::scan_expr_until(
+  self : Parser,
+  if_mask : Array[Bool],
+  on_control : (ScannedControlOp) -> Bool,
+  on_leaf : (@types.Instruction) -> Bool,
+) -> Bool raise ParserError {
+  if_mask.clear()
+  for ;; {
+    match self.read_scanned_step(if_mask) {
+      Control(op) => if !on_control(op) { return false }
+      Leaf(instr) => if !on_leaf(instr) { return false }
+      EndExpr => return true
+    }
+  }
+  true
+}
+
+///|
 priv enum ExpressionFrame {
   Block(@types.BlockType, Array[@types.Instruction])
   Loop(@types.BlockType, Array[@types.Instruction])

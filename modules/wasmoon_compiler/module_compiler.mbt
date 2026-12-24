@@ -962,66 +962,147 @@ priv enum InlineCandidate {
 priv struct InlineLeaves {
   pending : Map[Int32, InlineCandidate]
   by_type : Map[Int32, Array[Int32]]
+  probed : Set[Int32]
+  lazy_nova : NovaCompiler?
   templates : Map[Int32, @milkir.Function]
   osr : Map[Int32, @milkir.Function]
 }
 
 ///|
-// A promotion compiles one caller at a time. Index candidates once and
-// translate each target only when a promoted body references it.
+fn InlineLeaves::has_candidates(self : InlineLeaves) -> Bool {
+  !self.pending.is_empty() || self.lazy_nova is Some(_)
+}
+
+///|
+fn classify_inline_candidate(
+  module_ : @types.Module,
+  local_index : Int32,
+  promotion~ : Bool,
+  formbt~ : Bool,
+) -> InlineCandidate? {
+  let is_scalar = promotion &&
+    @wasm_frontend.scalar_callee_candidate(
+      module_,
+      local_index,
+      include_void_leaves=formbt,
+    )
+  let code = module_.codes[local_index]
+  // Limb multiplication often exceeds the raw scalar leaf limit and needs
+  // scalar folding into `umulh` before classification.
+  if code.locals.length() <= 8 &&
+    code.body.length() <= 96 &&
+    code.body is [.., I64Store(_, _, _)] &&
+    code.body.any(op => op is (I64Mul | I64MulWideU)) &&
+    !code.body.any(op => {
+      op is (Block(_, _) | Loop(_, _) | If(_, _, _) | TryTable(_, _, _))
+    }) {
+    let ty = module_.validated_func_type_at(module_.funcs[local_index])
+    if ty.results.is_empty() &&
+      ty.params.all(p => p is (I32 | I64)) &&
+      @wasm_frontend.independent_scalar_body(code, ty, false) {
+      return Some(Product(also_scalar=is_scalar))
+    }
+  }
+  if is_scalar {
+    Some(Scalar)
+  } else {
+    None
+  }
+}
+
+///|
+// A promotion compiles one caller at a time. Index candidates once (or probe
+// lazily on demand when backed by `ModuleSkeleton`) and translate each target
+// only when a promoted body references it.
 fn InlineLeaves::collect(
   module_ : @types.Module,
   imports : Int32,
   promotion~ : Bool,
   formbt~ : Bool,
+  lazy_nova~ : NovaCompiler? = None,
 ) -> InlineLeaves {
   let pending : Map[Int32, InlineCandidate] = Map([])
   let by_type : Map[Int32, Array[Int32]] = Map([])
-  for i, code in module_.codes {
-    let is_scalar = promotion &&
-      @wasm_frontend.scalar_callee_candidate(
-        module_,
-        i,
-        include_void_leaves=formbt,
-      )
-    if is_scalar {
-      let index = imports + i
-      let type_index = module_.funcs[i]
-      if module_.validated_func_type_at(type_index).results.length() == 1 {
-        match by_type.get(type_index) {
-          Some(group) => group.push(index)
-          None => by_type[type_index] = [index]
+  if lazy_nova is Some(nova) {
+    if promotion {
+      for i, type_index in module_.funcs {
+        let byte_len = nova.validated.function_body_byte_length(i)
+        if byte_len > 0 &&
+          byte_len <= 1536 &&
+          module_.validated_func_type_at(type_index).results.length() == 1 {
+          let index = imports + i
+          match by_type.get(type_index) {
+            Some(group) => group.push(index)
+            None => by_type[type_index] = [index]
+          }
         }
       }
     }
-    // Limb multiplication often exceeds the raw scalar leaf limit and needs
-    // scalar folding into `umulh` before classification.
-    if code.locals.length() <= 8 &&
-      code.body.length() <= 96 &&
-      code.body is [.., I64Store(_, _, _)] &&
-      code.body.any(op => op is (I64Mul | I64MulWideU)) &&
-      !code.body.any(op => {
-        op is (Block(_, _) | Loop(_, _) | If(_, _, _) | TryTable(_, _, _))
-      }) {
-      let ty = module_.validated_func_type_at(module_.funcs[i])
-      if ty.results.is_empty() &&
-        ty.params.all(p => p is (I32 | I64)) &&
-        @wasm_frontend.independent_scalar_body(code, ty, false) {
-        pending[imports + i] = Product(also_scalar=is_scalar)
-        continue
-      }
-    }
-    if is_scalar {
-      pending[imports + i] = Scalar
+    return {
+      pending,
+      by_type,
+      probed: Set([]),
+      lazy_nova: Some(nova),
+      templates: Map([]),
+      osr: Map([]),
     }
   }
-  { pending, by_type, templates: Map([]), osr: Map([]), }
+  for i in 0..<module_.codes.length() {
+    if classify_inline_candidate(module_, i, promotion~, formbt~) is Some(kind) {
+      let index = imports + i
+      pending[index] = kind
+      if kind is (Scalar | Product(also_scalar=true)) {
+        let type_index = module_.funcs[i]
+        if module_.validated_func_type_at(type_index).results.length() == 1 {
+          match by_type.get(type_index) {
+            Some(group) => group.push(index)
+            None => by_type[type_index] = [index]
+          }
+        }
+      }
+    }
+  }
+  {
+    pending,
+    by_type,
+    probed: Set([]),
+    lazy_nova: None,
+    templates: Map([]),
+    osr: Map([]),
+  }
 }
 
 ///|
-fn InlineLeaves::prepare(
+fn InlineLeaves::resolve_candidate_kind(
   self : InlineLeaves,
-  caller : @milkir.Function,
+  index : Int32,
+  mod_ : @types.Module,
+  num_imports : Int32,
+  promotion~ : Bool,
+  formbt~ : Bool,
+) -> InlineCandidate? {
+  if self.pending.get(index) is Some(kind) {
+    self.pending.remove(index)
+    return Some(kind)
+  }
+  guard self.lazy_nova is Some(nova) && self.probed.insert_and_check(index) else {
+    return None
+  }
+  let local_idx = index - num_imports
+  guard local_idx >= 0 && local_idx < mod_.codes.length() else { return None }
+  let byte_len = nova.validated.function_body_byte_length(local_idx)
+  if byte_len <= 0 || byte_len > 1536 {
+    return None
+  }
+  let _ = nova.ensure_body_decoded(local_idx) catch { _ => return None }
+  classify_inline_candidate(mod_, local_idx, promotion~, formbt~)
+}
+
+///|
+fn InlineLeaves::prepare_roots(
+  self : InlineLeaves,
+  worklist : Array[@milkir.Function],
+  initial_target : Int32?,
   mod_ : @types.Module,
   num_imports : Int32,
   translation_ctx : @wasm_frontend.TranslationContext,
@@ -1032,7 +1113,6 @@ fn InlineLeaves::prepare(
   nan_canonicalization~ : Bool,
   formbt~ : Bool,
 ) -> Unit {
-  let worklist : Array[@milkir.Function] = [caller]
   let call_ref_types : Array[Int32] = []
   fn translate_one(i : Int32, index : Int32) -> @milkir.Function {
     let code = mod_.codes[i]
@@ -1053,8 +1133,16 @@ fn InlineLeaves::prepare(
     if scalar_callees.get(index) is Some(existing) {
       return Some(existing)
     }
-    guard self.pending.get(index) is Some(kind) else { return None }
-    self.pending.remove(index)
+    guard self.resolve_candidate_kind(
+        index,
+        mod_,
+        num_imports,
+        promotion~,
+        formbt~,
+      )
+      is Some(kind) else {
+      return None
+    }
     let i = index - num_imports
     let mut body = translate_one(i, index)
     let mut scan_callees = kind is Scalar
@@ -1093,8 +1181,11 @@ fn InlineLeaves::prepare(
     }
     Some(body)
   }
+  if initial_target is Some(index) {
+    materialize_one(index) |> ignore
+  }
   fn drain_worklist() -> Unit {
-    while worklist.pop() is Some(current) && !self.pending.is_empty() {
+    while worklist.pop() is Some(current) && self.has_candidates() {
       for block in current.blocks {
         for id in block.instruction_ids() {
           guard current.instruction_at(id).opcode is Ext(ext, _) &&
@@ -1110,7 +1201,7 @@ fn InlineLeaves::prepare(
               call_ref_types.push(type_index)
             _ => ()
           }
-          if self.pending.is_empty() {
+          if !self.has_candidates() {
             self.by_type.clear()
             worklist.clear()
             return
@@ -1122,7 +1213,7 @@ fn InlineLeaves::prepare(
   }
   drain_worklist()
   let mut type_cursor = 0
-  while type_cursor < call_ref_types.length() && !self.pending.is_empty() {
+  while type_cursor < call_ref_types.length() && self.has_candidates() {
     let type_index = call_ref_types[type_cursor]
     type_cursor += 1
     guard self.by_type.get(type_index) is Some(group) else { continue }
@@ -1145,7 +1236,7 @@ fn InlineLeaves::prepare(
       continue admissible
     }
   }
-  if self.pending.is_empty() {
+  if !self.has_candidates() {
     self.by_type.clear()
   }
 }
@@ -1200,11 +1291,23 @@ pub fn CompilationPlan::compile(
       log_debug("JIT: indirect-call exact mode enabled (canonical type ids)")
     }
   }
-  let (translation_ctx, wasm_validation_context, candidates) = if promotion
-    is Some((_, nova, _)) &&
-    nova.frontend is Some(frontend) {
+  let {
+    translation_ctx,
+    validation_ctx: wasm_validation_context,
+    inline_leaves: candidates,
+    immutable_tables,
+  } = if promotion is Some((_, nova, _)) && nova.frontend is Some(frontend) {
     frontend
   } else {
+    let lazy_promotion = match promotion {
+      Some((_, nova, _)) => nova.is_lazy
+      None => false
+    }
+    let effect_summary : @wasm_frontend.FunctionEffectSummary? = match
+      promotion {
+      Some((_, nova, _)) if nova.is_lazy => nova.collect_function_effects()
+      _ => None
+    }
     let ctx = @wasm_frontend.translation_context_from_module(
       mod_,
       wasm_frontend_embedding_environment(
@@ -1212,27 +1315,41 @@ pub fn CompilationPlan::compile(
         context_shape=manifest.context_shape,
       ),
       memory_max_override=actual_memory_max,
+      analyze_whole_module_effects=!lazy_promotion,
+      effect_summary~,
     )
     let candidates = InlineLeaves::collect(
       mod_,
       num_imports,
       promotion=promotion is Some(_),
       formbt~,
+      lazy_nova=match promotion {
+        Some((_, nova, _)) if nova.is_lazy => Some(nova)
+        _ => None
+      },
     )
-    let frontend = (
-      ctx,
-      @wasm_frontend.wasm_validation_context(ctx),
-      candidates,
-    )
+    let tables = if closed_table {
+      match promotion {
+        Some((_, nova, _)) if nova.is_lazy =>
+          match nova.validated.mutated_tables() {
+            Some(mutated) => private_tables(mod_, mutated_tables=mutated)
+            None => Map([])
+          }
+        _ => private_tables(mod_)
+      }
+    } else {
+      Map([])
+    }
+    let frontend : NovaPromotionFrontend = {
+      translation_ctx: ctx,
+      validation_ctx: @wasm_frontend.wasm_validation_context(ctx),
+      inline_leaves: candidates,
+      immutable_tables: tables,
+    }
     if promotion is Some((_, nova, _)) {
       nova.frontend = Some(frontend)
     }
     frontend
-  }
-  let immutable_tables = if closed_table {
-    private_tables(mod_)
-  } else {
-    Map([])
   }
   let scalar_callees = if manifest.policy.call_binding is DirectBody {
     // Private table specialization can inline a target with no direct callers.
@@ -1393,9 +1510,10 @@ pub fn CompilationPlan::compile(
       }
       @perf.install_milkir_metrics_sink()
     }
-    if !candidates.pending.is_empty() {
-      candidates.prepare(
-        ir_func,
+    if candidates.has_candidates() {
+      candidates.prepare_roots(
+        [ir_func],
+        None,
         mod_,
         num_imports,
         translation_ctx,
@@ -1414,6 +1532,25 @@ pub fn CompilationPlan::compile(
         scalar_callees
       } else {
         candidates.osr
+      },
+      prepare_callee=if candidates.has_candidates() {
+        fn(index) {
+          candidates.prepare_roots(
+            [],
+            Some(index),
+            mod_,
+            num_imports,
+            translation_ctx,
+            wasm_validation_context,
+            scalar_callees,
+            instruction_sources,
+            promotion=promotion is Some(_),
+            nan_canonicalization~,
+            formbt~,
+          )
+        }
+      } else {
+        _ => ()
       },
       specialize_bulk_memory=fn(f) { translation_ctx.specialize_bulk_memory(f) },
       immutable_tables~,

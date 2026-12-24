@@ -1,19 +1,31 @@
 ///|
+priv struct NovaPromotionFrontend {
+  translation_ctx : @wasm_frontend.TranslationContext
+  validation_ctx : @wasm_milkir.WasmValidationContext
+  inline_leaves : InlineLeaves
+  immutable_tables : Map[Int32, Map[Int32, Int32]]
+}
+
+///|
 /// Share the module snapshot across compilations. Build the optimizing
 /// frontend only when the first function is promoted.
 struct NovaCompiler {
+  validated : @validator.ValidatedModule
+  is_lazy : Bool
+  decoded_mask : FixedArray[Bool]
+  sources_decoded_mask : FixedArray[Bool]
+  collect_lazy_sources : Bool
   context : @nova.Context
   imports : Array[@artifact.ImportIdentity]
   manifest : @artifact.CompatibilityManifest
+  actual_memory_max : Int32?
+  subtype_reason : String?
+  closed_table : Bool
   has_source : Bool
   formbt : Bool
   sources : Array[Array[@types.InstructionSource]]
   osr : Map[(Int32, Int32), @types.FuncType]
-  mut frontend : (
-    @wasm_frontend.TranslationContext,
-    @wasm_milkir.WasmValidationContext,
-    InlineLeaves,
-  )?
+  mut frontend : NovaPromotionFrontend?
 }
 
 ///|
@@ -25,10 +37,57 @@ pub fn NovaCompiler::prepare(
   enable_cancellation~ : Bool = false,
   nan_canonicalization~ : Bool = false,
   formbt~ : Bool = false,
+  actual_memory_max~ : Int32? = None,
+  force_subtype_indirect_check~ : Bool? = Some(true),
+  closed_table~ : Bool = false,
 ) -> NovaCompiler raise JITCompileError {
-  let mod_ = validated.snapshot()
+  let is_lazy = validated.has_lazy_bodies()
+  let local_count = validated.local_function_count()
+  let collect_lazy_sources = validated.has_source_skeleton() &&
+    instruction_sources.is_empty()
+  let lazy_sources : Array[Array[@types.InstructionSource]] = if collect_lazy_sources {
+    Array::make(local_count, [])
+  } else {
+    instruction_sources
+  }
+  let (mod_, sources, decoded_mask, sources_decoded_mask) = if is_lazy {
+    let empty_code : @types.FunctionCode = { locals: [], body: [], }
+    let header = validated.header_snapshot()
+    let lazy_mod : @types.Module = {
+      ..header,
+      codes: Array::make(local_count, empty_code),
+    }
+    (
+      lazy_mod,
+      lazy_sources,
+      FixedArray::make(local_count, false),
+      FixedArray::make(local_count, !collect_lazy_sources),
+    )
+  } else {
+    (
+      validated.snapshot(),
+      lazy_sources,
+      FixedArray::make(local_count, true),
+      FixedArray::make(local_count, !collect_lazy_sources),
+    )
+  }
   let imports = []
-  let signatures = []
+  let sig_by_type : FixedArray[@native.Signature?] = FixedArray::make(
+    mod_.types.length(),
+    None,
+  )
+  fn signature_for_type(type_idx : Int32) -> @native.Signature {
+    if type_idx >= 0 &&
+      type_idx < sig_by_type.length() &&
+      sig_by_type[type_idx] is Some(cached) {
+      return cached
+    }
+    let sig = wasm_function_signature(mod_.validated_func_type_at(type_idx))
+    if type_idx >= 0 && type_idx < sig_by_type.length() {
+      sig_by_type[type_idx] = Some(sig)
+    }
+    sig
+  }
   for imp in mod_.imports {
     match imp.desc {
       Func(t) => {
@@ -40,13 +99,16 @@ pub fn NovaCompiler::prepare(
           ft,
         )
         imports.push(id)
-        signatures.push(id.signature)
       }
       _ => ()
     }
   }
+  let signatures = Array(capacity=imports.length() + mod_.funcs.length())
+  for imp in imports {
+    signatures.push(imp.signature)
+  }
   for t in mod_.funcs {
-    signatures.push(wasm_function_signature(mod_.validated_func_type_at(t)))
+    signatures.push(signature_for_type(t))
   }
   let shape = context_shape(mod_)
   let layout = shaped_vmcontext_layout(shape)
@@ -73,38 +135,214 @@ pub fn NovaCompiler::prepare(
     signature=wasm_function_signature,
     canonical=nan_canonicalization,
   )
+  let subtype_reason = match force_subtype_indirect_check {
+    Some(true) => Some("tiered")
+    Some(false) => None
+    None => module_indirect_subtype_check_reason(mod_)
+  }
+  let effective_closed_table = closed_table && !mod_.tables.is_empty()
+  let semantic_features = if actual_memory_max is None &&
+    subtype_reason is Some(_) &&
+    !effective_closed_table {
+    nova_semantic_feature_bytes(formbt~)
+  } else {
+    jit_semantic_feature_bytes(
+      actual_memory_max,
+      subtype_reason is Some(_),
+      AllFunctions,
+      formbt~,
+      closed_table=effective_closed_table,
+    )
+  }
   // WAT and rewritten modules have no source binary to hash.
   let source = source_module.unwrap_or(b"")
-  let features = nova_semantic_feature_bytes(formbt~)
   let manifest = build_artifact_manifest(
     target,
     os,
-    module_identity=artifact_module_identity("nova", source, features),
+    module_identity=artifact_module_identity("nova", source, semantic_features),
     context_shape=shape,
     policy=jit_artifact_policy(enable_cancellation, nan_canonicalization~),
   )
   {
+    validated,
+    is_lazy,
+    decoded_mask,
+    sources_decoded_mask,
+    collect_lazy_sources,
     context,
     imports,
     manifest,
+    actual_memory_max,
+    subtype_reason,
+    closed_table: effective_closed_table,
     has_source: source_module is Some(_),
     formbt,
-    sources: instruction_sources,
+    sources,
     frontend: None,
     osr: {},
   }
 }
 
 ///|
-/// An initial budget enables VMContext-relative heat accounting.
-pub fn NovaCompiler::compile_function(
+pub fn NovaCompiler::uses_subtype_indirect_check(self : NovaCompiler) -> Bool {
+  self.subtype_reason is Some(_)
+}
+
+///|
+fn NovaCompiler::collect_function_effects(
+  self : NovaCompiler,
+) -> @wasm_frontend.FunctionEffectSummary? {
+  guard @wasm_frontend.FunctionEffectCollector::new(
+      num_imports=self.imports.length(),
+      local_count=self.validated.local_function_count(),
+    )
+    is Some(collector) else {
+    return None
+  }
+  let frame_is_try_table : Array[Bool] = []
+  let completed = self.validated.scan_prevalidated_bodies(fn(
+    body_index,
+    stream,
+  ) {
+    collector.begin_body()
+    frame_is_try_table.clear()
+    let mut try_table_depth = 0
+    let ok = stream(
+      fn(control_op) {
+        match control_op {
+          Block(_) | Loop(_) | If(_) => {
+            if try_table_depth == 0 &&
+              !collector.visit_control(body_index, is_try_table=false) {
+              return false
+            }
+            frame_is_try_table.push(false)
+          }
+          TryTable(_, _) => {
+            if try_table_depth == 0 &&
+              !collector.visit_control(body_index, is_try_table=true) {
+              return false
+            }
+            try_table_depth += 1
+            frame_is_try_table.push(true)
+          }
+          Else => ()
+          End =>
+            if frame_is_try_table.pop() is Some(true) {
+              try_table_depth -= 1
+            }
+        }
+        true
+      },
+      fn(instr) {
+        if try_table_depth > 0 {
+          return true
+        }
+        collector.visit_instruction(body_index, instr)
+      },
+    )
+    if ok {
+      collector.finish_body(body_index)
+    }
+    ok
+  })
+  if completed {
+    Some(collector.finish())
+  } else {
+    None
+  }
+}
+
+///|
+fn NovaCompiler::ensure_body_decoded(
+  self : NovaCompiler,
+  body_index : Int32,
+) -> Array[@types.InstructionSource] raise JITCompileError {
+  if body_index >= 0 &&
+    body_index < self.decoded_mask.length() &&
+    (!self.decoded_mask[body_index] || !self.sources_decoded_mask[body_index]) {
+    let (code, src, _, _) = self.validated.function_with_sources_checked(
+      body_index,
+      capture_sources=self.collect_lazy_sources,
+    ) catch {
+      err => raise ValidationFailed(@validator.format_validation_error(err))
+    }
+    self.context.module_.codes[body_index] = code
+    if body_index < self.sources.length() && !src.is_empty() {
+      self.sources[body_index] = src[:].to_owned()
+    }
+    self.decoded_mask[body_index] = true
+    self.sources_decoded_mask[body_index] = true
+  }
+  self.sources.get(body_index).unwrap_or([])
+}
+
+///|
+/// Unlinked single-function compilation result avoiding transient `Artifact`
+/// and `FunctionCode` wrapping on the lazy installation hot path.
+pub struct CompiledNovaBody {
+  function_index : Int32
+  entry_offset : Int32
+  frame_size : Int32
+  object : @code_object.UnlinkedCodeObject
+  priv promoted : (@artifact.CompatibilityManifest, @artifact.FunctionCode)?
+}
+
+///|
+pub fn CompiledNovaBody::to_artifact(
+  self : CompiledNovaBody,
+  compiler : NovaCompiler,
+) -> @artifact.Artifact raise JITCompileError {
+  match self.promoted {
+    Some((manifest, code)) => compiler.entry_from_code(manifest, code)
+    None => {
+      let code = artifact_function_from_code_object(
+        self.object,
+        frame_size=self.frame_size,
+        function_index=self.function_index,
+        signature=compiler.context.signatures[self.function_index],
+      )
+      compiler.entry_from_code(compiler.entry_manifest(), {
+        ..code,
+        entry_offset: self.entry_offset,
+      })
+    }
+  }
+}
+
+///|
+fn NovaCompiler::compile_raw_object(
   self : NovaCompiler,
   index : Int32,
   budget~ : Int32? = None,
   mutable_callee~ : ((Int32) -> Bool)? = None,
-) -> @artifact.FunctionCode raise JITCompileError {
-  let sources = self.sources.get(index - self.imports.length()).unwrap_or([])
-  let (object, frame_size) = self.context.compile_function(
+) -> (@code_object.UnlinkedCodeObject, Int32) raise JITCompileError {
+  let body_index = index - self.imports.length()
+  let mut transient = false
+  let sources = if self.is_lazy &&
+    body_index >= 0 &&
+    body_index < self.decoded_mask.length() &&
+    !self.decoded_mask[body_index] {
+    let (code, src, _, _) = self.validated.function_with_sources_checked(
+      body_index,
+      capture_sources=self.collect_lazy_sources,
+      retain=false,
+    ) catch {
+      err => raise ValidationFailed(@validator.format_validation_error(err))
+    }
+    self.context.module_.codes[body_index] = code
+    transient = true
+    if src.is_empty() {
+      []
+    } else {
+      src[:].to_owned()
+    }
+  } else {
+    self.ensure_body_decoded(body_index)
+  }
+  defer (if transient {
+    self.context.module_.codes[body_index] = { locals: [], body: [], }
+  })
+  self.context.compile_function(
     index,
     budget~,
     mutable_callee~,
@@ -118,13 +356,27 @@ pub fn NovaCompiler::compile_function(
       )
     e => raise LoweringFailed(index, "Nova: \{e}")
   }
-  let code = artifact_function_from_code_object(
+}
+
+///|
+/// An initial budget enables VMContext-relative heat accounting.
+pub fn NovaCompiler::compile_function(
+  self : NovaCompiler,
+  index : Int32,
+  budget~ : Int32? = None,
+  mutable_callee~ : ((Int32) -> Bool)? = None,
+) -> @artifact.FunctionCode raise JITCompileError {
+  let (object, frame_size) = self.compile_raw_object(
+    index,
+    budget~,
+    mutable_callee~,
+  )
+  artifact_function_from_code_object(
     object,
     frame_size~,
     function_index=index,
     signature=self.context.signatures[index],
   )
-  code
 }
 
 ///|
@@ -150,6 +402,106 @@ fn NovaCompiler::entry_manifest(
 }
 
 ///|
+/// Compile one baseline, promoted, or OSR body directly into an unlinked code
+/// object without building a full `Artifact` unless requested for caching.
+pub fn NovaCompiler::compile_single_body(
+  self : NovaCompiler,
+  index : Int32,
+  budget~ : Int32? = None,
+  optimize~ : Bool = false,
+  osr_ordinal~ : Int32 = 0,
+  mutable_callee~ : ((Int32) -> Bool)? = None,
+) -> CompiledNovaBody raise JITCompileError {
+  let body_index = index - self.imports.length()
+  guard body_index >= 0 && body_index < self.context.module_.codes.length() else {
+    raise LoweringFailed(index, "expected a defined Nova function")
+  }
+  if osr_ordinal != 0 && (!optimize || !self.osr.contains((index, osr_ordinal))) {
+    raise LoweringFailed(index, "invalid Nova OSR entry")
+  }
+  if !optimize {
+    let (object, frame_size) = self.compile_raw_object(
+      index,
+      budget~,
+      mutable_callee~,
+    )
+    return {
+      function_index: index,
+      entry_offset: 0,
+      frame_size,
+      object,
+      promoted: None,
+    }
+  }
+  self.ensure_body_decoded(body_index) |> ignore
+  let manifest = self.entry_manifest()
+  let plan : CompilationPlan = {
+    code: self.context.module_,
+    manifest,
+    actual_memory_max: self.actual_memory_max,
+    subtype_reason: self.subtype_reason,
+    formbt: self.formbt,
+    closed_table: self.closed_table,
+    // The continuation has a private signature. Even when the ordinary
+    // body is final, recursion must use the instance's normal call slot.
+    mutable_callee: if osr_ordinal == 0 {
+      mutable_callee
+    } else {
+      Some(i => i == index || (mutable_callee is Some(check) && check(i)))
+    },
+    promotion: Some((body_index, self, osr_ordinal)),
+    mask: None,
+    count: 1,
+  }
+  let (image, _) = plan.compile(
+    preparation_us=0L,
+    debug=false,
+    dump_on_trap=false,
+    instruction_sources=self.sources,
+    on_debug=None,
+  )
+  guard image.functions.length() == 1 &&
+    image.functions[0].identity.function_index == index else {
+    raise LoweringFailed(index, "unexpected tier-up image")
+  }
+  let function = image.functions[0]
+  let code = if osr_ordinal != 0 {
+    let bytes = self.context.osr_code(
+      index,
+      function.identity.signature,
+      function.code[:],
+    ) catch {
+      e => raise LoweringFailed(index, e.to_string())
+    }
+    { ..function, entry_offset: function.code.length(), code: bytes, }
+  } else {
+    function
+  }
+  let object = @code_object.build(
+    if self.context.arm {
+      AArch64
+    } else {
+      X64
+    },
+    code.code,
+    relocations=code.relocations,
+    sources=code.sources,
+    traps=code.traps,
+    safepoints=code.safepoints,
+    unwind=code.unwind,
+  ) catch {
+    e => raise LoweringFailed(index, "Nova code object: \{e}")
+  }
+  {
+    function_index: index,
+    entry_offset: code.entry_offset,
+    frame_size: code.frame_size,
+    object,
+    promoted: Some((image.manifest, code)),
+  }
+}
+
+///|
 /// Produce a transient single-body image. A mutable callee uses its instance
 /// slot. Final callees keep symbolic relocations for the native linker.
 pub fn NovaCompiler::compile_entry(
@@ -160,62 +512,9 @@ pub fn NovaCompiler::compile_entry(
   osr_ordinal~ : Int32 = 0,
   mutable_callee~ : ((Int32) -> Bool)? = None,
 ) -> @artifact.Artifact raise JITCompileError {
-  let body_index = index - self.imports.length()
-  guard body_index >= 0 && body_index < self.context.module_.codes.length() else {
-    raise LoweringFailed(index, "expected a defined Nova function")
-  }
-  let manifest = self.entry_manifest()
-  if osr_ordinal != 0 && (!optimize || !self.osr.contains((index, osr_ordinal))) {
-    raise LoweringFailed(index, "invalid Nova OSR entry")
-  }
-  let (code, manifest) = if optimize {
-    let plan : CompilationPlan = {
-      code: self.context.module_,
-      manifest,
-      actual_memory_max: None,
-      subtype_reason: Some("tiered"),
-      formbt: self.formbt,
-      closed_table: false,
-      // The continuation has a private signature. Even when the ordinary
-      // body is final, recursion must use the instance's normal call slot.
-      mutable_callee: if osr_ordinal == 0 {
-        mutable_callee
-      } else {
-        Some(i => i == index || (mutable_callee is Some(check) && check(i)))
-      },
-      promotion: Some((body_index, self, osr_ordinal)),
-      mask: None,
-      count: 1,
-    }
-    let (image, _) = plan.compile(
-      preparation_us=0L,
-      debug=false,
-      dump_on_trap=false,
-      instruction_sources=self.sources,
-      on_debug=None,
-    )
-    guard image.functions.length() == 1 &&
-      image.functions[0].identity.function_index == index else {
-      raise LoweringFailed(index, "unexpected tier-up image")
-    }
-    let function = image.functions[0]
-    let code = if osr_ordinal != 0 {
-      let bytes = self.context.osr_code(
-        index,
-        function.identity.signature,
-        function.code[:],
-      ) catch {
-        e => raise LoweringFailed(index, e.to_string())
-      }
-      { ..function, entry_offset: function.code.length(), code: bytes, }
-    } else {
-      function
-    }
-    (code, image.manifest)
-  } else {
-    (self.compile_function(index, budget~, mutable_callee~), manifest)
-  }
-  self.entry_from_code(manifest, code)
+  self
+  .compile_single_body(index, budget~, optimize~, osr_ordinal~, mutable_callee~)
+  .to_artifact(self)
 }
 
 ///|

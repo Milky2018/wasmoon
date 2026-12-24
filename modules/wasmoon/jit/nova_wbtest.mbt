@@ -374,30 +374,46 @@ test "Nova direct calls bind final bodies and follow later promotions through sl
     defer jm.close()
     let caller = jm.get_func(1).unwrap()
     let stable = jm.get_func_ptr(0)
-    let images = jm.nova.unwrap().images
+    let state = jm.nova.unwrap()
+    assert_eq(state.entries.target_address(0), stable)
+    assert_true(state.entries.is_mutable_callee(0))
+    // When caller compiles while $inc is still mutable, it emits no direct
+    // relocation to wasm.func.0 (loading NovaTargets[0] inline instead).
+    let mutable_compiled = state.compiler.compile_entry(
+      1,
+      optimize=true,
+      mutable_callee=Some(i => state.entries.is_mutable_callee(i)),
+    )
+    assert_true(mutable_compiled.imports.is_empty())
     assert_eq(jm.call_with_context(caller, [40L]), [41L])
     assert_eq(jm.call_with_context(caller, [41L]), [42L])
     assert_eq(jm.nova_counts(), (2, 2))
-    // The caller was promoted first. Neither version needs a dispatch stub.
-    assert_true(images[0].imports().is_empty())
-    assert_true(images[2].imports().is_empty())
+    assert_false(state.entries.is_mutable_callee(0))
+    assert_not_eq(state.entries.target_address(0), stable)
     assert_eq(jm.call_with_context(caller, [42L]), [43L])
     assert_eq(jm.get_func_ptr(0), stable)
     assert_eq(jm.context.unwrap().ctx.func_ptr(0), stable)
 
     let other = lazy_module(wat, budget=Some(1))
     defer other.close()
+    let other_state = other.nova.unwrap()
     let inc = other.get_func(0).unwrap()
     let run = other.get_func(1).unwrap()
     for _ in 0..<2 {
       assert_eq(other.call_with_context(inc, [0L]), [1L])
     }
-    let installed = other.nova.unwrap().images
-    let body = installed[1].functions()[0].entry_address()
+    let body = other_state.entries.target_address(0)
     assert_not_eq(body, other.get_func_ptr(0))
+    let final_compiled = other_state.compiler.compile_entry(
+      1,
+      optimize=true,
+      mutable_callee=Some(i => other_state.entries.is_mutable_callee(i)),
+    )
+    assert_eq(final_compiled.imports.length(), 1)
+    assert_eq(final_compiled.imports[0].function_index, 0)
     for _ in 0..<2 {
       assert_eq(other.call_with_context(run, [41L]), [42L])
-      assert_eq(installed.last().unwrap().entry_address(0), Some(body))
+      assert_eq(other_state.entries.target_address(0), body)
     }
   }
 }
@@ -512,7 +528,7 @@ test "Tiered bypasses Nova only for stack switching and publishes once" {
 }
 
 ///|
-test "Nova spreads small promoted functions and keeps large bodies page aligned" {
+test "Nova packs baseline and promoted bodies into a shared aligned slab" {
   let wat =
     #|(module
     #| (func $inc (param i32) (result i32) local.get 0 i32.const 1 i32.add)
@@ -528,15 +544,20 @@ test "Nova spreads small promoted functions and keeps large bodies page aligned"
     for tier in 0..<2 {
       let func = jm.get_func(index).unwrap()
       assert_eq(jm.call_with_context(func, [41L]), [42L])
-      let body = jm.nova.unwrap().images.last().unwrap().functions()[0]
+      let range = jm.address_ranges[jm.address_ranges.length() - 1]
+      assert_eq(range.start % 16L, 0L)
       if index == 2 && tier == 1 {
-        assert_true(body.code_size() > 512)
+        assert_true(range.end - range.start > 512L)
       }
-      let offset = if index == 1 && tier == 1 { 256L } else { 0L }
-      assert_eq(body.code_address() % 4096L, offset)
     }
   }
   assert_eq(jm.nova_counts(), (3, 3))
+  assert_eq(jm.address_ranges.length(), 6)
+  // All 6 lazy bodies share a single executable slab interval and retain zero
+  // standalone InstalledCode wrappers.
+  let state = jm.nova.unwrap()
+  assert_true(state.images.is_empty())
+  assert_eq(state.coarse_ranges.length(), 1)
 }
 
 ///|
@@ -555,13 +576,12 @@ test "OSR trap PC is in the continuation during the first invocation" {
   }
   let report = jm.get_last_trap_report().unwrap()
   let state = jm.nova.unwrap()
-  let body = state.images[1].functions()[0]
-  assert_eq(body.code_address() % 4096L, 0L)
-  assert_eq(state.osr[(1, 1)], body.entry_address())
+  let osr_range = jm.address_ranges[1]
+  let osr_entry = state.osr[(1, 1)]
+  assert_eq(osr_range.start % 16L, 0L)
+  assert_true(osr_entry > osr_range.start && osr_entry < osr_range.end)
   // Guest traps belong to the optimized body before the transfer code.
-  assert_true(
-    report.pc >= body.code_address() && report.pc < body.entry_address(),
-  )
+  assert_true(report.pc >= osr_range.start && report.pc < osr_entry)
   assert_eq(report.wasm_func_idx, Some(1))
 }
 
@@ -881,7 +901,7 @@ async test "Tiered cache isolates formbt promotions and preserves void-leaf trap
       cold_cached_before,
       cold_second,
       tuned_cold.nova_counts(),
-      tuned_cold.nova.unwrap().images.last().unwrap().imports().is_empty(),
+      tuned_cold.nova.unwrap().images.is_empty(),
     ),
     content="([42], 0, [42], (3, 1), true)",
   )
@@ -900,8 +920,13 @@ async test "Tiered cache isolates formbt promotions and preserves void-leaf trap
   let warm_ok = tuned_warm.call_with_context(warm_fn, [1L])
   // Only the caller is loaded from the tuned cache because $adapter and $inner were inlined.
   debug_inspect(
-    (warm_ok, tuned_warm.nova.unwrap().stats.cached, tuned_warm.nova_counts()),
-    content="([42], 1, (0, 0))",
+    (
+      warm_ok,
+      tuned_warm.nova.unwrap().stats.cached,
+      tuned_warm.nova_counts(),
+      tuned_warm.nova.unwrap().images.last().unwrap().imports().is_empty(),
+    ),
+    content="([42], 1, (0, 0), true)",
   )
   try tuned_warm.call_with_context(warm_fn, [0L]) catch {
     err => inspect(err is JITTrap(IntegerDivisionByZero, _), content="true")

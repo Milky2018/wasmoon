@@ -10,6 +10,10 @@
  * 3. LLDB sets a breakpoint on __jit_debug_register_code and reads the descriptor
  */
 
+#if defined(_WIN32) && !defined(_CRT_SECURE_NO_WARNINGS)
+#define _CRT_SECURE_NO_WARNINGS
+#endif
+
 #include <moonbit.h>
 #include "dwarf.h"
 #include "native_alloc.h"

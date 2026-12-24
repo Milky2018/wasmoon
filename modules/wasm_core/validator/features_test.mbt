@@ -217,3 +217,149 @@ test "continuation signatures do not imply typed function references" {
     _ => fail("accepted a continuation targeting another continuation")
   }
 }
+
+///|
+test "ValidatedModule::from_skeleton streams Section-10 validation without eager AST allocation" {
+  let valid_wat =
+    #|(module
+    #|  (table 2 funcref)
+    #|  (table 2 funcref)
+    #|  (func $uncalled (param i32) (result i32)
+    #|    local.get 0
+    #|    if (result i32)
+    #|      i32.const 0
+    #|      ref.null func
+    #|      table.set 1
+    #|      i32.const 10
+    #|    else
+    #|      i32.const 20
+    #|    end)
+    #|  (func (export "entry") (result i32)
+    #|    i32.const 42))
+  let bytes = @encoder.encode_bytes(@wat.parse(valid_wat))
+  let eager = @validator.ValidatedModule::new_with_context(
+    @parser.parse_module(bytes),
+  )
+  let skeleton = @parser.parse_module_skeleton(bytes)
+  let streamed = @validator.ValidatedModule::from_skeleton(
+    skeleton,
+    with_context=true,
+  )
+  assert_true(streamed.has_lazy_bodies())
+  assert_eq(streamed.header_snapshot().codes.length(), 0)
+  assert_eq(streamed.header_snapshot().funcs.length(), 2)
+  assert_eq(streamed.required_feature_bits(), eager.required_feature_bits())
+  assert_eq(streamed.compilation_summary(), eager.compilation_summary())
+  // Measuring compilation_summary() must not force `"name"` custom section
+  // String-map materialization on the lazy declaration header.
+  assert_true(streamed.header_snapshot().func_names.is_empty())
+  debug_inspect(
+    streamed.mutated_tables(),
+    content="Some(<ReadOnlyArray: [false, true]>)",
+  )
+  let (code1, sources1, _, _) = streamed.function_with_sources_checked(1)
+  assert_eq(code1.body.length(), 1)
+  assert_eq(sources1.length(), 1)
+
+  // Multi-byte UTF-8 and supplementary-plane function names must measure exact
+  // UTF-16 String.length() units without materializing Strings eagerly.
+  let utf8_mod = @wat.parse("(module (func (result i32) i32.const 1))")
+  utf8_mod.func_names.set(0, "叶😀")
+  let utf8_bytes = @encoder.encode_bytes(utf8_mod)
+  let utf8_eager = @validator.ValidatedModule::new(
+    @parser.parse_module(utf8_bytes),
+  )
+  let utf8_streamed = @validator.ValidatedModule::from_skeleton(
+    @parser.parse_module_skeleton(utf8_bytes),
+  )
+  assert_eq(
+    utf8_streamed.compilation_summary(),
+    utf8_eager.compilation_summary(),
+  )
+  assert_true(utf8_streamed.header_snapshot().func_names.is_empty())
+  assert_eq(utf8_streamed.try_snapshot().func_names.get(0), Some("叶😀"))
+
+  // A malformed `"name"` custom section with `0x7fffffff` varuint subsection
+  // or string lengths must be ignored without signed Int32 overflow or phantom
+  // work charges.
+  let base_bytes = @encoder.encode_bytes(
+    @wat.parse("(module (func (result i32) i32.const 1))"),
+  )
+  // Custom section (id=0, size=11): name="name" (len=4), subsection id=1,
+  // subsection size=0x7fffffff (\xff\xff\xff\xff\x07).
+  let overflow_subsec = base_bytes + b"\x00\x0b\x04name\x01\xff\xff\xff\xff\x07"
+  let eager_malformed = @validator.ValidatedModule::new(
+    @parser.parse_module(overflow_subsec),
+  )
+  let streamed_malformed = @validator.ValidatedModule::from_skeleton(
+    @parser.parse_module_skeleton(overflow_subsec),
+  )
+  assert_eq(
+    streamed_malformed.compilation_summary(),
+    eager_malformed.compilation_summary(),
+  )
+  assert_eq(streamed_malformed.function_name(0), None)
+  // Custom section (id=0, size=14): name="name" (len=4), subsection id=1,
+  // subsection size=7, count=1, func_idx=0, str_len=0x7fffffff.
+  let overflow_strlen = base_bytes +
+    b"\x00\x0e\x04name\x01\x07\x01\x00\xff\xff\xff\xff\x07"
+  let streamed_strlen = @validator.ValidatedModule::from_skeleton(
+    @parser.parse_module_skeleton(overflow_strlen),
+  )
+  assert_eq(
+    streamed_strlen.compilation_summary(),
+    eager_malformed.compilation_summary(),
+  )
+  assert_eq(streamed_strlen.function_name(0), None)
+
+  // Oversized `"name"` custom sections must be charged against `ParseLimits`
+  // upfront during `ValidatedModule::from_skeleton` (raising `Parse(...)`).
+  let big_name_mod = @wat.parse("(module (func (result i32) i32.const 1))")
+  big_name_mod.func_names.set(0, "x".repeat(256))
+  let big_name_bytes = @encoder.encode_bytes(big_name_mod)
+  let tight_limits : @parser.ParseLimits = {
+    max_input_bytes: 65536L,
+    max_work: 64L,
+    max_depth: 64,
+  }
+  let limit_skeleton = @parser.parse_module_skeleton(
+    big_name_bytes,
+    limits=tight_limits,
+  )
+  let name_limit_rejected = try {
+    @validator.ValidatedModule::from_skeleton(limit_skeleton) |> ignore
+    false
+  } catch {
+    Parse(err) => err.is_resource_exhaustion()
+    Validate(_) => false
+  }
+  assert_true(name_limit_rejected)
+
+  // Invalid uncalled function body (missing else on typed if, plus a nested
+  // leaf type error) must fail upfront with enclosing offset and leaf text!
+  let invalid_wat =
+    #|(module
+    #|  (func $bad_uncalled (param i32) (result i32)
+    #|    local.get 0
+    #|    if (result i32)
+    #|      f32.const 1.0
+    #|      i32.eqz
+    #|    else
+    #|      i32.const 0
+    #|    end)
+    #|  (func (export "ok") (result i32) i32.const 7))
+  let bad_bytes = @encoder.encode_bytes(@wat.parse(invalid_wat))
+  let bad_skel = @parser.parse_module_skeleton(bad_bytes)
+  let rejected = try {
+    @validator.ValidatedModule::from_skeleton(bad_skel, with_context=true)
+    |> ignore
+    false
+  } catch {
+    Validate(WithContext(ctx)) =>
+      ctx.func_idx == Some(0) &&
+      ctx.instr_offset == Some(1) &&
+      ctx.instruction == Some("I32Eqz")
+    _ => false
+  }
+  assert_true(rejected)
+}

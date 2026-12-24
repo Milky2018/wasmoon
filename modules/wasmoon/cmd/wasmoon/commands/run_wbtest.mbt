@@ -1685,3 +1685,90 @@ async test "CLI warm cache covers --preload skeleton hits and preserves rewritte
   inspect(warm_tiered_status, content="0")
   debug_inspect(warm_tiered_hits, content="[(true, true), (false, true)]")
 }
+
+///|
+async test "cold Nova/Tiered skeleton load avoids Section-10 AST materialization and bind_cached_jit hits compile_roots .cwasm lazily" {
+  let cache_dir = @fs.tmpdir(prefix="wasmoon-lazy-cwasm-")
+  defer (@fs.remove(cache_dir, recursive=true) catch { _ => () })
+  @fs.write_binary(cache_dir + "/v16-unrelated.cwasm", b"not-for-this-module")
+
+  let wat =
+    #|(module
+    #|  (func $unused (result i32) i32.const 99)
+    #|  (func $helper (result i32) i32.const 21)
+    #|  (func (export "run") (result i32)
+    #|    call $helper
+    #|    call $helper
+    #|    i32.add))
+  let bytes = @encoder.encode_bytes(@core_wat.parse(wat))
+  let wasm_path = cache_dir + "/lazy_cold.wasm"
+  @fs.write_binary(wasm_path, bytes)
+
+  let cold_tiered = load_run_module_input(
+    wasm_path,
+    skeleton_test_run_options(engine=Tiered, invoke=Some("run")),
+    preload=false,
+    func_name="run",
+    closed_store=true,
+    run_metrics=None,
+    cache_dir_override=Some(cache_dir),
+  )
+  inspect(cold_tiered.cached_loaded is None, content="true")
+  inspect(cold_tiered.module_.codes.length(), content="0")
+  inspect(cold_tiered.validated.has_lazy_bodies(), content="true")
+
+  let evidence = cold_tiered.validated
+  let decl_mod = cold_tiered.module_
+  let store = @runtime.Store()
+  defer store.close()
+  let instance = @executor.instantiate_validated_module_with_imports_unstarted(
+    store,
+    evidence,
+    Imports(store),
+  )
+  let missed = bind_cached_jit(
+    decl_mod,
+    evidence,
+    instance,
+    store,
+    Some(bytes),
+    cache_dir,
+    closed_store=true,
+    entry=Some(2),
+  )
+  inspect(missed is None, content="true")
+  inspect(evidence.has_lazy_bodies(), content="true")
+
+  // Populate the complete `compile_roots` .cwasm image and verify lazy
+  // `bind_cached_jit` hits without materializing unused bodies or func_names.
+  let eager_validated = validate_module_for_execution(
+    @parser.parse_module(bytes),
+  )
+  let _ = @wasmoon_jit.load_or_compile_validated_jit(
+    eager_validated,
+    source_module=Some(bytes),
+    instruction_sources=[],
+    cache_dir=Some(cache_dir),
+    compile_roots=Some([2]),
+    closed_table=false,
+  )
+  let hit = bind_cached_jit(
+    decl_mod,
+    evidence,
+    instance,
+    store,
+    Some(bytes),
+    cache_dir,
+    closed_store=true,
+    entry=Some(2),
+  )
+  guard hit is Some(ctx) else { fail("expected complete .cwasm cache hit") }
+  defer ctx.close()
+  inspect(evidence.has_lazy_bodies(), content="true")
+  inspect(decl_mod.func_names.is_empty(), content="true")
+  inspect(ctx.jit_module.get_func(1).unwrap().name, content="helper")
+  inspect(
+    ctx.call_core_func(store, instance, 2, []) == [I32(42)],
+    content="true",
+  )
+}

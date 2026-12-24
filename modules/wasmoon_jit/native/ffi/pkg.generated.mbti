@@ -473,6 +473,22 @@ pub fn DWARFBuilder::lookup_address(Self, Int64) -> FunctionInfo?
 pub fn DWARFBuilder::register(Self, verbose? : Bool) -> Bool
 pub fn DWARFBuilder::unregister(Self) -> Unit
 
+pub struct ExecArenaCommit {
+  slab_base : Int64
+  slab_committed_end : Int64
+  is_new_slab : Bool
+  prev_slab_used : Int32
+}
+
+pub type ExecArenaHandle
+pub fn ExecArenaHandle::abort_stage(Self) -> Unit
+pub fn ExecArenaHandle::bind_reservation(Self, Reservation) -> Unit
+pub fn ExecArenaHandle::commit_body(Self, Bytes, Int32) -> ExecArenaCommit?
+pub fn ExecArenaHandle::new() -> Self
+pub fn ExecArenaHandle::release(Self) -> Unit
+pub fn ExecArenaHandle::rollback_body(Self, Int32, Bool) -> Unit
+pub fn ExecArenaHandle::stage(Self, Int32) -> Int64
+
 type ExecCodeHandle
 pub fn ExecCodeHandle::bind_reservation(Self, Reservation) -> Bool
 pub fn ExecCodeHandle::patch_mapped(Self, Int32, Int64, Int32) -> Bool

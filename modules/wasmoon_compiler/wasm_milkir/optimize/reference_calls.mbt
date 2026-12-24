@@ -408,6 +408,7 @@ fn specialize_constant_table_calls(
   callees : Map[Int32, @milkir.Function],
   scalar_budget : Ref[Int32],
   expand_accessors : Bool,
+  prepare_callee~ : (Int32) -> Unit = _ => (),
   verify_ir~ : Bool = true,
 ) -> Bool raise @milkir.VerifyError {
   let guarded : Map[Int32, (Int32, @milkir.Value)] = Map([])
@@ -516,6 +517,7 @@ fn specialize_constant_table_calls(
       )
       call.args.clear()
       call.args.append(params)
+      prepare_callee(index)
       // Keep the private-table policy conservative. Only nest simple,
       // nontrapping scalar bodies inside an already inlined wrapper.
       if call.metadata.any(m => m is InlinedFunction(_, _)) &&

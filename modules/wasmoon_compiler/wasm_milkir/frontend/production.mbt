@@ -52,6 +52,12 @@ pub fn translate_function(
 }
 
 ///|
+pub type FunctionEffectSummary = @ir.FunctionEffectSummary
+
+///|
+pub type FunctionEffectCollector = @ir.FunctionEffectCollector
+
+///|
 /// Build the canonical production translation context for a decoded module.
 pub fn translation_context_from_module(
   mod_ : @types.Module,
@@ -59,6 +65,8 @@ pub fn translation_context_from_module(
   memory_max_override~ : Int32? = None,
   func_base~ : Int32 = 0,
   import_remap~ : Array[Int32] = [],
+  analyze_whole_module_effects~ : Bool = true,
+  effect_summary~ : FunctionEffectSummary? = None,
 ) -> TranslationContext {
   @ir.TranslationContext::from_module(
     mod_,
@@ -66,6 +74,8 @@ pub fn translation_context_from_module(
     memory_max_override~,
     func_base~,
     import_remap~,
+    analyze_whole_module_effects~,
+    effect_summary~,
   )
 }
 
@@ -112,4 +122,8 @@ pub fn translate_function_body(
 }
 
 ///|
-pub using @ir {independent_scalar_body, scalar_callee_candidate}
+pub using @ir {
+  independent_scalar_body,
+  noncollecting_instruction,
+  scalar_callee_candidate,
+}

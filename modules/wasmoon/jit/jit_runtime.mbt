@@ -118,10 +118,80 @@ struct AddressRange {
 }
 
 ///|
+/// Lazily sorted PC-to-function address-range table shared between `JITModule`
+/// and registered `TrapCodeOwner` symbols.
+priv struct AddressRangeTable {
+  mut entries : Array[AddressRange]
+  mut sorted : Bool
+}
+
+///|
+fn AddressRangeTable::new() -> AddressRangeTable {
+  { entries: [], sorted: true, }
+}
+
+///|
+fn AddressRangeTable::clear(self : AddressRangeTable) -> Unit {
+  self.entries.clear()
+  self.sorted = true
+}
+
+///|
+fn AddressRangeTable::reset_sorted(
+  self : AddressRangeTable,
+  entries : Array[AddressRange],
+) -> Unit {
+  self.entries = entries
+  self.sorted = true
+}
+
+///|
+fn AddressRangeTable::is_empty(self : AddressRangeTable) -> Bool {
+  self.entries.is_empty()
+}
+
+///|
+fn AddressRangeTable::length(self : AddressRangeTable) -> Int32 {
+  self.entries.length()
+}
+
+///|
+#alias("_[_]")
+fn AddressRangeTable::get(
+  self : AddressRangeTable,
+  index : Int32,
+) -> AddressRange {
+  self.entries[index]
+}
+
+///|
+fn AddressRangeTable::append(
+  self : AddressRangeTable,
+  range : AddressRange,
+) -> Unit {
+  if !self.is_empty() && range.start < self[self.length() - 1].end {
+    self.sorted = false
+  }
+  self.entries.push(range)
+}
+
+///|
+fn AddressRangeTable::ensure_sorted(
+  self : AddressRangeTable,
+) -> Array[AddressRange] {
+  if !self.sorted {
+    self.entries.sort_by((a, b) => a.start.compare(b.start))
+    self.sorted = true
+  }
+  self.entries
+}
+
+///|
 /// Shared lazy metadata store for materializing `JITFunction` descriptors and
 /// name indices on demand without O(N_funcs) eager map population.
 priv struct JITFunctionStore {
   overrides : Map[Int32, JITFunction]
+  published_bodies : Map[Int32, (Int32, Array[@artifact.SourceSite])]
   mut installed : @wasmoon_jit.CompiledImageLease?
   mut nova_callables : @wasmoon_jit.NativeCallableBatch?
   mut signatures : FixedArray[@types.FuncType]
@@ -136,6 +206,7 @@ priv struct JITFunctionStore {
 fn JITFunctionStore::new() -> JITFunctionStore {
   {
     overrides: Map([]),
+    published_bodies: Map([]),
     installed: None,
     nova_callables: None,
     signatures: [],
@@ -150,6 +221,7 @@ fn JITFunctionStore::new() -> JITFunctionStore {
 ///|
 fn JITFunctionStore::clear(self : JITFunctionStore) -> Unit {
   self.overrides.clear()
+  self.published_bodies.clear()
   self.installed = None
   self.nova_callables = None
   self.signatures = []
@@ -223,7 +295,12 @@ fn JITFunctionStore::get(
     if entry != 0L {
       let (params, results) = self.signature(func_idx)
       let name = self.name(func_idx)
-      let jf = JITFunction(func_idx, name, entry, 0, params, results, [])
+      let (code_size, source_ranges) = self.published_bodies
+        .get(func_idx)
+        .unwrap_or((0, []))
+      let jf = JITFunction(
+        func_idx, name, entry, code_size, params, results, source_ranges,
+      )
       self.overrides[func_idx] = jf
       return Some(jf)
     }
@@ -266,7 +343,7 @@ struct JITModule {
   mut store_bindings : Array[@runtime.StoreJITBinding]
   mut callable_owners : Int32
   mut close_requested : Bool
-  mut address_ranges : Array[AddressRange] // Sorted by start address for binary search
+  address_ranges : AddressRangeTable
   mut cached_code_ranges : FixedArray[Int64]?
   mut context : JITContext?
   mut debug_db : @wasmoon_jit.JITDebugDB?
@@ -293,7 +370,7 @@ pub fn JITModule::JITModule() -> JITModule {
     callable_owners: 0,
     store_bindings: [],
     close_requested: false,
-    address_ranges: [],
+    address_ranges: AddressRangeTable::new(),
     cached_code_ranges: None,
     context: None,
     debug_db: None,
@@ -513,7 +590,7 @@ fn load_with_import_resolver_using_registrar(
   let installed_funcs = installed.functions_view()
   let mut monotonic = true
   let mut prev_start = -1L
-  jit_module.address_ranges = Array::makei(installed_funcs.length(), i => {
+  let installed_ranges = Array::makei(installed_funcs.length(), i => {
     let function = installed_funcs[i]
     let function_index = function.function_index()
     if function_index >= 0 && function_index < func_count {
@@ -532,8 +609,9 @@ fn load_with_import_resolver_using_registrar(
     }
   })
   if !monotonic {
-    jit_module.address_ranges.sort_by(fn(a, b) { a.start.compare(b.start) })
+    installed_ranges.sort_by(fn(a, b) { a.start.compare(b.start) })
   }
+  jit_module.address_ranges.reset_sorted(installed_ranges)
   let ranges = jit_module.native_code_ranges()
   ctx.ctx.set_code_ranges(ranges)
   if nova is Some((compiler, budget)) {
@@ -544,8 +622,19 @@ fn load_with_import_resolver_using_registrar(
     ) catch {
       cause => raise module_install_error(cause)
     }
+    let initial_coarse : Array[(Int64, Int64)] = match jit_module.import_batch {
+      Some(b) =>
+        [(b.entry_address(), b.entry_address() + b.code_size().to_int64())]
+      None => []
+    }
     jit_module.nova = Some(
-      NovaState::new(compiler, entries, budget, resource_budget),
+      NovaState::new(
+        compiler,
+        entries,
+        budget,
+        resource_budget,
+        coarse_ranges=initial_coarse,
+      ),
     )
   }
   let callables = ctx.ctx.bind_callables(
@@ -818,13 +907,14 @@ pub fn JITModule::find_func_by_pc(
 
 ///|
 fn find_code_function(
-  ranges : Array[AddressRange],
+  table : AddressRangeTable,
   functions : JITFunctionStore,
   pc : Int64,
 ) -> (Int32, JITFunction, Int32)? {
-  if pc == 0L || ranges.is_empty() {
+  if pc == 0L || table.is_empty() {
     return None
   }
+  let ranges = table.ensure_sorted()
   // Binary search: find the last range where start <= pc
   let mut lo = 0
   let mut hi = ranges.length()
@@ -1165,7 +1255,7 @@ pub fn JITModule::call_with_context_controlled(
 ///|
 priv struct TrapCodeOwner {
   functions : JITFunctionStore
-  ranges : Array[AddressRange]
+  ranges : AddressRangeTable
   debug_db : @wasmoon_jit.JITDebugDB?
 }
 
@@ -1845,9 +1935,19 @@ pub fn JITModule::register_dwarf(
   verbose~ : Bool = false,
 ) -> @wasmoon_jit.DWARFBuilder raise @wasmoon_jit.NativeSetupError {
   let dwarf = @wasmoon_jit.DWARFBuilder()
-  for range in self.address_ranges {
+  for range in self.address_ranges.ensure_sorted() {
     if self.func_store.get(range.func_idx) is Some(func) {
-      dwarf.add_function(func.name, range.start, func.code_size, range.func_idx)
+      let range_size = (range.end - range.start).to_int()
+      dwarf.add_function(
+        func.name,
+        range.start,
+        if range_size > 0 {
+          range_size
+        } else {
+          func.code_size
+        },
+        range.func_idx,
+      )
     }
   }
   if !self.address_ranges.is_empty() && !dwarf.register(verbose~) {
@@ -1878,9 +1978,18 @@ fn JITModule::native_code_ranges(self : JITModule) -> FixedArray[Int64] {
   if self.cached_code_ranges is Some(ranges) {
     return ranges
   }
+  if self.nova is Some(state) {
+    let ranges = FixedArray::make(state.coarse_ranges.length() * 2, 0L)
+    for i, pair in state.coarse_ranges {
+      ranges[2 * i] = pair.0
+      ranges[2 * i + 1] = pair.1
+    }
+    self.cached_code_ranges = Some(ranges)
+    return ranges
+  }
   // Body ranges are already sorted. Merge the one import batch directly
   // into the flat native representation on each lazy publication.
-  let code = self.address_ranges
+  let code = self.address_ranges.ensure_sorted()
   let extra = if self.import_batch is Some(_) { 2 } else { 0 }
   let ranges = FixedArray::make(code.length() * 2 + extra, 0L)
   let mut split = code.length()

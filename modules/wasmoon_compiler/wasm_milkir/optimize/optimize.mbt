@@ -13,6 +13,7 @@ pub fn optimize(
   specialize_bulk_memory? : (@milkir.Function) -> Bool,
   immutable_tables~ : Map[Int32, Map[Int32, Int32]] = Map([]),
   scalar_callees~ : Map[Int32, @milkir.Function] = Map([]),
+  prepare_callee~ : (Int32) -> Unit = _ => (),
   verify_ir~ : Bool = true,
 ) -> Bool raise @milkir.VerifyError {
   if verify_ir {
@@ -44,6 +45,7 @@ pub fn optimize(
       scalar_callees,
       scalar_budget,
       expand_checked_leaves,
+      prepare_callee~,
       verify_ir~,
     )
   let optimize_bounds = context.has_single_unshared_memory()

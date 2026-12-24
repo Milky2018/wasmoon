@@ -706,3 +706,244 @@ test "native funcref results reject invalid encodings and unknown Store addresse
     }
   }
 }
+
+///|
+test "instantiate_nova auto-enables c_heap only for WasmGC modules and resolves trap names lazily" {
+  let linear = nova_input(
+    (
+      #|(module (memory 1)
+      #|  (func $boom unreachable)
+      #|  (func (export "run") call $boom))
+    ),
+  )
+  let plain_linear_store = @runtime.Store()
+  defer plain_linear_store.close()
+  let (lin_inst, lin_ctx) = instantiate_nova(
+    plain_linear_store,
+    linear,
+    Imports(plain_linear_store),
+  )
+  defer lin_ctx.close()
+  inspect(plain_linear_store.native_heap() is None, content="true")
+  try lin_ctx.call_core_func(plain_linear_store, lin_inst, 1, []) catch {
+    Trap(Unreachable, _) => ()
+    e => fail("unexpected error: \{e}")
+  } noraise {
+    _ => fail("expected unreachable trap")
+  }
+  let report = lin_ctx.jit_module.get_last_trap_report().unwrap()
+  debug_inspect(
+    report.wasm_frames.map(f => f.func_name),
+    content="[\"boom\", \"run\"]",
+  )
+
+  let gc_mod = nova_input(
+    (
+      #|(module
+      #|  (type $s (struct (field i32)))
+      #|  (global $g (ref $s) (struct.new $s (i32.const 19)))
+      #|  (func (export "sum") (result i32)
+      #|    global.get $g struct.get $s 0
+      #|    i32.const 23 struct.new $s struct.get $s 0
+      #|    i32.add))
+    ),
+  )
+  let plain_gc_store = @runtime.Store()
+  defer plain_gc_store.close()
+  let (gc_inst, gc_ctx) = instantiate_nova(
+    plain_gc_store,
+    gc_mod,
+    Imports(plain_gc_store),
+  )
+  defer gc_ctx.close()
+  inspect(plain_gc_store.native_heap() is Some(_), content="true")
+  assert_eq(gc_ctx.call_core_func(plain_gc_store, gc_inst, 0, []), [I32(42)])
+}
+
+///|
+test "instantiate_nova specializes closed-store promotions and isolates promotion manifests" {
+  let wat =
+    #|(module
+    #|  (type $fn_ty (func (param i32) (result i32)))
+    #|  (memory 1 1)
+    #|  (table 2 2 funcref)
+    #|  (elem (i32.const 0) $add1 $add2)
+    #|  (func $add1 (type $fn_ty) (param i32) (result i32)
+    #|    local.get 0
+    #|    i32.const 1
+    #|    i32.add)
+    #|  (func $add2 (type $fn_ty) (param i32) (result i32)
+    #|    local.get 0
+    #|    i32.const 2
+    #|    i32.add)
+    #|  (func (export "run") (param i32) (result i32)
+    #|    local.get 0
+    #|    i32.const 0
+    #|    call_indirect (type $fn_ty)
+    #|    i32.const 0
+    #|    i32.load
+    #|    i32.add))
+  let validated = nova_input(wat)
+  let bytes = b"\x00asm\x01\x00\x00\x00"
+
+  let open_compiler = @compiler.NovaCompiler::prepare(
+    validated,
+    @compiler.host_native_target(),
+    source_module=Some(bytes),
+  )
+  let specialized_compiler = @compiler.NovaCompiler::prepare(
+    validated,
+    @compiler.host_native_target(),
+    source_module=Some(bytes),
+    actual_memory_max=Some(1),
+    force_subtype_indirect_check=None,
+    closed_table=true,
+  )
+  let wider_mem_compiler = @compiler.NovaCompiler::prepare(
+    validated,
+    @compiler.host_native_target(),
+    source_module=Some(bytes),
+    actual_memory_max=Some(4),
+    force_subtype_indirect_check=None,
+    closed_table=true,
+  )
+  inspect(open_compiler.uses_subtype_indirect_check(), content="true")
+  inspect(specialized_compiler.uses_subtype_indirect_check(), content="false")
+  let open_digest = open_compiler.promotion_manifest().unwrap().module_identity.semantic_features_digest
+  let spec_digest = specialized_compiler.promotion_manifest().unwrap().module_identity.semantic_features_digest
+  let wide_digest = wider_mem_compiler.promotion_manifest().unwrap().module_identity.semantic_features_digest
+  assert_true(open_digest != spec_digest)
+  assert_true(spec_digest != wide_digest)
+
+  let store = @runtime.Store()
+  defer store.close()
+  let (inst, ctx) = instantiate_nova(
+    store,
+    validated,
+    Imports(store),
+    budget=Some(1),
+    source_module=Some(bytes),
+    closed_store=true,
+  )
+  defer ctx.close()
+  assert_eq(ctx.call_core_func(store, inst, 2, [I32(10)]), [I32(11)])
+  assert_eq(ctx.call_core_func(store, inst, 2, [I32(20)]), [I32(21)])
+  // A third call proves promoted `run` devirtualized and inlined `$add1`
+  // from the private table without ever entering `$add1`'s baseline body again.
+  assert_eq(ctx.call_core_func(store, inst, 2, [I32(30)]), [I32(31)])
+  assert_eq(ctx.jit_module.nova_counts(), (2, 1))
+}
+
+///|
+test "instantiate_nova preserves lazy skeleton trap wasm_offsets without source_module and supports explicit closed_table with host imports" {
+  let trap_wat =
+    #|(module
+    #|  (func $boom unreachable)
+    #|  (func (export "run") call $boom))
+  let trap_bytes = @encoder.encode_bytes(@wat.parse(trap_wat))
+  let lazy_trap = @validator.ValidatedModule::from_skeleton(
+    @parser.parse_module_skeleton(trap_bytes),
+    with_context=true,
+  ) catch {
+    _ => fail("unexpected skeleton validation error")
+  }
+  let store = @runtime.Store()
+  defer store.close()
+  let (trap_inst, trap_ctx) = instantiate_nova(store, lazy_trap, Imports(store))
+  defer trap_ctx.close()
+  try trap_ctx.call_core_func(store, trap_inst, 1, []) catch {
+    Trap(Unreachable, _) => ()
+    e => fail("unexpected error: \{e}")
+  } noraise {
+    _ => fail("expected unreachable trap")
+  }
+  guard trap_ctx.jit_module.get_last_trap_report() is Some(report) &&
+    report.wasm_frames
+    is [
+      { func_name: "boom", wasm_offset: Some(boom_off), .. },
+      { func_name: "run", wasm_offset: Some(call_off), .. },
+    ] else {
+    fail("expected lazy skeleton trap frames with non-None wasm_offset")
+  }
+  assert_eq(trap_bytes[boom_off.to_int()], b'\x00')
+  assert_eq(trap_bytes[call_off.to_int()], b'\x10')
+
+  // Materializing `snapshot()` before `instantiate_nova` clears `has_lazy_bodies()`
+  // without capturing sources eagerly, yet `has_source_skeleton()` must still
+  // recover per-function `wasm_offset` trap positions on demand.
+  let snapshotted_trap = @validator.ValidatedModule::from_skeleton(
+    @parser.parse_module_skeleton(trap_bytes),
+    with_context=true,
+  ) catch {
+    _ => fail("unexpected skeleton validation error")
+  }
+  ignore(snapshotted_trap.snapshot())
+  assert_false(snapshotted_trap.has_lazy_bodies())
+  assert_true(snapshotted_trap.has_source_skeleton())
+  let (snap_inst, snap_ctx) = instantiate_nova(
+    store,
+    snapshotted_trap,
+    Imports(store),
+  )
+  defer snap_ctx.close()
+  try snap_ctx.call_core_func(store, snap_inst, 1, []) catch {
+    Trap(Unreachable, _) => ()
+    e => fail("unexpected error: \{e}")
+  } noraise {
+    _ => fail("expected unreachable trap")
+  }
+  guard snap_ctx.jit_module.get_last_trap_report() is Some(snap_report) &&
+    snap_report.wasm_frames
+    is [
+      { func_name: "boom", wasm_offset: Some(snap_boom_off), .. },
+      { func_name: "run", wasm_offset: Some(snap_call_off), .. },
+    ] else {
+    fail(
+      "expected post-snapshot skeleton trap frames with non-None wasm_offset",
+    )
+  }
+  assert_eq(snap_boom_off, boom_off)
+  assert_eq(snap_call_off, call_off)
+
+  // Non-WASI host imports stay conservatively open under `closed_store=true`
+  // alone, while validated embedders can opt in via `closed_table=Some(true)`.
+  let host_table_wat =
+    #|(module
+    #|  (type $fn_ty (func (param i32) (result i32)))
+    #|  (import "spectest" "print" (func $print))
+    #|  (table 1 1 funcref)
+    #|  (elem (i32.const 0) $inc)
+    #|  (func $inc (type $fn_ty) (param i32) (result i32)
+    #|    local.get 0 i32.const 1 i32.add)
+    #|  (func (export "run") (param i32) (result i32)
+    #|    local.get 0 i32.const 0 call_indirect (type $fn_ty)))
+  let host_bytes = @encoder.encode_bytes(@wat.parse(host_table_wat))
+  let lazy_host = @validator.ValidatedModule::from_skeleton(
+    @parser.parse_module_skeleton(host_bytes),
+  ) catch {
+    _ => fail("unexpected skeleton validation error")
+  }
+  let host_store = @runtime.Store()
+  defer host_store.close()
+  let imports = @runtime.Imports(host_store)
+  imports.add_func("spectest", "print", host_store.alloc_host_func(_ => []))
+  let (host_inst, host_ctx) = instantiate_nova(
+    host_store,
+    lazy_host,
+    imports,
+    budget=Some(1),
+    closed_store=true,
+    closed_table=Some(true),
+  )
+  defer host_ctx.close()
+  assert_eq(host_ctx.call_core_func(host_store, host_inst, 2, [I32(41)]), [
+    I32(42),
+  ])
+  assert_eq(host_ctx.call_core_func(host_store, host_inst, 2, [I32(41)]), [
+    I32(42),
+  ])
+  assert_eq(host_ctx.call_core_func(host_store, host_inst, 2, [I32(41)]), [
+    I32(42),
+  ])
+  assert_eq(host_ctx.jit_module.nova_counts(), (2, 1))
+}

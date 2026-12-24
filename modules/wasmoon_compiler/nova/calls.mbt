@@ -2,6 +2,8 @@
 pub struct Context {
   module_ : @types.Module
   signatures : Array[@native.Signature]
+  func_types : FixedArray[Int32]
+  type_plans : FixedArray[(@abi.InternalCallPlan, @native.Signature)?]
   abi : @abi.InternalAbi
   arm : Bool
   imports : Int32
@@ -41,8 +43,16 @@ pub fn Context::new(
   let tags = []
   let memory64 = []
   let shared = []
+  let func_types = FixedArray::make(imports + module_.funcs.length(), -1)
+  let mut func_import_cursor = 0
   for imp in module_.imports {
     match imp.desc {
+      Func(t) => {
+        if func_import_cursor < func_types.length() {
+          func_types[func_import_cursor] = t
+        }
+        func_import_cursor += 1
+      }
       Global(g) => globals.push(g.value_type)
       Tag(t) => tags.push(t)
       Memory(m) => {
@@ -50,7 +60,12 @@ pub fn Context::new(
         shared.push(m.is_shared)
       }
       Table(t) => table64.push(t.is_table64)
-      _ => ()
+    }
+  }
+  for i, t in module_.funcs {
+    let idx = imports + i
+    if idx < func_types.length() {
+      func_types[idx] = t
     }
   }
   for g in module_.globals {
@@ -69,6 +84,8 @@ pub fn Context::new(
   {
     module_,
     signatures,
+    func_types,
+    type_plans: FixedArray::make(module_.types.length(), None),
     abi,
     arm,
     imports,
@@ -89,10 +106,38 @@ pub fn Context::new(
 }
 
 ///|
+fn Context::plan_for_type(
+  self : Context,
+  type_idx : Int32,
+  sig_hint? : @native.Signature,
+) -> (@abi.InternalCallPlan, @native.Signature) raise Error {
+  if type_idx >= 0 &&
+    type_idx < self.type_plans.length() &&
+    self.type_plans[type_idx] is Some(cached) {
+    return cached
+  }
+  let sig = match sig_hint {
+    Some(s) => s
+    None => (self.signature)(self.module_.validated_func_type_at(type_idx))
+  }
+  let layout = self.call_layout(sig)
+  if type_idx >= 0 && type_idx < self.type_plans.length() {
+    self.type_plans[type_idx] = Some(layout)
+  }
+  layout
+}
+
+///|
 fn Context::plan(
   self : Context,
   index : Int32,
 ) -> (@abi.InternalCallPlan, @native.Signature) raise Error {
+  if index >= 0 && index < self.func_types.length() {
+    let type_idx = self.func_types[index]
+    if type_idx >= 0 {
+      return self.plan_for_type(type_idx, sig_hint=self.signatures[index])
+    }
+  }
   self.call_layout(self.signatures[index])
 }
 
@@ -152,9 +197,7 @@ fn Compiler::invoke_ref(
     self.close_handlers(self.frames.length())
     self.debit()
   }
-  let plan = self.ctx.call_layout(
-    (self.ctx.signature)(self.ctx.module_.validated_func_type_at(t)),
-  )
+  let plan = self.ctx.plan_for_type(t)
   match table {
     Some(m) =>
       self.helper(TableCallTarget, [

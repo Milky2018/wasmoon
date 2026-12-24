@@ -30,6 +30,7 @@ priv struct NovaState {
   budget : Int32?
   resources : @runtime.ResourceBudget?
   images : Array[@wasmoon_jit.InstalledCode]
+  coarse_ranges : Array[(Int64, Int64)]
   osr : Map[(Int32, Int32), Int64]
   resolving : Set[Int32]
   mut standalone_error : @runtime.RuntimeError?
@@ -43,6 +44,7 @@ fn NovaState::new(
   entries : @wasmoon_jit.NativeEntryTable,
   budget : Int32?,
   resources : @runtime.ResourceBudget?,
+  coarse_ranges~ : Array[(Int64, Int64)] = [],
 ) -> NovaState {
   {
     compiler,
@@ -50,6 +52,7 @@ fn NovaState::new(
     budget,
     resources,
     images: [],
+    coarse_ranges,
     osr: {},
     resolving: Set([]),
     standalone_error: None,
@@ -65,6 +68,7 @@ fn NovaState::release(self : NovaState) -> Unit {
     image.release()
   }
   self.images.clear()
+  self.coarse_ranges.clear()
   self.osr.clear()
 }
 
@@ -76,6 +80,7 @@ pub fn JITModule::load_nova(
   signatures : FixedArray[@types.FuncType],
   resolve : (@artifact.ImportIdentity) -> @wasmoon_jit.ImportFunctionResolution,
   function_names~ : Array[String] = [],
+  name_resolver~ : ((Int32) -> String?)? = None,
   resource_budget~ : @runtime.ResourceBudget? = None,
   budget~ : Int32? = None,
 ) -> JITModule raise Error {
@@ -90,6 +95,7 @@ pub fn JITModule::load_nova(
     function_names,
     None,
     ctx => loaded.bind_safepoints(ctx.ctx),
+    name_resolver~,
     resource_budget~,
     nova=Some((compiler, budget)),
   )
@@ -177,8 +183,8 @@ fn JITModule::publish_entry(
     cache.install_cached(state.entries, index, code_quota~) is Some(image) {
     return self.publish_image(state, image, Cached)
   }
-  fn install(optimize : Bool) -> @wasmoon_jit.InstalledCode raise Error {
-    state.entries.install(
+  fn install(optimize : Bool) -> @wasmoon_jit.InstalledNovaBody raise Error {
+    state.entries.install_single(
       state.compiler,
       index,
       budget=if optimize { None } else { state.budget },
@@ -190,10 +196,10 @@ fn JITModule::publish_entry(
   }
   // Only stack switching may skip the first tier. Never retry ordinary
   // compilation, linking or quota failures with a different compiler.
-  let image = install(promote) catch {
+  let body = install(promote) catch {
     @compiler.JITCompileError::NovaExperimental(_, _) if !promote &&
       state.budget is Some(_) =>
-      return self.publish_image(state, install(true), Experimental)
+      return self.publish_single_body(state, install(true), Experimental)
     e => raise e
   }
   let kind : NovaBodyKind = if ordinal != 0 {
@@ -203,7 +209,7 @@ fn JITModule::publish_entry(
   } else {
     Baseline
   }
-  self.publish_image(state, image, kind)
+  self.publish_single_body(state, body, kind)
 }
 
 ///|
@@ -213,6 +219,144 @@ priv enum NovaBodyKind {
   Experimental
   Cached
   Osr(Int32)
+}
+
+///|
+fn JITModule::update_nova_coarse_range(
+  self : JITModule,
+  state : NovaState,
+  context : JITContext,
+  range_start : Int64,
+  range_end : Int64,
+  extend_existing~ : Bool,
+) -> Unit {
+  if extend_existing && self.cached_code_ranges is Some(flat) {
+    for i, pair in state.coarse_ranges {
+      if pair.0 == range_start {
+        state.coarse_ranges[i] = (range_start, range_end)
+        if 2 * i + 1 < flat.length() {
+          flat[2 * i + 1] = range_end
+          return
+        }
+        break
+      }
+    }
+  }
+  let mut pos = state.coarse_ranges.length()
+  for i, pair in state.coarse_ranges {
+    if pair.0 >= range_start {
+      pos = i
+      break
+    }
+  }
+  if pos < state.coarse_ranges.length() &&
+    state.coarse_ranges[pos].0 == range_start {
+    state.coarse_ranges[pos] = (range_start, range_end)
+  } else {
+    state.coarse_ranges.insert(pos, (range_start, range_end))
+  }
+  self.cached_code_ranges = None
+  let ranges = self.native_code_ranges()
+  context.ctx.set_code_ranges(ranges)
+  if self.linked_code is Some(code) {
+    code.set_ranges(ranges)
+  }
+  if self.trap_code is Some(code) {
+    code.set_ranges(ranges)
+  }
+}
+
+///|
+fn JITModule::record_nova_body_range_and_store(
+  self : JITModule,
+  index : Int32,
+  code_address : Int64,
+  code_size : Int32,
+  sources : Array[@artifact.SourceSite],
+  ordinary~ : Bool,
+) -> Unit {
+  self.address_ranges.append({
+    sources: Some(sources),
+    start: code_address,
+    end: code_address + code_size.to_int64(),
+    func_idx: index,
+  })
+  if ordinary {
+    self.func_store.published_bodies[index] = (code_size, sources)
+    if self.func_store.overrides.get(index) is Some(current) {
+      self.func_store.overrides[index] = {
+        ..current,
+        code_size,
+        source_ranges: sources,
+        lazy_sources: None,
+      }
+    }
+  }
+}
+
+///|
+fn record_ordinary_nova_publication_stats(
+  state : NovaState,
+  kind : NovaBodyKind,
+  count~ : Int32 = 1,
+) -> Unit {
+  match kind {
+    Cached => state.stats.cached += count
+    Promoted => state.stats.promoted += 1
+    Experimental => state.stats.experimental += 1
+    Baseline => state.stats.baseline += 1
+    Osr(_) => ()
+  }
+}
+
+///|
+fn JITModule::publish_single_body(
+  self : JITModule,
+  state : NovaState,
+  body : @wasmoon_jit.InstalledNovaBody,
+  kind : NovaBodyKind,
+) -> Int64 raise Error {
+  guard self.context is Some(context) else {
+    state.entries.rollback_last_body(body)
+    fail("missing Nova context")
+  }
+  let index = body.function_index
+  // OSR continuations cannot allocate guest objects. Their private code
+  // must not overwrite the ordinary entry's allocation stack maps.
+  let ordinary = !(kind is Osr(_))
+  if ordinary {
+    guard context.ctx.register_safepoints(index, body.safepoints) else {
+      state.entries.rollback_last_body(body)
+      fail("Nova safepoint registration failed")
+    }
+  }
+  self.record_nova_body_range_and_store(
+    index,
+    body.code_address,
+    body.code_size,
+    body.sources,
+    ordinary~,
+  )
+  self.update_nova_coarse_range(
+    state,
+    context,
+    body.slab_base,
+    body.slab_committed_end,
+    extend_existing=!body.is_new_slab,
+  )
+  if kind is Osr(ordinal) {
+    state.osr[(index, ordinal)] = body.entry_address
+    state.stats.osr += 1
+    return body.entry_address
+  }
+  record_ordinary_nova_publication_stats(state, kind)
+  let budget = if kind is Baseline {
+    state.budget.unwrap_or(-1).to_int64()
+  } else {
+    -1L
+  }
+  state.entries.publish(index, body.entry_address, budget)
+  body.entry_address
 }
 
 ///|
@@ -241,61 +385,40 @@ fn JITModule::publish_image(
   }
   // Keep earlier versions alive across nested calls and suspended invocations.
   state.images.push(image)
-  // The installer lays out bodies in order in a single allocation. Move the
-  // suffix once and preserve the array shared with the trap reporter.
-  let addresses = self.address_ranges
-  let first = root.code_address()
-  let position = match addresses.binary_search_by(r => r.start.compare(first)) {
-    Ok(i) | Err(i) => i
-  }
-  for i, body in bodies {
-    let index = body.function_index()
-    let sources = body.sources()
+  let mut batch_start = root.code_address()
+  let mut batch_end = batch_start
+  for body in bodies {
     let start = body.code_address()
-    let range = {
-      sources: Some(sources),
+    let end = start + body.code_size().to_int64()
+    if start < batch_start {
+      batch_start = start
+    }
+    if end > batch_end {
+      batch_end = end
+    }
+    self.record_nova_body_range_and_store(
+      body.function_index(),
       start,
-      end: start + body.code_size().to_int64(),
-      func_idx: index,
-    }
-    if i == 0 {
-      let count = addresses.length()
-      addresses.resize(count + bodies.length(), range)
-      addresses[position:count].blit_to(
-        addresses,
-        dst_offset=position + bodies.length(),
-      )
-    }
-    addresses[position + i] = range
-    if ordinary && self.func_store.get(index) is Some(current) {
-      self.func_store.overrides[index] = {
-        ..current,
-        code_size: body.code_size(),
-        source_ranges: sources,
-        lazy_sources: None,
-      }
-    }
+      body.code_size(),
+      body.sources(),
+      ordinary~,
+    )
   }
-  self.cached_code_ranges = None
-  let ranges = self.native_code_ranges()
-  context.ctx.set_code_ranges(ranges)
-  if self.linked_code is Some(code) {
-    code.set_ranges(ranges)
+  if batch_end > batch_start {
+    self.update_nova_coarse_range(
+      state,
+      context,
+      batch_start,
+      batch_end,
+      extend_existing=false,
+    )
   }
-  if self.trap_code is Some(code) {
-    code.set_ranges(ranges)
+  if kind is Osr(ordinal) {
+    state.osr[(root.function_index(), ordinal)] = root.entry_address()
+    state.stats.osr += 1
+    return root.entry_address()
   }
-  match kind {
-    Osr(ordinal) => {
-      state.osr[(root.function_index(), ordinal)] = root.entry_address()
-      state.stats.osr += 1
-      return root.entry_address()
-    }
-    Cached => state.stats.cached += bodies.length()
-    Promoted => state.stats.promoted += 1
-    Experimental => state.stats.experimental += 1
-    Baseline => state.stats.baseline += 1
-  }
+  record_ordinary_nova_publication_stats(state, kind, count=bodies.length())
   let budget = if kind is Baseline {
     state.budget.unwrap_or(-1).to_int64()
   } else {
