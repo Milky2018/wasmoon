@@ -597,3 +597,38 @@ async test "warm cached WasmGC module preserves safepoint GC survival and activa
     content="true",
   )
 }
+
+///|
+async test "load_or_compile_binary_jit fast-fails declaration validation before decoding over-budget Section-10 bodies on cold miss" {
+  let gc_nested_bytes = @encoder.encode_bytes(
+    @wat.parse(
+      (
+        #|(module
+        #|  (type $s (struct (field i32)))
+        #|  (func (export "nested") (result i32)
+        #|    block (result i32)
+        #|      block (result i32)
+        #|        block (result i32)
+        #|          i32.const 1
+        #|        end
+        #|      end
+        #|    end))
+      ),
+    ),
+  )
+  let outcome = try {
+    @wasmoon_jit.load_or_compile_binary_jit(
+      gc_nested_bytes,
+      cache_dir=None,
+      features=@validator.WasmFeatures::resolve(gc=false),
+      parse_limits={ max_input_bytes: 65536L, max_work: 65536L, max_depth: 1, },
+    )
+    |> ignore
+    "accepted"
+  } catch {
+    @validator.ValidationError::DisabledFeature(feature, _) =>
+      "validation_disabled:\{feature}"
+    other => "other:\{other}"
+  }
+  inspect(outcome, content="validation_disabled:gc")
+}

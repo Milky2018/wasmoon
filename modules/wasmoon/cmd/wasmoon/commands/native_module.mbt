@@ -6,8 +6,17 @@ priv struct PreparedNativeModule {
   lowered : @types.Module
   validated : @validator.ValidatedModule
   actual_memory_max : Int32?
+  compile_roots : Array[Int32]
   local_compile_mask : Array[Bool]?
   instance_rewritten : Bool
+}
+
+///|
+fn default_compile_roots(mod_ : @types.Module, entry : Int32?) -> Array[Int32] {
+  match entry {
+    Some(index) => [index]
+    None => @compiler.export_compile_roots(mod_)
+  }
 }
 
 ///|
@@ -19,6 +28,7 @@ fn prepare_native_module(
   features : @validator.WasmFeatures,
   source_module : Bytes?,
   entry~ : Int32? = None,
+  compute_mask~ : Bool = false,
 ) -> Result[PreparedNativeModule, String] {
   let lowered_mod = @core_jit.rewrite_module_alias_indices_for_jit(
     mod_, instance,
@@ -40,13 +50,16 @@ fn prepare_native_module(
         error => return Err("JIT strict mode: \{error}")
       }
   }
+  let compile_roots = default_compile_roots(lowered_mod, entry)
   Ok({
     lowered: lowered_mod,
     validated,
     actual_memory_max,
-    local_compile_mask: match entry {
-      Some(index) => build_compile_mask(lowered_mod, [index])
-      None => build_export_compile_mask(lowered_mod)
+    compile_roots,
+    local_compile_mask: if compute_mask {
+      build_compile_mask(lowered_mod, compile_roots)
+    } else {
+      None
     },
     instance_rewritten: source_module is Some(_) && rewritten,
   })
@@ -84,7 +97,7 @@ async fn bind_cached_jit(
     source_module=source,
     instance_rewritten=input.instance_rewritten,
     actual_memory_max=input.actual_memory_max,
-    local_compile_mask=input.local_compile_mask,
+    compile_roots=Some(input.compile_roots),
     force_subtype_indirect_check=if preload { Some(true) } else { None },
     enable_cancellation=preload,
     nan_canonicalization=store.nan_canonicalization,
@@ -101,7 +114,14 @@ async fn bind_cached_jit(
     is Some(loaded) else {
     return None
   }
-  match bind_native_module_context(input.lowered, instance, store, loaded) {
+  match
+    bind_native_module_context(
+      input.lowered,
+      instance,
+      store,
+      loaded,
+      validated=Some(input.validated),
+    ) {
     Ok(context) => {
       @logger.debug("JIT: cache hit (tiered)")
       Some(context)
@@ -120,6 +140,9 @@ async fn compile_eager_preload(
   instruction_sources : Array[Array[@types.InstructionSource]],
   formbt : Bool,
   dump_on_trap : Bool,
+  skip_lookup~ : Bool = false,
+  cache_dir_override~ : String? = None,
+  on_cache_hit~ : ((Bool) -> Unit)? = None,
 ) -> Result[@core_jit.JITModuleContext, String] noraise {
   let input = match
     prepare_native_module(
@@ -139,16 +162,24 @@ async fn compile_eager_preload(
     instruction_sources~,
     dump_on_trap~,
     formbt~,
-    cache_dir=run_cache_directory(source_module is Some(_), dump_on_trap~),
+    cache_dir=run_cache_directory(
+      source_module is Some(_),
+      dump_on_trap~,
+      cache_dir_override~,
+    ),
     actual_memory_max=input.actual_memory_max,
-    local_compile_mask=input.local_compile_mask,
+    compile_roots=Some(input.compile_roots),
     force_subtype_indirect_check=Some(true),
     enable_cancellation=true,
     nan_canonicalization=store.nan_canonicalization,
     instance_rewritten=input.instance_rewritten,
+    skip_lookup=skip_lookup && !input.instance_rewritten,
     on_debug=if @logger.is_debug_enabled() { Some(@logger.debug) } else { None },
   ) catch {
     err => return Err("JIT strict mode: compilation failed: \{err}")
+  }
+  if on_cache_hit is Some(notify) {
+    notify(result.cache_hit)
   }
   report_cache_write(result.write_result) |> ignore
   bind_native_module_context(
@@ -156,6 +187,7 @@ async fn compile_eager_preload(
     instance,
     store,
     result.loaded,
+    validated=Some(input.validated),
     debug_db=result.debug_db,
   )
 }
@@ -173,7 +205,15 @@ fn compile_native_module_context(
   features~ : @validator.WasmFeatures = WasmFeatures(),
 ) -> Result[@core_jit.JITModuleContext, String] {
   let input = match
-    prepare_native_module(mod_, instance, store, None, features, source_module) {
+    prepare_native_module(
+      mod_,
+      instance,
+      store,
+      None,
+      features,
+      source_module,
+      compute_mask=true,
+    ) {
     Ok(value) => value
     Err(message) => return Err(message)
   }
@@ -197,7 +237,14 @@ fn compile_native_module_context(
     err =>
       return Err("JIT strict mode: artifact verification failed: \{Repr(err)}")
   }
-  bind_native_module_context(input.lowered, instance, store, loaded, on_loaded~)
+  bind_native_module_context(
+    input.lowered,
+    instance,
+    store,
+    loaded,
+    validated=Some(input.validated),
+    on_loaded~,
+  )
 }
 
 ///|
@@ -206,11 +253,25 @@ fn bind_native_module_context(
   instance : @runtime.ModuleInstance,
   store : @runtime.Store,
   loaded : @wasmoon_jit.LoadedArtifact,
+  validated~ : @validator.ValidatedModule? = None,
   debug_db~ : @compiler.JITDebugDB? = None,
+  load_error_prefix~ : String = "JIT strict mode: failed to create JIT module",
   on_loaded? : (Int32) -> Unit,
 ) -> Result[@core_jit.JITModuleContext, String] {
-  let readonly_signatures = @core_jit.build_func_signatures(lowered_mod)
-  let explicit_names = @compiler.build_explicit_jit_function_names(lowered_mod)
+  let readonly_signatures = match validated {
+    Some(evidence) =>
+      @core_jit.build_validated_readonly_func_signatures(evidence)
+    None => @core_jit.build_func_signatures(lowered_mod)
+  }
+  let name_resolver = match validated {
+    Some(evidence) => Some(fn(idx) { evidence.jit_function_name_opt(idx) })
+    None => {
+      let explicit_names = @compiler.build_explicit_jit_function_names(
+        lowered_mod,
+      )
+      Some(fn(idx) { explicit_names.get(idx) })
+    }
+  }
   let mask = instance.callable_function_mask()
   let resolve_import = @core_jit.jit_import_resolver(instance, store)
   let jm = @jit.JITModule::load_with_import_resolver(
@@ -219,11 +280,11 @@ fn bind_native_module_context(
     resolve_import,
     start=lowered_mod.start,
     debug_db~,
-    name_resolver=Some(fn(idx) { explicit_names.get(idx) }),
+    name_resolver~,
     callable_mask=if mask.is_empty() { None } else { Some(mask) },
     resource_budget=store.resource_budget,
   ) catch {
-    err => return Err("JIT strict mode: failed to create JIT module: \{err}")
+    err => return Err("\{load_error_prefix}: \{err}")
   }
   if on_loaded is Some(notify) {
     notify(loaded.verified().metadata.functions.length())

@@ -130,6 +130,32 @@ fn reachable_compiled_codes(
 }
 
 ///|
+/// Collect all exported function indices from declaration sections without
+/// inspecting Section-10 function bodies.
+pub fn export_compile_roots(mod_ : @types.Module) -> Array[Int32] {
+  let roots : Array[Int32] = []
+  for exported in mod_.exports {
+    if exported.desc is Func(index) {
+      roots.push(index)
+    }
+  }
+  roots
+}
+
+///|
+fn canonicalize_compile_roots(roots : ArrayView[Int32]) -> Array[Int32] {
+  let sorted = roots.to_owned()
+  sorted.sort()
+  let deduped : Array[Int32] = Array(capacity=sorted.length())
+  for root in sorted {
+    if deduped.last() != Some(root) {
+      deduped.push(root)
+    }
+  }
+  deduped
+}
+
+///|
 pub fn use_closed_table(mod_ : @types.Module, closed_store~ : Bool) -> Bool {
   closed_store && standalone_table_candidate(mod_)
 }

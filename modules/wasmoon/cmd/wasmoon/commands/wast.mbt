@@ -143,14 +143,3 @@ pub async fn run_testsuite(
   }
   0
 }
-
-///|
-fn build_export_compile_mask(mod_ : @types.Module) -> Array[Bool]? {
-  let roots = []
-  for exported in mod_.exports {
-    if exported.desc is Func(index) {
-      roots.push(index)
-    }
-  }
-  build_compile_mask(mod_, roots)
-}

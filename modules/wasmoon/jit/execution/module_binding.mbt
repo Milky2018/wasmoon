@@ -111,11 +111,10 @@ fn rewrite_alias_instr_indices(
 }
 
 ///|
-/// Canonicalize duplicate imported/aliased global and tag indices before JIT compilation.
-pub fn rewrite_module_alias_indices_for_jit(
+fn collect_jit_import_alias_maps(
   module_ : @types.Module,
   instance : @runtime.ModuleInstance,
-) -> @types.Module {
+) -> (Map[Int32, Int32], Map[Int32, Int32]) {
   let global_aliases = build_address_alias_map(instance.global_addrs)
   // Immutable imports may expose one address at different reference supertypes.
   // Only mutable globals need a common index for reads following writes.
@@ -131,6 +130,31 @@ pub fn rewrite_module_alias_indices_for_jit(
     }
   }
   let tag_aliases = build_address_alias_map(instance.tag_addrs)
+  (global_aliases, tag_aliases)
+}
+
+///|
+/// Return true when `instance` aliases two mutable global or tag slots to the
+/// same underlying store address so JIT lowering must rewrite indices.
+pub fn has_aliased_mutable_globals_or_tags(
+  module_ : @types.Module,
+  instance : @runtime.ModuleInstance,
+) -> Bool {
+  let (global_aliases, tag_aliases) = collect_jit_import_alias_maps(
+    module_, instance,
+  )
+  !global_aliases.is_empty() || !tag_aliases.is_empty()
+}
+
+///|
+/// Canonicalize duplicate imported/aliased global and tag indices before JIT compilation.
+pub fn rewrite_module_alias_indices_for_jit(
+  module_ : @types.Module,
+  instance : @runtime.ModuleInstance,
+) -> @types.Module {
+  let (global_aliases, tag_aliases) = collect_jit_import_alias_maps(
+    module_, instance,
+  )
   if global_aliases.is_empty() && tag_aliases.is_empty() {
     return module_
   }

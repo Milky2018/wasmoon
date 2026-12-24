@@ -26,7 +26,7 @@ fn begin_run_metrics() -> RunMetrics? {
 fn record_run_phase(metrics : RunMetrics?, name : String) -> Unit {
   if metrics is Some(m) {
     let now = @perf.elapsed_us(m.origin)
-    m.phases[name] = now - m.last_us
+    m.phases[name] = m.phases.get(name).unwrap_or(0L) + (now - m.last_us)
     m.last_us = now
   }
 }

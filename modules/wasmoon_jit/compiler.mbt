@@ -13,6 +13,7 @@ pub using @compiler {
   compile_wasm_body_artifact_function,
   compile_wasm_body_diagnostics_for_target,
   context_shape,
+  export_compile_roots,
   host_cpu_features,
   host_native_target,
   host_operating_system_abi,

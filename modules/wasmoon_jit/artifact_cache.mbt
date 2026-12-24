@@ -260,6 +260,77 @@ pub struct CachedValidatedJIT {
 
 ///|
 /// Probe a trusted `.cwasm` cache directory from a pre-parsed
+/// `@parser.ModuleSkeleton` without decoding Section-10 function bodies or the
+/// `"name"` custom section. Returns `Some` only on a verified `.cwasm` hit
+/// whose persisted `ModuleCacheSummary` satisfies `features`; a miss returns
+/// `None` without decoding Section 10.
+pub async fn try_load_skeleton_jit_cache(
+  skeleton : @parser.ModuleSkeleton,
+  cache_dir : String,
+  features~ : @validator.WasmFeatures = WasmFeatures(),
+  actual_memory_max~ : Int32? = None,
+  local_compile_mask~ : Array[Bool]? = None,
+  compile_roots~ : Array[Int32]? = None,
+  force_subtype_indirect_check~ : Bool? = None,
+  enable_cancellation~ : Bool = false,
+  nan_canonicalization~ : Bool = false,
+  formbt~ : Bool = false,
+  closed_table~ : Bool = false,
+  on_stage~ : (JITCacheStage) -> Unit = fn(_) { () },
+  on_debug~ : ((String) -> Unit)? = None,
+) -> CachedValidatedJIT? {
+  let bytes = skeleton.bytes()
+  let decl_mod = skeleton.declarations()
+  let manifest = build_jit_lookup_manifest_from_declarations(
+    decl_mod,
+    bytes,
+    actual_memory_max~,
+    local_compile_mask~,
+    compile_roots~,
+    force_subtype_indirect_check~,
+    enable_cancellation~,
+    nan_canonicalization~,
+    formbt~,
+    closed_table~,
+  ) catch {
+    err => raise JITCompileError::ManifestFailed(err.to_string())
+  }
+  let compatibility = jit_artifact_compatibility(manifest)
+  let primary = jit_cache_file(cache_dir, manifest)
+  let (cached, _) = lookup_jit_cache(
+    cache_dir,
+    primary,
+    manifest,
+    compatibility,
+    @artifact.DecodeLimits::default(),
+  )
+  guard cached is Some(loaded) else { return None }
+  let summary = loaded.verified().layout.module_summary
+  guard (summary.required_wasm_features & (features.to_bits() ^ -1)) == 0 else {
+    return None
+  }
+  let compilation_summary = if summary.compilation_units > 0L {
+    Some((summary.compilation_units, summary.max_compilation_depth))
+  } else {
+    None
+  }
+  let validated = @validator.ValidatedModule::from_trusted_cache_skeleton(
+    skeleton,
+    features~,
+    required_feature_bits=summary.required_wasm_features,
+    compilation_summary~,
+    uses_continuation_gc_storage=Some(summary.uses_continuation_gc_storage),
+  )
+  if on_debug is Some(log) {
+    log("JIT: cache hit \{primary}")
+  }
+  on_stage(Lookup)
+  on_stage(Verify)
+  Some({ validated, loaded, cache_hit: true, write_result: None, })
+}
+
+///|
+/// Probe a trusted `.cwasm` cache directory from a pre-parsed
 /// `@parser.ModuleSkeleton`, skipping Section-10 instruction decoding and body
 /// validation on a verified cache hit whose persisted `ModuleCacheSummary`
 /// satisfies `features`.
@@ -269,6 +340,7 @@ pub async fn load_or_compile_skeleton_jit(
   features~ : @validator.WasmFeatures = WasmFeatures(),
   actual_memory_max~ : Int32? = None,
   local_compile_mask~ : Array[Bool]? = None,
+  compile_roots~ : Array[Int32]? = None,
   force_subtype_indirect_check~ : Bool? = None,
   enable_cancellation~ : Bool = false,
   nan_canonicalization~ : Bool = false,
@@ -278,58 +350,30 @@ pub async fn load_or_compile_skeleton_jit(
   on_stage~ : (JITCacheStage) -> Unit = fn(_) { () },
   on_debug~ : ((String) -> Unit)? = None,
 ) -> CachedValidatedJIT {
-  let bytes = skeleton.bytes()
-  let decl_mod = skeleton.declarations()
-  @validator.validate_module_declarations_only(decl_mod, features~)
-  if cache_dir is Some(dir) {
-    let manifest = build_jit_lookup_manifest_from_declarations(
-      decl_mod,
-      bytes,
+  if cache_dir is Some(dir) &&
+    try_load_skeleton_jit_cache(
+      skeleton,
+      dir,
+      features~,
       actual_memory_max~,
       local_compile_mask~,
+      compile_roots~,
       force_subtype_indirect_check~,
       enable_cancellation~,
       nan_canonicalization~,
       formbt~,
       closed_table~,
-    ) catch {
-      err => raise JITCompileError::ManifestFailed(err.to_string())
-    }
-    let compatibility = jit_artifact_compatibility(manifest)
-    let primary = jit_cache_file(dir, manifest)
-    let (cached, _) = lookup_jit_cache(
-      dir,
-      primary,
-      manifest,
-      compatibility,
-      @artifact.DecodeLimits::default(),
+      on_stage~,
+      on_debug~,
     )
-    if cached is Some(loaded) {
-      let summary = loaded.verified().layout.module_summary
-      if (summary.required_wasm_features & (features.to_bits() ^ -1)) == 0 {
-        let compilation_summary = if summary.compilation_units > 0L {
-          Some((summary.compilation_units, summary.max_compilation_depth))
-        } else {
-          None
-        }
-        let validated = @validator.ValidatedModule::from_trusted_cache_skeleton(
-          skeleton,
-          features~,
-          required_feature_bits=summary.required_wasm_features,
-          compilation_summary~,
-          uses_continuation_gc_storage=Some(
-            summary.uses_continuation_gc_storage,
-          ),
-        )
-        if on_debug is Some(log) {
-          log("JIT: cache hit \{primary}")
-        }
-        on_stage(Lookup)
-        on_stage(Verify)
-        return { validated, loaded, cache_hit: true, write_result: None, }
-      }
-    }
+    is Some(hit) {
+    return hit
   }
+  let bytes = skeleton.bytes()
+  @validator.validate_module_declarations_only(
+    skeleton.declarations(),
+    features~,
+  )
   let ensured_cache_dir = match cache_dir {
     Some(dir) => if ensure_jit_cache_dir(dir) { Some(dir) } else { None }
     None => None
@@ -343,6 +387,7 @@ pub async fn load_or_compile_skeleton_jit(
     cache_dir=ensured_cache_dir,
     actual_memory_max~,
     local_compile_mask~,
+    compile_roots~,
     force_subtype_indirect_check~,
     enable_cancellation~,
     nan_canonicalization~,
@@ -374,6 +419,7 @@ pub async fn load_or_compile_binary_jit(
   admit_parse_work~ : ((Int64) -> Bool)? = None,
   actual_memory_max~ : Int32? = None,
   local_compile_mask~ : Array[Bool]? = None,
+  compile_roots~ : Array[Int32]? = None,
   force_subtype_indirect_check~ : Bool? = None,
   enable_cancellation~ : Bool = false,
   nan_canonicalization~ : Bool = false,
@@ -394,6 +440,7 @@ pub async fn load_or_compile_binary_jit(
     features~,
     actual_memory_max~,
     local_compile_mask~,
+    compile_roots~,
     force_subtype_indirect_check~,
     enable_cancellation~,
     nan_canonicalization~,
@@ -419,6 +466,7 @@ pub async fn load_or_compile_validated_jit(
   cache_dir~ : String?,
   actual_memory_max~ : Int32? = None,
   local_compile_mask~ : Array[Bool]? = None,
+  compile_roots~ : Array[Int32]? = None,
   force_subtype_indirect_check~ : Bool? = None,
   instance_rewritten~ : Bool = false,
   enable_cancellation~ : Bool = false,
@@ -447,6 +495,7 @@ pub async fn load_or_compile_validated_jit(
     instance_rewritten~,
     actual_memory_max~,
     local_compile_mask~,
+    compile_roots~,
     force_subtype_indirect_check~,
     enable_cancellation~,
     nan_canonicalization~,

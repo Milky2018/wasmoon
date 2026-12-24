@@ -141,13 +141,16 @@ layout (including imported memories), numeric globals, instruction spacing
 and compilation policy. Loading rebinds the function index and original byte
 positions before module verification.
 The CLI's cache report describes the whole module. Use `run -D logging` to see
-how many functions were reused on a miss. `load_or_compile_binary_jit`,
-`load_or_compile_skeleton_jit`, and `ValidatedJITInput::load_or_compile_bytes`
-probe the module cache directly from validated declaration headers
-(`parse_module_skeleton`) without decoding Section-10 function bodies on a
-verified hit whose persisted `ModuleCacheSummary` satisfies the active feature
-policy, while `load_or_compile_validated_jit` bypasses both caches for AST
-inputs without original binary bytes, trap dumps and compiler diagnostics.
+how many functions were reused on a miss. `try_load_skeleton_jit_cache`,
+`load_or_compile_binary_jit`, `load_or_compile_skeleton_jit`, and
+`ValidatedJITInput::load_or_compile_bytes` probe the module cache directly from
+declaration headers (`parse_module_skeleton`), validating declarations and
+checking that the persisted `ModuleCacheSummary` satisfies the active feature
+policy on a verified hit without decoding Section-10 function bodies (and
+validating declarations upfront before decoding Section-10 bodies on a miss in
+`load_or_compile_skeleton_jit` / `load_or_compile_binary_jit`), while
+`load_or_compile_validated_jit` bypasses both caches for AST inputs without
+original binary bytes, trap dumps and compiler diagnostics.
 
 Instances created from the same native `LoadedArtifact` share linked function
 bodies and lazily installed entry trampolines. Each instance has its own
