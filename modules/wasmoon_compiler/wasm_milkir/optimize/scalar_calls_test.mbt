@@ -431,3 +431,296 @@ test "is_guarded_reference_candidate distinguishes direct leaves and one-hop ada
     content="(true, false, false, false, true)",
   )
 }
+
+///|
+test "structured inlining folds multi-block value helpers, br_table arms, and short counted loops" {
+  // Callee 0: multi-block clamp with br_table.
+  let clamp = @milkir.FunctionBuilder("clamp_mode")
+  clamp.add_param(I64) |> ignore
+  let mode = clamp.add_param(I32)
+  let x = clamp.add_param(I32)
+  clamp.add_result(I32)
+  let arm0 = clamp.create_block()
+  let arm1 = clamp.create_block()
+  let bad = clamp.create_block()
+  let hi = clamp.create_block()
+  let lo = clamp.create_block()
+  let done = clamp.create_block()
+  let out = clamp.add_block_param(done, I32)
+  clamp.br_table(mode, [arm0, arm1], bad)
+  clamp.switch_to_block(arm0)
+  clamp.branch(clamp.icmp_sgt(x, clamp.iconst_i32(100)), hi, [], lo, [])
+  clamp.switch_to_block(hi)
+  clamp.jump(done, [clamp.iconst_i32(100)])
+  clamp.switch_to_block(lo)
+  clamp.jump(done, [x])
+  clamp.switch_to_block(arm1)
+  clamp.return_([clamp.iadd(x, clamp.iconst_i32(7))])
+  clamp.switch_to_block(bad)
+  clamp.return_([clamp.iconst_i32(-1)])
+  clamp.switch_to_block(done)
+  clamp.return_([out])
+
+  // Callee 1: 1-block forwarding wrapper `wrap(x) = clamp_mode(0, x)`.
+  let wrap = @milkir.FunctionBuilder("wrap_mode0")
+  wrap.add_param(I64) |> ignore
+  let wx = wrap.add_param(I32)
+  wrap.add_result(I32)
+  wrap.return_([
+    @wasm_milkir.call_multi(wrap, 0, [I32], [wrap.iconst_i32(0), wx])[0],
+  ])
+
+  // Callee 2: short single-loop sum `0 + 1 + ... + (n - 1)` with an unreachable continuation block.
+  let sum_loop = @milkir.FunctionBuilder("sum_until")
+  sum_loop.add_param(I64) |> ignore
+  let limit = sum_loop.add_param(I32)
+  sum_loop.add_result(I32)
+  let header = sum_loop.create_block()
+  let idx = sum_loop.add_block_param(header, I32)
+  let acc = sum_loop.add_block_param(header, I32)
+  let body = sum_loop.create_block()
+  let exit = sum_loop.create_block()
+  let dead = sum_loop.create_block()
+  sum_loop.jump(header, [sum_loop.iconst_i32(0), sum_loop.iconst_i32(0)])
+  sum_loop.switch_to_block(header)
+  sum_loop.branch(sum_loop.icmp_uge(idx, limit), exit, [], body, [])
+  sum_loop.switch_to_block(dead)
+  sum_loop.trap(Unreachable, message="unreachable loop continuation")
+  sum_loop.switch_to_block(body)
+  sum_loop.jump(header, [
+    sum_loop.iadd(idx, sum_loop.iconst_i32(1)),
+    sum_loop.iadd(acc, idx),
+  ])
+  sum_loop.switch_to_block(exit)
+  sum_loop.return_([acc])
+
+  let caller = @milkir.FunctionBuilder("caller")
+  caller.add_param(I64) |> ignore
+  caller.add_result(I32)
+  let a = @wasm_milkir.call_multi(caller, 1, [I32], [caller.iconst_i32(250)])[0]
+  let b = @wasm_milkir.call_multi(caller, 2, [I32], [caller.iconst_i32(5)])[0]
+  caller.return_([caller.iadd(a, b)])
+
+  let context = @wasm_milkir.WasmValidationContext::new({
+    function_contract: fn(index) {
+      match index {
+        0 => Some({ params: [I32, I32], results: [I32], })
+        1 | 2 => Some({ params: [I32], results: [I32], })
+        _ => None
+      }
+    },
+    defined_type_contract: fn(_) { None },
+    table_contract: fn(_) { None },
+    tag_contract: fn(_) { None },
+    memory_exists: fn(_) { false },
+    data_segment_exists: fn(_) { false },
+    element_segment_type: fn(_) { None },
+  })
+  let function = caller.get_function()
+  @optimize.optimize(
+    function,
+    context,
+    scalar_callees=Map([
+      (0, clamp.get_function()),
+      (1, wrap.get_function()),
+      (2, sum_loop.get_function()),
+    ]),
+  )
+  |> ignore
+  @wasm_milkir.verify_function_with_context(function, context)
+  let printed = function.print()
+  inspect(printed.contains("ext.wasm.call"), content="false")
+  inspect(printed.contains("br_table"), content="false")
+  inspect(printed.contains("unreachable loop continuation"), content="false")
+  inspect(
+    printed.contains("iconst 100") || printed.contains("iconst 110"),
+    content="true",
+  )
+}
+
+///|
+test "direct wrapper chain only collapses when its terminal target is non-trapping" {
+  let pure_leaf = @milkir.FunctionBuilder("pure_add")
+  pure_leaf.add_param(I64) |> ignore
+  let px = pure_leaf.add_param(I32)
+  pure_leaf.add_result(I32)
+  pure_leaf.return_([pure_leaf.iadd(px, pure_leaf.iconst_i32(5))])
+
+  let pure_wrap = @milkir.FunctionBuilder("pure_wrap")
+  pure_wrap.add_param(I64) |> ignore
+  let wx = pure_wrap.add_param(I32)
+  pure_wrap.add_result(I32)
+  pure_wrap.return_([@wasm_milkir.call_multi(pure_wrap, 0, [I32], [wx])[0]])
+
+  let div_leaf = @milkir.FunctionBuilder("trapping_div")
+  div_leaf.add_param(I64) |> ignore
+  let dx = div_leaf.add_param(I32)
+  div_leaf.add_result(I32)
+  div_leaf.return_([div_leaf.sdiv(dx, div_leaf.iconst_i32(3))])
+
+  let div_wrap = @milkir.FunctionBuilder("div_wrap")
+  div_wrap.add_param(I64) |> ignore
+  let dwx = div_wrap.add_param(I32)
+  div_wrap.add_result(I32)
+  div_wrap.return_([@wasm_milkir.call_multi(div_wrap, 2, [I32], [dwx])[0]])
+
+  let caller = @milkir.FunctionBuilder("wrapper_caller")
+  caller.add_param(I64) |> ignore
+  let arg = caller.add_param(I32)
+  caller.add_result(I32)
+  let r1 = @wasm_milkir.call_multi(caller, 1, [I32], [arg])[0]
+  let r2 = @wasm_milkir.call_multi(caller, 3, [I32], [arg])[0]
+  caller.return_([caller.iadd(r1, r2)])
+
+  let context = @wasm_milkir.WasmValidationContext::new({
+    function_contract: fn(index) {
+      if index >= 0 && index <= 3 {
+        Some({ params: [I32], results: [I32], })
+      } else {
+        None
+      }
+    },
+    defined_type_contract: fn(_) { None },
+    table_contract: fn(_) { None },
+    tag_contract: fn(_) { None },
+    memory_exists: fn(_) { false },
+    data_segment_exists: fn(_) { false },
+    element_segment_type: fn(_) { None },
+  })
+  let fn_ir = caller.get_function()
+  @optimize.optimize(
+    fn_ir,
+    context,
+    scalar_callees=Map([
+      (0, pure_leaf.get_function()),
+      (1, pure_wrap.get_function()),
+      (2, div_leaf.get_function()),
+      (3, div_wrap.get_function()),
+    ]),
+  )
+  |> ignore
+  @wasm_milkir.verify_function_with_context(fn_ir, context)
+  let printed = fn_ir.print()
+  // `pure_wrap -> pure_add` collapses completely; `div_wrap` retains its frame.
+  inspect(printed.contains("ext.wasm.call [1]"), content="false")
+  inspect(printed.contains("ext.wasm.call [0]"), content="false")
+  inspect(printed.contains("ext.wasm.call [3]"), content="true")
+}
+
+///|
+test "void multi-block store helpers inline, uninlined structured sites keep wrapper frames, and unreachable caller blocks stay valid" {
+  // Callee 0: 3-block void conditional 128-bit store helper (`cost > 20`).
+  let store128 = @milkir.FunctionBuilder("shift_store128")
+  let env0 = store128.add_param(I64)
+  let dst = store128.add_param(I32)
+  let lo = store128.add_param(I64)
+  let hi = store128.add_param(I64)
+  let sh = store128.add_param(I32)
+  let gv0 = store128
+    .get_function()
+    .declare_global_value(
+      ContextField(ContextField("wasm", 0, [0], Ptr), Stable, Heap(0)),
+    )
+  let zero_branch = store128.create_block()
+  let shift_branch = store128.create_block()
+  let write_join = store128.create_block()
+  let out_lo = store128.add_block_param(write_join, I64)
+  let out_hi = store128.add_block_param(write_join, I64)
+  store128.branch(
+    store128.icmp_eq(sh, store128.iconst_i32(0)),
+    zero_branch,
+    [],
+    shift_branch,
+    [],
+  )
+  store128.switch_to_block(zero_branch)
+  store128.jump(write_join, [lo, hi])
+  store128.switch_to_block(shift_branch)
+  let sh64 = store128.uextend(I64, store128.band(sh, store128.iconst_i32(63)))
+  let inv64 = store128.uextend(
+    I64,
+    store128.band(
+      store128.isub(store128.iconst_i32(64), sh),
+      store128.iconst_i32(63),
+    ),
+  )
+  let s_hi = store128.bor(store128.ishl(hi, sh64), store128.ushr(lo, inv64))
+  let s_lo = store128.ishl(lo, sh64)
+  store128.jump(write_join, [s_lo, s_hi])
+  store128.switch_to_block(write_join)
+  let heap_ptr = store128.emit_inst(Ptr, GlobalValue(gv0), [env0])
+  let addr = store128.iadd(
+    store128.bitcast(I64, heap_ptr),
+    store128.uextend(I64, dst),
+  )
+  store128.emit_void_inst(Memory(StoreAt(I64, 0L)), [addr, out_lo])
+  store128.emit_void_inst(Memory(StoreAt(I64, 8L)), [addr, out_hi])
+  store128.return_([])
+
+  // Callee 1: wrapper forwarding dynamic `sh` (no constant arg!).
+  let dyn_wrap = @milkir.FunctionBuilder("dyn_shift_wrap")
+  dyn_wrap.add_param(I64) |> ignore
+  let wp = dyn_wrap.add_param(I32)
+  let wlo = dyn_wrap.add_param(I64)
+  let whi = dyn_wrap.add_param(I64)
+  let wsh = dyn_wrap.add_param(I32)
+  @wasm_milkir.call_multi(dyn_wrap, 0, [], [wp, wlo, whi, wsh]) |> ignore
+  dyn_wrap.return_([])
+
+  // Caller has:
+  // - a constant-shift call to `store128` (must inline and fold branch!),
+  // - a dynamic non-loop call to `dyn_wrap` (`cost > 20 && !has_const`, so it is
+  //   skipped and MUST keep `ext.wasm.call [1]` rather than erasing `dyn_wrap`),
+  // - an unreachable block calling `store128` (must not break dominance!).
+  let caller = @milkir.FunctionBuilder("caller")
+  caller.add_param(I64) |> ignore
+  let p = caller.add_param(I32)
+  let x = caller.add_param(I64)
+  let y = caller.add_param(I64)
+  let dynamic_sh = caller.add_param(I32)
+  let dead_block = caller.create_block()
+  @wasm_milkir.call_multi(caller, 0, [], [p, x, y, caller.iconst_i32(8)])
+  |> ignore
+  @wasm_milkir.call_multi(caller, 1, [], [p, x, y, dynamic_sh]) |> ignore
+  caller.return_([])
+  caller.switch_to_block(dead_block)
+  let dead_val = caller.iadd(p, caller.iconst_i32(16))
+  @wasm_milkir.call_multi(caller, 0, [], [dead_val, x, y, caller.iconst_i32(4)])
+  |> ignore
+  caller.return_([])
+
+  let context = @wasm_milkir.WasmValidationContext::new(
+    {
+      function_contract: fn(index) {
+        match index {
+          0 | 1 => Some({ params: [I32, I64, I64, I32], results: [], })
+          _ => None
+        }
+      },
+      defined_type_contract: fn(_) { None },
+      table_contract: fn(_) { None },
+      tag_contract: fn(_) { None },
+      memory_exists: fn(idx) { idx == 0 },
+      data_segment_exists: fn(_) { false },
+      element_segment_type: fn(_) { None },
+    },
+    single_unshared_memory=true,
+  )
+  let fn_ir = caller.get_function()
+  @optimize.optimize(
+    fn_ir,
+    context,
+    scalar_callees=Map([
+      (0, store128.get_function()),
+      (1, dyn_wrap.get_function()),
+    ]),
+  )
+  |> ignore
+  @wasm_milkir.verify_function_with_context(fn_ir, context)
+  let printed = fn_ir.print()
+  // Constant call to `0` inlined into `store.i64`, while uninlined dynamic call
+  // keeps wrapper `ext.wasm.call [1]` instead of rewriting to `ext.wasm.call [0]`.
+  inspect(printed.contains("store.i64"), content="true")
+  inspect(printed.contains("ext.wasm.call [0]"), content="false")
+  inspect(printed.contains("ext.wasm.call [1]"), content="true")
+}

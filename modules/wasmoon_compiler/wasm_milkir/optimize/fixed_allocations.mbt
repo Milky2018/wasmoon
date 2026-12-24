@@ -7,7 +7,7 @@ priv enum AllocationStage {
 }
 
 ///|
-priv struct AllocationStep {
+priv struct InlineStep {
   site : Int32
   index : Int32
   body : @milkir.Function
@@ -21,8 +21,8 @@ fn allocation_chain(
   site : @milkir.Inst,
   callees : Map[Int32, @milkir.Function],
   context : @wasm_milkir.WasmValidationContext,
-) -> Array[AllocationStep]? {
-  let chain : Array[AllocationStep] = []
+) -> Array[InlineStep]? {
+  let chain : Array[InlineStep] = []
   let mut call = site
   for
     (stage, blocks, cost) in [
@@ -153,14 +153,7 @@ fn inline_fixed_allocation(
           @wasm_milkir.verify_function_with_context(inner.body, context)
         }
       }
-      inline_result_call(
-        f,
-        block,
-        call,
-        body,
-        index,
-        Allocation(nested.to_owned()),
-      )
+      inline_result_call(f, block, call, body, index, Chain(nested.to_owned()))
       if verify_ir {
         @wasm_milkir.verify_function_with_context(f, context)
       }

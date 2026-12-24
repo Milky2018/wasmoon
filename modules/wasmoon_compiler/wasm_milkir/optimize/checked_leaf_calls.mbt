@@ -115,19 +115,19 @@ fn inline_metadata(
 
 ///|
 priv enum InlinePlan {
-  Checked
-  Allocation(Array[AllocationStep])
+  Direct
+  Chain(Array[InlineStep])
   Closure(ClosurePlan)
 }
 
 ///|
-fn clone_checked_leaf_call(
+fn clone_callee_cfg(
   function : @milkir.Function,
   caller : @milkir.Block,
   call : @milkir.Inst,
   callee : @milkir.Function,
   inline_origin : Int32?,
-  plan~ : InlinePlan = Checked,
+  plan~ : InlinePlan = Direct,
 ) -> @milkir.Block {
   let continuation = function.new_block0()
   let copies : Map[Int32, @milkir.Block] = Map([])
@@ -136,7 +136,15 @@ fn clone_checked_leaf_call(
   for i, arg in call.args {
     values[callee.params[i + 1].0.id] = arg
   }
-  for block in callee.blocks {
+  let callee_blocks = if callee.blocks.length() <= 1 {
+    callee.blocks
+  } else {
+    let reachable : Set[Int32] = Set::from_iter(
+      @milkir.CFG::build(callee).reverse_postorder().iter(),
+    )
+    callee.blocks.filter(b => reachable.contains(b.id))
+  }
+  for block in callee_blocks {
     let copy = function.new_block0()
     copies[block.id] = copy
     for param in block.params {
@@ -154,7 +162,7 @@ fn clone_checked_leaf_call(
   fn target(block : Int32) -> Int32 {
     copies[block].id
   }
-  for block in callee.blocks {
+  for block in callee_blocks {
     let mut copy = copies[block.id]
     for id in callee.block_instruction_ids(block) {
       let inst = callee.instruction_by_id(id).unwrap()
@@ -185,15 +193,18 @@ fn clone_checked_leaf_call(
           cloned.add_metadata(metadata)
         }
       }
-      if plan is Allocation([{ site, index, body, }, .. rest]) && site == id {
-        copy = clone_checked_leaf_call(
+      if plan is Chain([{ site, index, body, }, .. rest]) && site == id {
+        copy = clone_callee_cfg(
           function,
           copy,
           cloned,
           body,
           Some(index),
-          plan=Allocation(rest.to_owned()),
+          plan=Chain(rest.to_owned()),
         )
+        if cloned.results.is_empty() {
+          function.discard_inst(cloned)
+        }
       } else {
         if plan is Closure(closure) {
           copy = resolve_closure_instruction(
@@ -222,6 +233,8 @@ fn clone_checked_leaf_call(
         )
       Brz(cond, yes, no) => Brz(value(cond), target(yes), target(no))
       Brnz(cond, yes, no) => Brnz(value(cond), target(yes), target(no))
+      BrTable(index, targets, default_) =>
+        BrTable(value(index), targets.map(target), target(default_))
       Trap(_, _) as trap => trap
       Return(args) => Jump(continuation.id, args.map(value))
       _ => abort("checked leaf contains an unadmitted terminator")
@@ -252,8 +265,8 @@ fn inline_checked_leaf_calls(
   function : @milkir.Function,
   templates : Map[Int32, (@milkir.Function, Int32)],
   expand_checked_leaves : Bool,
+  loops : Array[@milkir.Loop],
 ) -> Bool {
-  let loops = @milkir.CFG::build(function).find_loops()
   if loops.is_empty() {
     return false
   }
@@ -276,7 +289,7 @@ fn inline_checked_leaf_calls(
   let blocks = small + wide
   // Select before splitting blocks: range checks retain their existing
   // small-loop and wide-loop priority regardless of the RC call's position.
-  let selected : Map[Int32, (@milkir.Function, Int32)] = Map([])
+  let selected : Map[Int32, (@milkir.Function, Int32, InlinePlan)] = Map([])
   for stores in [false, true] {
     if stores && !expand_checked_leaves {
       break
@@ -299,7 +312,7 @@ fn inline_checked_leaf_calls(
           cost <= budget else {
           continue
         }
-        selected[id] = (callee, index)
+        selected[id] = (callee, index, Direct)
         budget -= cost
       }
     }
@@ -308,13 +321,7 @@ fn inline_checked_leaf_calls(
     if !block.instruction_ids().any(id => selected.contains(id)) {
       continue
     }
-    inline_selected_calls(
-      function,
-      block,
-      selected,
-      expand_checked_leaves,
-      Checked,
-    )
+    inline_selected_calls(function, block, selected, expand_checked_leaves)
   }
   !selected.is_empty()
 }
@@ -328,16 +335,15 @@ fn inline_result_call(
   index : Int32,
   plan : InlinePlan,
 ) -> Unit {
-  inline_selected_calls(f, block, Map([(call.id, (body, index))]), true, plan)
+  inline_selected_calls(f, block, Map([(call.id, (body, index, plan))]), true)
 }
 
 ///|
 fn inline_selected_calls(
   f : @milkir.Function,
   block : @milkir.Block,
-  selected : Map[Int32, (@milkir.Function, Int32)],
+  selected : Map[Int32, (@milkir.Function, Int32, InlinePlan)],
   track_origin : Bool,
-  plan : InlinePlan,
 ) -> Unit {
   let ids = block.instruction_ids().to_owned()
   let term = block.terminator.unwrap()
@@ -346,8 +352,8 @@ fn inline_selected_calls(
   let mut current = block
   for id in ids {
     let call = f.instruction_by_id(id).unwrap()
-    if selected.get(id) is Some((body, index)) {
-      current = clone_checked_leaf_call(
+    if selected.get(id) is Some((body, index, plan)) {
+      current = clone_callee_cfg(
         f,
         current,
         call,

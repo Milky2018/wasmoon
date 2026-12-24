@@ -493,7 +493,13 @@ fn inline_fresh_closures(
 ) -> Bool raise @milkir.VerifyError {
   let mut expanded = 0
   let mut inlined_multi_body = false
+  let reachable : Set[Int32] = Set::from_iter(
+    @milkir.CFG::build(f).reverse_postorder().iter(),
+  )
   for block in f.blocks.copy() {
+    if !reachable.contains(block.id) {
+      continue
+    }
     if expanded == 4 {
       break
     }
@@ -505,7 +511,27 @@ fn inline_fresh_closures(
         receiver.ty == Ref &&
         @wasm_milkir.decode_opcode(call.opcode) is Some(WasmCall(index)) &&
         f.defining_inst(receiver) is Some(box) &&
-        box.id == ids[pos - 1] &&
+        ids[0:pos].contains(box.id) &&
+        ({
+          let mut after_box = false
+          let mut safe_between = true
+          for prev_id in ids[0:pos] {
+            if prev_id == box.id {
+              after_box = true
+              continue
+            }
+            if after_box {
+              let between = f.instruction_by_id(prev_id).unwrap()
+              if !(between.opcode is Scalar(_)) &&
+                !(@wasm_milkir.decode_opcode(between.opcode)
+                is Some(GetFuncRef(_))) {
+                safe_between = false
+                break
+              }
+            }
+          }
+          after_box && safe_between
+        }) &&
         @wasm_milkir.decode_opcode(box.opcode) is Some(StructNew(_)) &&
         box.args is [reference, ..] &&
         reference.ty == CallableRef &&
@@ -584,7 +610,7 @@ fn inline_fresh_closures(
                 f.instruction_by_id(site_id).unwrap(),
                 body,
                 target,
-                Checked,
+                Direct,
               )
               break
             }
@@ -598,7 +624,13 @@ fn inline_fresh_closures(
         |> ignore
         inlined_multi_body = true
       } else {
-        templates[target] = { body, cost, kind: ScalarLeafBody, }
+        templates[target] = {
+          body,
+          cost,
+          kind: ScalarLeafBody,
+          traps_or_polls: false,
+          nested: [],
+        }
         inline_result_call(
           f,
           block,
@@ -622,7 +654,9 @@ fn inline_fresh_closures(
   }
   if inlined_multi_body {
     @generic.simplify_cfg(f) |> ignore
-    eliminate_dead_formbt_values(f) |> ignore
+    if expand_checked_leaves {
+      eliminate_dead_formbt_values(f) |> ignore
+    }
   }
   expanded > 0
 }

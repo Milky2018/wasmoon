@@ -225,3 +225,27 @@ test "masked compilation preserves guarded call_ref candidates" {
     ctx.scalar_callees(m, local_compile_mask=[true, false]).contains(1),
   )
 }
+
+///|
+test "take_scalar_callee retains transitive wrapper targets until their last indirect caller compiles" {
+  // Local order: 0 ($wrap -> 1), 1 ($target), 2 ($caller -> 0).
+  // Compiling index 1 before index 2 must NOT consume `templates[1]`.
+  let m = @core_wat.parse(
+    (
+      #|(module
+      #|  (func $wrap (param i32) (result i32) (call $target (local.get 0)))
+      #|  (func $target (param i32) (result i32) (i32.add (local.get 0) (i32.const 7)))
+      #|  (func $caller (param i32) (result i32) (call $wrap (local.get 0))))
+    ),
+  )
+  let ctx = @wasm_frontend.translation_context_from_module(
+    m,
+    wasm_frontend_embedding_environment(),
+  )
+  let templates = ctx.scalar_callees(m)
+  assert_true(ctx.take_scalar_callee(templates, 0) is None)
+  assert_true(ctx.take_scalar_callee(templates, 1) is None)
+  assert_true(templates.contains(0))
+  assert_true(templates.contains(1))
+  assert_true(ctx.take_scalar_callee(templates, 2) is Some(_))
+}

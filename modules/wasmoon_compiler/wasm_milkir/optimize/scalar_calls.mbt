@@ -3,20 +3,43 @@ priv enum LeafKind {
   ScalarLeafBody
   WideProduct
   LoopLoad(simple~ : Bool, accessor~ : Bool)
+  LoopAccessor
   Accessor
   IndirectWrapper(needs_store~ : Bool)
+  DirectWrapper(site~ : Int32, target~ : Int32, forwards_const~ : Bool)
 }
 
 ///|
-/// Preserve the 24-unit scalar budget. A tuned accessor has up to 32 units
-/// to accommodate a second address calculation and an eight-unit entry poll.
+fn call_matches_callee_signature(
+  call : @milkir.Inst,
+  callee : @milkir.Function,
+) -> Bool {
+  guard call.args.length() + 1 == callee.params.length() &&
+    (match (call.results, callee.results) {
+      ([], []) => true
+      ([result], [ty]) => result.ty == ty
+      _ => false
+    }) else {
+    return false
+  }
+  for i, arg in call.args {
+    if arg.ty != callee.params[i + 1].1 {
+      return false
+    }
+  }
+  true
+}
+
+///|
+/// Preserve the 24-unit reference-leaf budget while admitting up to 32 units
+/// for direct scalar leaves and tuned accessors.
 fn classify_leaf(
   function : @milkir.Function,
   expand_accessors : Bool,
   private_table~ : (Int32) -> Bool = _ => false,
   reference_target~ : Bool = false,
   allow_direct_wrapper~ : Bool = false,
-) -> (Int32, LeafKind)? {
+) -> (Int32, LeafKind, Bool)? {
   guard function.blocks is [block] &&
     block.params.is_empty() &&
     function.params is [(env, _), .. args] &&
@@ -42,16 +65,24 @@ fn classify_leaf(
   }
   let mut indirect = 0
   let mut direct_calls = 0
+  let mut direct_site = -1
+  let mut direct_target = -1
+  let mut direct_forwards_const = false
   let mut needs_store = true
   let mut cost = 0
   let mut accesses = 0
+  let mut stores = 0
   let mut product_stores = 0
   let mut high_product = false
   let mut references_heap = false
+  let mut traps_or_polls = false
   for id in block.instruction_ids() {
     let inst = function.instruction_by_id(id).unwrap()
     if !(inst.opcode is GlobalValue(_)) && inst.args.contains(env) {
       return None
+    }
+    if @effects.analyze(inst.opcode).may_trap {
+      traps_or_polls = true
     }
     cost += match inst.opcode {
       Scalar(IntBinary(SignedDiv | UnsignedDiv | SignedRem | UnsignedRem)) => {
@@ -83,6 +114,7 @@ fn classify_leaf(
       Memory(Store(_) | StoreAt(_, _) | StoreNarrow(_) | StoreNarrowAt(_, _)) if returns_void &&
         accessor => {
         accesses += 1
+        stores += 1
         if inst.opcode is Memory(Store(I64) | StoreAt(I64, _)) {
           product_stores += 1
         }
@@ -97,19 +129,28 @@ fn classify_leaf(
         match @wasm_milkir.decode_opcode(inst.opcode) {
           Some(WasmCallIndirect(_, t)) if private_table(t) && !returns_void => {
             indirect += 1
+            traps_or_polls = true
             if !(function.defining_inst(inst.args[0])
               is Some({ opcode: Memory(Load(I32) | LoadAt(I32, _)), .. })) {
               needs_store = false
             }
             4
           }
-          Some(SafepointPoll) => 8
-          Some(RefCast(_, _)) if reference_target => 3
-          Some(WasmCall(_)) if reference_target &&
-            allow_direct_wrapper &&
-            !returns_void &&
+          Some(SafepointPoll) => {
+            traps_or_polls = true
+            8
+          }
+          Some(RefCast(_, _)) if reference_target => {
+            traps_or_polls = true
+            3
+          }
+          Some(WasmCall(target)) if allow_direct_wrapper &&
+            (!reference_target || !returns_void) &&
             direct_calls == 0 => {
             direct_calls += 1
+            direct_site = id
+            direct_target = target
+            direct_forwards_const = call_has_constant_argument(function, inst)
             accessor = false
             4
           }
@@ -130,8 +171,44 @@ fn classify_leaf(
         }
       _ => return None
     }
-    if accesses > 2 || cost > (if accessor { 32 } else { 24 }) {
+    if accesses > 2 || cost > 32 {
       return None
+    }
+  }
+  if direct_calls > 0 {
+    if reference_target {
+      return if !returns_void && !references_heap && accesses == 0 && cost <= 24 {
+        Some((cost.max(1), ScalarLeafBody, traps_or_polls))
+      } else {
+        None
+      }
+    }
+    return if direct_calls == 1 &&
+      indirect == 0 &&
+      !references_heap &&
+      accesses == 0 &&
+      block.instruction_count() <= 8 &&
+      cost <= 16 &&
+      block
+      .instruction_ids()
+      .all(id => {
+        let op = function.instruction_by_id(id).unwrap().opcode
+        (op is Scalar(_) && !@effects.analyze(op).may_trap) ||
+        @wasm_milkir.decode_opcode(op) is Some(WasmCall(_))
+      }) {
+      Some(
+        (
+          cost.max(1),
+          DirectWrapper(
+            site=direct_site,
+            target=direct_target,
+            forwards_const=direct_forwards_const,
+          ),
+          false,
+        ),
+      )
+    } else {
+      None
     }
   }
   if accessor &&
@@ -139,30 +216,43 @@ fn classify_leaf(
     high_product &&
     product_stores == 2 &&
     block.instruction_count() <= 12 {
-    return Some((cost, WideProduct))
+    return Some((cost, WideProduct, traps_or_polls))
   }
   if indirect > 0 {
     return if accessor &&
       indirect <= 2 &&
       block.instruction_count() <= 16 &&
       cost <= 32 {
-      Some((cost, IndirectWrapper(needs_store~)))
+      Some((cost, IndirectWrapper(needs_store~), traps_or_polls))
     } else {
       None
     }
   }
-  if !returns_void && cost <= 24 {
-    if !references_heap && accesses == 0 {
-      return Some((cost.max(1), ScalarLeafBody))
+  if !returns_void && !references_heap && accesses == 0 {
+    if (!reference_target || cost <= 24) && cost <= 32 {
+      return Some((cost.max(1), ScalarLeafBody, traps_or_polls))
     }
-    if references_heap &&
-      accesses == 1 &&
-      args is [(_, I32)] &&
-      block.instruction_count() <= 12 {
-      return Some(
-        (cost, LoopLoad(simple=is_single_load_accessor(function), accessor~)),
-      )
-    }
+  }
+  if !returns_void &&
+    references_heap &&
+    stores == 0 &&
+    accesses >= 1 &&
+    accesses <= 2 &&
+    !args.is_empty() &&
+    args.length() <= 3 &&
+    args.all(p => p.1 is (I32 | I64)) &&
+    block.instruction_count() <= 14 &&
+    cost <= 28 {
+    return Some(
+      (
+        cost,
+        LoopLoad(
+          simple=accesses == 1 && is_single_load_accessor(function),
+          accessor~,
+        ),
+        traps_or_polls,
+      ),
+    )
   }
   // Expanded leaves may perform up to two ordered memory accesses. A void
   // leaf with no accesses may still carry a semantic entry poll.
@@ -170,7 +260,15 @@ fn classify_leaf(
     accessor &&
     references_heap == (accesses > 0) &&
     (returns_void || accesses > 0) {
-    Some((cost.max(1), Accessor))
+    Some((cost.max(1), Accessor, traps_or_polls))
+  } else if returns_void &&
+    accessor &&
+    references_heap &&
+    accesses >= 1 &&
+    accesses <= 2 &&
+    block.instruction_count() <= 16 &&
+    cost <= 28 {
+    Some((cost.max(1), LoopAccessor, traps_or_polls))
   } else {
     None
   }
@@ -210,6 +308,111 @@ fn is_single_load_accessor(callee : @milkir.Function) -> Bool {
       _ => false
     }
   })
+}
+
+///|
+fn clone_single_block_leaf(
+  function : @milkir.Function,
+  block : @milkir.Block,
+  root_call : @milkir.Inst,
+  call_args : Array[@milkir.Value],
+  callee : @milkir.Function,
+  index : Int32,
+  kind : LeafKind,
+  nested : ArrayView[InlineStep],
+  sites : Set[Int32]?,
+  fresh_sites : Set[Int32]?,
+) -> @milkir.Value? {
+  let values : Map[Int32, @milkir.Value] = Map([])
+  if !(kind is ScalarLeafBody) || !nested.is_empty() {
+    values[callee.params[0].0.id] = function.params[0].0
+  }
+  for i, argument in call_args {
+    values[callee.params[i + 1].0.id] = argument
+  }
+  let body = callee.blocks[0]
+  for callee_id in callee.block_instruction_ids(body) {
+    let original = callee.instruction_by_id(callee_id).unwrap()
+    if nested is [{ site, index: next_index, body: next_body, }, .. rest] &&
+      callee_id == site {
+      let inner_out = clone_single_block_leaf(
+        function,
+        block,
+        root_call,
+        original.args.map(arg => values[arg.id]),
+        next_body,
+        next_index,
+        ScalarLeafBody,
+        rest,
+        sites,
+        None,
+      )
+      if original.results is [res] && inner_out is Some(val) {
+        values[res.id] = val
+      }
+      continue
+    }
+    // The receiver escapes on the guard miss only. Within the hit
+    // arm the constructor fields still have their initial values.
+    if fresh_sites is Some(fresh) &&
+      fresh.contains(root_call.id) &&
+      @wasm_milkir.decode_opcode(original.opcode) is Some(StructGet(t, field)) &&
+      original.args is [ref_] &&
+      values[ref_.id] == root_call.args[0] &&
+      function.defining_inst(root_call.args[0]) is Some(ctor) &&
+      @wasm_milkir.decode_opcode(ctor.opcode) is Some(StructNew(actual)) &&
+      t == actual &&
+      ctor.args.get(field) is Some(initial) &&
+      initial.ty == original.results[0].ty {
+      values[original.results[0].id] = initial
+      continue
+    }
+    if @wasm_milkir.decode_opcode(original.opcode) is Some(RefCast(t, _)) &&
+      original.args is [ref_] &&
+      function.defining_inst(values[ref_.id]) is Some(ctor) &&
+      @wasm_milkir.decode_opcode(ctor.opcode) is Some(StructNew(actual)) &&
+      t == actual {
+      values[original.results[0].id] = values[ref_.id]
+      continue
+    }
+    let results = original.results.map(r => function.new_value(r.ty))
+    let opcode : @milkir.Opcode = match original.opcode {
+      GlobalValue(global) =>
+        GlobalValue(
+          function.declare_global_value(
+            callee.global_value_data(global).unwrap(),
+          ),
+        )
+      _ => original.opcode
+    }
+    let cloned = function.new_inst(
+      opcode,
+      original.args.map(argument => values[argument.id]),
+      results,
+    )
+    if kind is IndirectWrapper(..) ||
+      sites is Some(_) ||
+      @effects.analyze(original.opcode).may_trap {
+      for metadata in inline_metadata(root_call, index, original.metadata) {
+        cloned.add_metadata(metadata)
+      }
+    } else {
+      for metadata in root_call.metadata {
+        if metadata
+          is (SourceLoc(_) | SourceByteOffset(_) | InlinedFunction(_, _)) {
+          cloned.add_metadata(metadata)
+        }
+      }
+    }
+    block.append_inst(cloned)
+    for i, result in original.results {
+      values[result.id] = results[i]
+    }
+  }
+  match body.terminator {
+    Some(Return([returned])) => Some(values[returned.id])
+    _ => None
+  }
 }
 
 ///|
@@ -254,7 +457,7 @@ fn inline_leaf_calls(
       if budget.val > 0 &&
         @wasm_milkir.decode_opcode(inst.opcode) is Some(WasmCall(index)) &&
         !(sites is Some(eligible) && !eligible.contains(id)) &&
-        templates.get(index) is Some({ body: callee, cost, kind, }) &&
+        templates.get(index) is Some({ body: callee, cost, kind, nested, .. }) &&
         admit(kind) &&
         (if kind is WideProduct {
           products_left > 0
@@ -263,104 +466,32 @@ fn inline_leaf_calls(
         }) &&
         // A loaded closure slot needs a preceding store for local forwarding.
         (has_slot_store || !(kind is IndirectWrapper(needs_store=true))) &&
-        (match (inst.results, callee.results) {
-          ([], []) => true
-          ([result], [ty]) => result.ty == ty
-          _ => false
-        }) &&
-        inst.args.length() + 1 == callee.params.length() {
-        let values : Map[Int32, @milkir.Value] = Map([])
-        if !(kind is ScalarLeafBody) {
-          values[callee.params[0].0.id] = function.params[0].0
+        call_matches_callee_signature(inst, callee) {
+        let returned = clone_single_block_leaf(
+          function,
+          block,
+          inst,
+          inst.args,
+          callee,
+          index,
+          kind,
+          nested[:],
+          sites,
+          fresh_sites,
+        )
+        if kind is WideProduct {
+          products_left -= 1
+        } else {
+          budget.val -= cost
         }
-        let mut matches = true
-        for i, argument in inst.args {
-          let (parameter, ty) = callee.params[i + 1]
-          if argument.ty != ty {
-            matches = false
-          }
-          values[parameter.id] = argument
-        }
-        if matches {
-          let body = callee.blocks[0]
-          for callee_id in callee.block_instruction_ids(body) {
-            let original = callee.instruction_by_id(callee_id).unwrap()
-            // The receiver escapes on the guard miss only. Within the hit
-            // arm the constructor fields still have their initial values.
-            if fresh_sites is Some(fresh) &&
-              fresh.contains(id) &&
-              @wasm_milkir.decode_opcode(original.opcode)
-              is Some(StructGet(t, field)) &&
-              original.args is [ref_] &&
-              values[ref_.id] == inst.args[0] &&
-              function.defining_inst(inst.args[0]) is Some(ctor) &&
-              @wasm_milkir.decode_opcode(ctor.opcode) is Some(StructNew(actual)) &&
-              t == actual &&
-              ctor.args.get(field) is Some(initial) &&
-              initial.ty == original.results[0].ty {
-              values[original.results[0].id] = initial
-              continue
-            }
-            if @wasm_milkir.decode_opcode(original.opcode)
-              is Some(RefCast(t, _)) &&
-              original.args is [ref_] &&
-              function.defining_inst(values[ref_.id]) is Some(ctor) &&
-              @wasm_milkir.decode_opcode(ctor.opcode) is Some(StructNew(actual)) &&
-              t == actual {
-              values[original.results[0].id] = values[ref_.id]
-              continue
-            }
-            let results = original.results.map(r => function.new_value(r.ty))
-            let opcode : @milkir.Opcode = match original.opcode {
-              GlobalValue(global) =>
-                GlobalValue(
-                  function.declare_global_value(
-                    callee.global_value_data(global).unwrap(),
-                  ),
-                )
-              _ => original.opcode
-            }
-            let cloned = function.new_inst(
-              opcode,
-              original.args.map(argument => values[argument.id]),
-              results,
-            )
-            for metadata in inst.metadata {
-              if metadata
-                is (SourceLoc(_) | SourceByteOffset(_) | InlinedFunction(_, _)) {
-                cloned.add_metadata(metadata)
-              }
-            }
-            if kind is IndirectWrapper(..) ||
-              sites is Some(_) ||
-              @effects.analyze(original.opcode).may_trap {
-              let mut offset = None
-              for entry in original.metadata {
-                if entry is SourceByteOffset(value) {
-                  offset = Some(value)
-                }
-              }
-              cloned.add_metadata(InlinedFunction(index, offset))
-            }
-            block.append_inst(cloned)
-            for i, result in original.results {
-              values[result.id] = results[i]
-            }
-          }
-          if kind is WideProduct {
-            products_left -= 1
-          } else {
-            budget.val -= cost
-          }
-          inlined_memory = inlined_memory || !(kind is ScalarLeafBody)
-          if body.terminator is Some(Return([returned])) {
-            inst.args.clear()
-            inst.args.push(values[returned.id])
-            inst.set_opcode(Scalar(Copy))
-          } else {
-            function.discard_inst(inst)
-            continue
-          }
+        inlined_memory = inlined_memory || !(kind is ScalarLeafBody)
+        if returned is Some(value) {
+          inst.args.clear()
+          inst.args.push(value)
+          inst.set_opcode(Scalar(Copy))
+        } else {
+          function.discard_inst(inst)
+          continue
         }
       }
       block.append_inst(inst)
@@ -374,7 +505,8 @@ fn inline_leaf_calls(
       match kind {
         ScalarLeafBody | WideProduct => true
         LoopLoad(simple~, ..) => in_small_loop && (!inlined_memory || simple)
-        Accessor | IndirectWrapper(..) => false
+        LoopAccessor => in_small_loop
+        Accessor | IndirectWrapper(..) | DirectWrapper(..) => false
       }
     })
     if expand_accessors &&

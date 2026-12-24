@@ -295,10 +295,21 @@ fn noncollecting_local_functions(
       }
     }
   }
-  // Callers were visited in module order. A template can be consumed by
-  // its own compilation after its last direct user has been translated.
+  // Callers were visited in module order. Propagate two hops so transitive
+  // direct-wrapper targets stay in `scalar_callees` until their last indirect
+  // caller has been compiled.
   let last_users = if can_track_last_users {
-    callers.map(indices => indices.last().unwrap_or(NO_INLINE_USER))
+    let users = callers.map(indices => indices.last().unwrap_or(NO_INLINE_USER))
+    for _ in 0..<2 {
+      for callee_idx in 0..<count {
+        let mut max_user = users[callee_idx]
+        for caller_idx in callers[callee_idx] {
+          max_user = max_user.max(caller_idx).max(users[caller_idx])
+        }
+        users[callee_idx] = max_user
+      }
+    }
+    users
   } else {
     []
   }
