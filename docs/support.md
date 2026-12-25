@@ -14,6 +14,7 @@ version `0.23.0`.
 | Wasmoon 0.24.0 | Separate `wasmoon_compiler` and `objdump` modules | 14 | 9 | `direct-vcode-88` |
 | Wasmoon 0.25.0 | [Nova and tiered execution](nova.md) available alongside the optimizing JIT | 15 | 10 | `direct-vcode-92` |
 | Wasmoon 0.26.0 | [Tiered execution by default](cli.md), with `--engine eager` replacing `--engine jit` | 16 | 10 | `direct-vcode-95` |
+| Wasmoon 0.27.0 | [Tiered WAST tests](cli.md) and `--formbt` support for tiered execution | 16 | 10 | `direct-vcode-100` |
 
 The [format](../modules/wasmoon_compiler/artifact/types.mbt) determines
 the [cache namespace](../modules/wasmoon_jit/artifact_cache.mbt).
@@ -21,16 +22,32 @@ The [ABI and code generator](../modules/wasmoon_compiler/artifact_producer.mbt)
 also changed. Recompile from original Wasm across this boundary. Never edit
 the manifest to force reuse. Follow the [native code trust contract](../modules/wasmoon_jit/README.mbt.md#persisted-artifacts).
 
+### Upgrading from 0.26.0
+
+- `wasmoon test` now defaults to `tiered`. Pass `--engine eager` to keep the
+  previous behavior. For Core `run` and `test`, replace `--no-jit` with
+  `--engine interp`.
+- The WAST batch runner now tests all four engines. To keep the previous
+  selection, pass `--engine interp --engine eager`.
+- Update imports from `Milky2018/wasm_core/wat/parser` to `Milky2018/wasm_core/wat`
+  and from `Milky2018/wasmoon_jit/artifact` to `Milky2018/wasmoon_compiler/artifact`.
+  The runtime capability helpers, including `runtime_capabilities()` and
+  `runtime_version()`, have been removed.
+- The code generator revision changed. Expect a cold cache on the first run
+  even though the artifact format and JIT ABI are unchanged.
+
+### Verifying an installation
+
 For main, clone the entire [workspace](../moon.work) and run `./install.sh`
 from its root. Installing a single package by Git URL can require workspace
-dependencies that have yet to reach the registry. Once 0.26.0 is published,
-run these commands outside the checkout in a fresh directory on a native host.
+dependencies that have yet to reach the registry. To verify the published
+packages, run these commands outside the checkout on a native host.
 
 ```sh
-moon view Milky2018/wasmoon@0.26.0
-moon view Milky2018/wasmoon_jit@0.26.0
-moon install Milky2018/wasmoon/cmd/wasmoon@0.26.0 --bin .
-moon install Milky2018/wasmoon/cmd/wasmoon-tools@0.26.0 --bin .
+moon view Milky2018/wasmoon@0.27.0
+moon view Milky2018/wasmoon_jit@0.27.0
+moon install Milky2018/wasmoon/cmd/wasmoon@0.27.0 --bin .
+moon install Milky2018/wasmoon/cmd/wasmoon-tools@0.27.0 --bin .
 echo '(module (func (export "add") (param i32 i32) (result i32) local.get 0 local.get 1 i32.add))' > add.wat
 ./wasmoon-tools validate add.wat
 ./wasmoon run add.wat --invoke add --arg 5 --arg 3

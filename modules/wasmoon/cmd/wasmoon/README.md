@@ -16,12 +16,12 @@ mooncram test cmd/wasmoon --target native
 ```mooncram Milky2018/wasmoon
 $ moonx Milky2018/wasmoon/cmd/wasmoon --version
 @STDOUT
-0.26.0
+0.27.0
 @STDERR (empty)
 
 $ moonx Milky2018/wasmoon/cmd/wasmoon -V
 @STDOUT
-0.26.0
+0.27.0
 @STDERR (empty)
 
 $ moonx Milky2018/wasmoon/cmd/wasmoon help run
