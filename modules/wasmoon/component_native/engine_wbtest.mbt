@@ -230,3 +230,74 @@ test "admitted continuations resume after a trap while new host calls are reject
     )
   }
 }
+
+///|
+test "component native sessions support Interp, Nova, Tiered OSR, and Eager across sync and yielding calls" {
+  let source =
+    #|(component
+    #|  (core func $yield (canon thread.yield))
+    #|  (core func $ret (canon task.return))
+    #|  (core module $M
+    #|    (import "" "yield" (func $yield (result i32)))
+    #|    (import "" "ret" (func $ret))
+    #|    (global $yielded (mut i32) (i32.const 0))
+    #|    (func (export "sum") (param i32) (result i32)
+    #|      (local $acc i32)
+    #|      (loop $step
+    #|        (if (i32.gt_s (local.get 0) (i32.const 0))
+    #|          (then
+    #|            (local.set $acc (i32.add (local.get $acc) (local.get 0)))
+    #|            (local.set 0 (i32.sub (local.get 0) (i32.const 1)))
+    #|            (br $step))))
+    #|      (i32.add (local.get $acc) (global.get $yielded)))
+    #|    (func (export "yield_once")
+    #|      (drop (call $yield))
+    #|      (global.set $yielded (i32.const 10))
+    #|      (call $ret)))
+    #|  (core instance $m (instantiate $M (with "" (instance
+    #|    (export "yield" (func $yield))
+    #|    (export "ret" (func $ret))))))
+    #|  (func (export "sum") (param "n" u32) (result u32) (canon lift (core func $m "sum")))
+    #|  (func (export "yield-once") async (canon lift (core func $m "yield_once") async)))
+  let validated = @component_validator.validate_component_for_instantiation_with_config(
+    @component.parse_component(@component_text.parse_component_wat(source)),
+    ComponentValidationConfig(false),
+  )
+  for core_engine in [@core_jit.Interp, Nova, Tiered, Eager] {
+    let events : Array[NativeComponentExecutionEvent] = []
+    let (session, contexts) = if core_engine.is_native() {
+      native_component_session_with_contexts(
+        event => events.push(event),
+        engine=core_engine,
+        tier_budget=@core_jit.TEST_TIERED_BUDGET,
+      )
+    } else {
+      (open_native_component_session(engine=Interp), Map([]))
+    }
+    let linker = @runtime_impl.ComponentLinker::with_core_execution_engine(
+      session,
+    )
+    defer linker.close()
+    let instance = linker.instantiate("tiered-component", validated)
+    debug_inspect(
+      instance.call_exported_func("sum", [U32(10)]),
+      content="[U32(55)]",
+    )
+    let invocation = instance.start_exported_func("yield-once", [])
+    debug_inspect(invocation.poll(), content="InvocationPending")
+    debug_inspect(invocation.wait(), content="[]")
+    debug_inspect(
+      instance.call_exported_func("sum", [U32(10)]),
+      content="[U32(65)]",
+    )
+    if core_engine.is_native() {
+      debug_inspect(events, content="[Resumable, Resumable, Resumable]")
+    }
+    if core_engine is Tiered {
+      inspect(contexts.length(), content="1")
+      for _, ctx in contexts {
+        inspect(ctx.core.jit_module.nova_osr_count() > 0, content="true")
+      }
+    }
+  }
+}

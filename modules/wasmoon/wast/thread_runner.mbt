@@ -236,10 +236,7 @@ fn start_thread_action(
           ),
         )
       }
-      let jit = match name {
-        Some(name) => ctx.jit_modules.get(name)
-        None => ctx.current_jit
-      }
+      let jit = ctx.jit_for_instance(instance)
       for export_ in instance.exports {
         if export_.name == function && export_.desc is Func(index) {
           let args = arguments.map(value => {
@@ -256,18 +253,18 @@ fn start_thread_action(
 }
 
 ///|
-fn start_thread_module(
+fn start_thread_validated_module(
   thread : WastThread,
-  module_ : @types.Module,
+  validated : @validator.ValidatedModule,
   name : String?,
   line : Int32,
   result : WastResult,
   show_success : Bool,
   trap~ : String? = None,
 ) -> Unit {
-  let prepared = prepare_wast_module(
+  let prepared = prepare_wast_module_or_raise(
     thread.ctx,
-    module_,
+    validated,
     name,
     cooperative=true,
   ) catch {
@@ -291,7 +288,7 @@ fn start_thread_module(
     Some(expected) => ModuleTrap(expected, line)
     None => Module(prepared, line)
   }
-  let outcome = match module_.start {
+  let outcome = match validated.start() {
     Some(index) =>
       start_thread_call(thread.ctx, prepared.instance, prepared.jit, index, [])
     None => Completed(Ok([]))
@@ -300,21 +297,66 @@ fn start_thread_module(
 }
 
 ///|
+fn start_thread_module(
+  thread : WastThread,
+  module_ : @types.Module,
+  name : String?,
+  line : Int32,
+  result : WastResult,
+  show_success : Bool,
+  trap~ : String? = None,
+) -> Unit {
+  let validated = thread.ctx.validate_module_for_wast(module_) catch {
+    error => {
+      let failure : WastRunnerError = RuntimeError(
+        "module validation failed: \{error}",
+      )
+      if trap is Some(expected) {
+        thread.finish(
+          ModuleTrap(expected, line),
+          Completed(Err(failure)),
+          result,
+          show_success,
+        )
+      } else {
+        result.record_failure(
+          "line \{line}: module instantiation failed: \{failure}",
+        )
+      }
+      return
+    }
+  }
+  start_thread_validated_module(
+    thread,
+    validated,
+    name,
+    line,
+    result,
+    show_success,
+    trap~,
+  )
+}
+
+///|
 fn shared_thread_context(
   parent : WastContext,
   shared : String?,
 ) -> WastContext raise WastRunnerError {
   let child = WastContext(
-    parent.use_jit,
+    engine=parent.engine,
+    formbt=parent.formbt,
+    tier_budget=parent.tier_budget,
     features=parent.features,
     nan_canonicalization=parent.store.nan_canonicalization,
-    jit_compiler=parent.jit_compiler,
     register_named_modules=parent.register_named_modules,
     wasmtime_validation=parent.wasmtime_validation,
+    stats=parent.stats,
+    on_module_bound=parent.on_module_bound,
   ) catch {
     error => raise RuntimeError(error.to_string())
   }
   errdefer child.close()
+  child.cooperative = parent.cooperative
   child.modules.inherit_definitions(parent.modules)
   if shared is Some(name) {
     guard parent.modules.instance(Some(name)) is Some(original) else {
@@ -428,8 +470,10 @@ fn WastThread::step(
     ModuleInstance(name, definition_name) => {
       let definition = self.ctx.modules.definition(definition_name)
       match definition {
-        Some(module_) =>
-          start_thread_module(self, module_, name, line, result, show_success)
+        Some(validated) =>
+          start_thread_validated_module(
+            self, validated, name, line, result, show_success,
+          )
         None =>
           result.record_failure("line \{line}: module definition not found")
       }
@@ -445,21 +489,11 @@ fn WastThread::step(
       }
       start_thread_module(self, module_, None, line, result, show_success)
     }
-    AssertModuleTrap(Inline(module_), expected) =>
-      start_thread_module(
-        self,
-        module_,
-        None,
-        line,
-        result,
-        show_success,
-        trap=Some(expected),
-      )
-    AssertModuleTrap(Binary(bytes), expected) => {
-      let module_ = @parser.parse_module(bytes) catch {
+    AssertModuleTrap(source, expected) => {
+      let module_ = @core_wast.parse_module_source(source) catch {
         error => {
           result.record_failure(
-            "line \{line}: binary parse failed before instantiation: \{error}",
+            "line \{line}: module parse failed before instantiation: \{error}",
           )
           return
         }
@@ -485,6 +519,7 @@ fn run_threaded_wast(
   result : WastResult,
   show_success : Bool,
 ) -> Unit {
+  ctx.cooperative = true
   let threads = [WastThread(ctx, script.commands)]
   defer {
     // First remove every parked invocation, then release any owning Store.

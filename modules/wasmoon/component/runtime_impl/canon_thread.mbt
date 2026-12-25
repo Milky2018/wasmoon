@@ -586,6 +586,9 @@ fn resolve_start_core_func(
     engine,
     debug_name: None,
     may_suspend: true,
+    // Explicit `thread.new-indirect` threads step re-entrantly inside the
+    // active parent task's hostcall (`dispatch_until_main_scheduled`), while
+    // the parent's native `JITContext` and suspension slots are still on stack.
     native_eligible: false,
   }
 }

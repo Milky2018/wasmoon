@@ -3,6 +3,8 @@
 struct PreparedHttpService {
   component : @component_validator.ValidatedComponent
   middleware : Array[@component_validator.ValidatedComponent]
+  engine : @core_jit.Engine
+  formbt : Bool
   prepared_code : @component_native.NativeComponentCode?
 }
 
@@ -24,9 +26,15 @@ pub fn PreparedHttpService::new(
   component : @component_validator.ValidatedComponent,
   middleware~ : Array[@component_validator.ValidatedComponent] = [],
   use_jit~ : Bool = true,
+  engine? : @core_jit.Engine,
   formbt~ : Bool = false,
 ) -> PreparedHttpService raise {
-  let prepared_code = if use_jit {
+  let effective_engine = @core_jit.resolve_engine(
+    use_jit~,
+    engine?,
+    default_native=Eager,
+  )
+  let prepared_code = if effective_engine is Eager {
     Some(
       @component_native.prepare_native_component_code(
         [component, ..middleware],
@@ -36,7 +44,7 @@ pub fn PreparedHttpService::new(
   } else {
     None
   }
-  { component, middleware, prepared_code, }
+  { component, middleware, engine: effective_engine, formbt, prepared_code, }
 }
 
 ///|
@@ -50,6 +58,13 @@ pub async fn PreparedHttpService::serve_connection(
   let linker = if self.prepared_code is Some(code) {
     @runtime_impl.ComponentLinker::with_core_execution_engine(
       code.open_session(),
+    )
+  } else if self.engine.is_native() {
+    @runtime_impl.ComponentLinker::with_core_execution_engine(
+      @component_native.open_native_component_session(
+        engine=self.engine,
+        formbt=self.formbt,
+      ),
     )
   } else {
     ComponentLinker()
@@ -81,11 +96,20 @@ pub async fn run_http_command_component(
   ctx : @wasi_component.WasiComponentCtx,
   network~ : String = "deny",
   use_jit~ : Bool = true,
+  engine? : @core_jit.Engine,
   formbt~ : Bool = false,
 ) -> Int32 {
-  let linker = if use_jit {
+  let effective_engine = @core_jit.resolve_engine(
+    use_jit~,
+    engine?,
+    default_native=Tiered,
+  )
+  let linker = if effective_engine.is_native() {
     @runtime_impl.ComponentLinker::with_core_execution_engine(
-      @component_native.open_native_component_session(formbt~),
+      @component_native.open_native_component_session(
+        engine=effective_engine,
+        formbt~,
+      ),
     )
   } else {
     ComponentLinker()

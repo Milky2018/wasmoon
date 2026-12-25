@@ -132,7 +132,7 @@ fn AddressRangeTable::new() -> AddressRangeTable {
 
 ///|
 fn AddressRangeTable::clear(self : AddressRangeTable) -> Unit {
-  self.entries.clear()
+  self.entries = []
   self.sorted = true
 }
 
@@ -785,6 +785,9 @@ fn JITModule::release_code(self : JITModule) -> Unit {
   self.nova = None
   self.callable_mask = None
   self.resource_budget = None
+  self.debug_db = None
+  self.last_trap_report = None
+  self.store_functions = []
   self.func_store.clear()
   self.address_ranges.clear()
   self.cached_code_ranges = None

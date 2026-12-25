@@ -16,9 +16,10 @@ For [registry installation](../modules/wasmoon/README.mbt.md#installation) check
 
 Use `-W` for WebAssembly proposals, `-S` for Preview 1 host settings and
 `-D` for diagnostics. Ask the subcommand for its supported keys.
-Use `--formbt` to tune the JIT for MoonBit-generated Wasm. On `run` and `test`,
-this option works with `--engine tiered` and `--engine eager`, and conflicts
-with `--engine interp` and `--engine nova` (exit code 2).
+Use `--formbt` to tune the JIT for MoonBit-generated Wasm. On execution commands
+(`run`, `test`, `component`, `component-test` and `serve`), this option works
+with `--engine tiered` and `--engine eager`, and conflicts with `--engine interp`
+(`--no-jit`) and `--engine nova` (exit code 2).
 
 ```sh
 ./wasmoon run -W help
@@ -67,7 +68,7 @@ Options:
 Execute a WAST (WebAssembly Script Test) file. WAST files contain test assertions for WebAssembly modules.
 
 Options:
-- `--engine` selects `eager` (default), `tiered`, `nova` or `interp`.
+- `--engine` selects `tiered` (default), `eager`, `nova` or `interp`.
   Tiered WAST tests use a budget of one to exercise OSR on the first backedge.
 
 Example:
@@ -85,11 +86,12 @@ The command must export the pinned `wasi:cli/run` interface from either
 Preview 2 `0.2.11` or Preview 3 `0.3.0`. Components are
 validated before instantiation.
 
-Core functions use JIT compilation by default when their component call graph
-can enter native code safely. Use `--no-jit` to force interpreter execution:
+Core functions default to `--engine tiered` (also accepting `eager`, `nova` or
+`interp`) when their component call graph can enter native code safely. Use
+`--engine interp` (or `--no-jit`) to force interpreter execution:
 
 ```bash
-./wasmoon component command.component.wasm --run --no-jit
+./wasmoon component command.component.wasm --run --engine interp
 ```
 
 For HTTP commands, `--run --http -D logging` writes client completion and
@@ -144,8 +146,9 @@ used by external HTTP service tests. The listening address is reported on stderr
 
 The exported JSON contains the component inputs and commands in script order. It can be moved or replayed without the WAST source or companion files. Omit `-o` to write it to stdout.
 
-The component test harness enables JIT execution by default. Pass
-`--no-jit` to run the same script through the interpreter.
+The component test harness defaults to `--engine tiered` (also accepting
+`eager`, `nova` or `interp`). Pass `--engine interp` (or `--no-jit`) to run the
+same script through the interpreter.
 
 ### Explore Compilation
 

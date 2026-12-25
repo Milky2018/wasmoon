@@ -14,12 +14,10 @@ test "WAST invalid and unlinkable assertions reject failures from the wrong phas
     ),
   ]
   for source in sources {
-    let result = @wast.run_wast_commands(
-      @wast.parse(source),
-      use_jit=false,
-      show_success=false,
-    )
-    debug_inspect((result.passed, result.failed), content="(0, 1)")
+    for engine in [@core_jit.Interp, Tiered, Eager] {
+      let result = @wast.run_wast_commands(@wast.parse(source), engine~)
+      debug_inspect((result.passed, result.failed), content="(0, 1)")
+    }
   }
 }
 
@@ -32,18 +30,8 @@ test "WAST quoted module text executes with its original module boundary" {
     #|(module quote "(@annotation) (func (export \"run\") (result i32) i32.const 7) ;; trailing comment")
     #|(assert_return (invoke "run") (i32.const 7))
   for source in [body, implicit_body, "(module)(thread $child " + body + ")"] {
-    for use_jit in [false, true] {
-      let compiler = @core_jit.JITCompiler(fn(mod_, instance, store) {
-        Ok(prepare_async_jit_context(mod_, instance, store, cooperative=true)) catch {
-          error => Err("\{error}")
-        }
-      })
-      let result = @wast.run_wast_commands(
-        @wast.parse(source),
-        use_jit~,
-        show_success=false,
-        jit_compiler=Some(compiler),
-      )
+    for engine in [@core_jit.Interp, Tiered, Eager] {
+      let result = @wast.run_wast_commands(@wast.parse(source), engine~)
       debug_inspect((result.passed, result.failed), content="(1, 0)")
     }
   }
@@ -55,12 +43,10 @@ test "WAST unlinkable assertions retain pinned start-trap behavior" {
     #|(assert_invalid (module quote "(module (func (result i32)))") "type mismatch")
     #|(assert_unlinkable (module (func (import "missing" "f"))) "unknown import")
     #|(assert_unlinkable (module (func $start unreachable) (start $start)) "unreachable")
-  let result = @wast.run_wast_commands(
-    @wast.parse(source),
-    use_jit=false,
-    show_success=false,
-  )
-  debug_inspect((result.passed, result.failed), content="(3, 0)")
+  for engine in [@core_jit.Interp, Tiered, Eager] {
+    let result = @wast.run_wast_commands(@wast.parse(source), engine~)
+    debug_inspect((result.passed, result.failed), content="(3, 0)")
+  }
 }
 
 ///|
@@ -68,12 +54,8 @@ test "quoted start traps are parsed and checked against the expected category" {
   let source =
     #|(assert_trap (module quote "(module (func $s unreachable) (start $s))") "unreachable")
     #|(assert_trap (module quote "(module (func $s unreachable) (start $s))") "integer divide by zero")
-  for use_jit in [false, true] {
-    let result = @wast.run_wast_commands(
-      @wast.parse(source),
-      use_jit~,
-      show_success=false,
-    )
+  for engine in [@core_jit.Interp, Tiered, Eager] {
+    let result = @wast.run_wast_commands(@wast.parse(source), engine~)
     debug_inspect((result.passed, result.failed), content="(1, 1)")
   }
 }
@@ -86,12 +68,8 @@ test "assert_invalid requires successful decoding and a validation rejection" {
     #|(assert_invalid (module (func i32.const 0e)) "malformed inline number")
     #|(assert_invalid (module (memory 1 1 shared)) "valid despite host restrictions")
     #|(assert_invalid (module (func (result i32))) "type mismatch")
-  for use_jit in [false, true] {
-    let result = @wast.run_wast_commands(
-      @wast.parse(source),
-      use_jit~,
-      show_success=false,
-    )
+  for engine in [@core_jit.Interp, Tiered, Eager] {
+    let result = @wast.run_wast_commands(@wast.parse(source), engine~)
     assert_eq(result.passed, 1)
     assert_eq(result.failed, 4)
   }
@@ -157,18 +135,8 @@ test "WAST resource imports compare types in their defining modules" {
     #|  (import "rec-group" "t" (tag (type $tag)))
     #|  (func (export "probe") (result i32) i32.const 8))
     #|(assert_return (invoke "probe") (i32.const 8))
-  let compiler = @core_jit.JITCompiler(fn(mod_, instance, store) {
-    Ok(prepare_async_jit_context(mod_, instance, store)) catch {
-      error => Err("\{error}")
-    }
-  })
-  for use_jit in [false, true] {
-    let result = @wast.run_wast_commands(
-      @wast.parse(source),
-      use_jit~,
-      show_success=false,
-      jit_compiler=Some(compiler),
-    )
+  for engine in [@core_jit.Interp, Tiered, Eager] {
+    let result = @wast.run_wast_commands(@wast.parse(source), engine~)
     inspect(result.failures.join("\n"), content="")
     inspect(result.passed, content="7")
     inspect(result.failed, content="0")

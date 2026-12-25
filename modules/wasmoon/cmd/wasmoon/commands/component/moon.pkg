@@ -2,6 +2,7 @@ import {
   "Milky2018/wasm_core/validator" @core_validator,
   "moonbitlang/core/json",
   "Milky2018/wasmoon/cmd/wasmoon/commands/options",
+  "Milky2018/wasmoon/jit/execution" @core_jit,
   "Milky2018/wasmoon/wasi_http",
   "moonbitlang/core/async/socket",
   "Milky2018/wasm_component" @component_types,

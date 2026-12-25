@@ -100,7 +100,7 @@ async fn main {
       FlagArg("no-qemu", long="no-qemu-relax"),
     ],
     options=[
-      OptionArg("engine", long="engine"),
+      OptionArg("engine", long="engine", action=Append),
       OptionArg("dir", long="dir", default_values=[
         "tests/upstream/core-spec",
       ]),
@@ -155,7 +155,9 @@ async fn main {
   let dump = args.flags.get("dump") == Some(true)
   let mut failed = false
   let mut interp_passed = None
-  let modes = args.values.get("engine").unwrap_or(["interp", "eager"])
+  let modes = args.values
+    .get("engine")
+    .unwrap_or(["interp", "nova", "tiered", "eager"])
   for mode in modes {
     guard ["interp", "nova", "eager", "tiered"].contains(mode) else {
       fail("unknown engine " + mode)

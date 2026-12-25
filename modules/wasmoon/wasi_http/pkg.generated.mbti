@@ -6,6 +6,7 @@ import {
   "Milky2018/wasm_component/validator",
   "Milky2018/wasmoon/component/runtime_impl",
   "Milky2018/wasmoon/component/runtime_impl/core",
+  "Milky2018/wasmoon/jit/execution",
   "Milky2018/wasmoon/wasi_component",
   "moonbitlang/core/async",
   "moonbitlang/core/async/cond_var",
@@ -17,7 +18,7 @@ import {
 }
 
 // Values
-pub async fn run_http_command_component(@validator.ValidatedComponent, @wasi_component.WasiComponentCtx, network? : String, use_jit? : Bool, formbt? : Bool) -> Int32
+pub async fn run_http_command_component(@validator.ValidatedComponent, @wasi_component.WasiComponentCtx, network? : String, use_jit? : Bool, engine? : @execution.Engine, formbt? : Bool) -> Int32
 
 // Errors
 
@@ -77,7 +78,7 @@ type HttpInvocation
 type HttpResource
 
 type PreparedHttpService
-pub fn PreparedHttpService::new(@validator.ValidatedComponent, middleware? : Array[@validator.ValidatedComponent], use_jit? : Bool, formbt? : Bool) -> Self raise
+pub fn PreparedHttpService::new(@validator.ValidatedComponent, middleware? : Array[@validator.ValidatedComponent], use_jit? : Bool, engine? : @execution.Engine, formbt? : Bool) -> Self raise
 pub async fn PreparedHttpService::serve_connection(Self, @socket.Tcp, @wasi_component.WasiComponentCtx, network? : String) -> Unit
 
 // Type aliases

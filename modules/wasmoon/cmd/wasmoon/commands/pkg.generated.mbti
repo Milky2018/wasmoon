@@ -3,6 +3,7 @@ package "Milky2018/wasmoon/cmd/wasmoon/commands"
 
 import {
   "Milky2018/wasm_core/validator",
+  "Milky2018/wasmoon/jit/execution",
 }
 
 // Values
@@ -12,20 +13,13 @@ pub async fn run_explore(String, Int32?, Array[String], html_output~ : Bool, deb
 
 pub fn run_settings() -> Int32
 
-pub async fn run_testsuite(String, engine~ : Engine, show_success~ : Bool, features? : @validator.WasmFeatures, nan_canonicalization? : Bool, wasmtime_validation? : Bool, formbt? : Bool) -> Int32
+pub async fn run_testsuite(String, engine~ : @execution.Engine, show_success~ : Bool, features? : @validator.WasmFeatures, nan_canonicalization? : Bool, wasmtime_validation? : Bool, formbt? : Bool) -> Int32
 
 pub async fn run_with_options(String, RunOptions) -> Int32
 
 // Errors
 
 // Types and methods
-pub(all) enum Engine {
-  Interp
-  Eager
-  Nova
-  Tiered
-}
-
 pub(all) struct RunOptions {
   invoke : String?
   func_args : Array[String]
@@ -37,7 +31,7 @@ pub(all) struct RunOptions {
   wasi_options : Array[String]
   debug : Bool
   dump_on_trap : Bool
-  engine : Engine
+  engine : @execution.Engine
   enable_dwarf : Bool
   explore_output : String?
   features : @validator.WasmFeatures
@@ -46,5 +40,6 @@ pub(all) struct RunOptions {
 }
 
 // Type aliases
+pub using @execution {type Engine}
 
 // Traits

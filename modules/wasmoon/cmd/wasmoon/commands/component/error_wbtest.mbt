@@ -175,7 +175,7 @@ async test "component command reads the Preview 3 monotonic clock through JIT" {
     "deny",
     true,
     Text,
-    true,
+    Tiered,
     Some(fn(event) { evidence.record(event) }),
   )
   debug_inspect(
@@ -203,7 +203,7 @@ async test "component command repeatedly releases Preview 3 JIT executions" {
       "deny",
       true,
       Text,
-      true,
+      Tiered,
       Some(fn(event) { evidence.record(event) }),
     )
     if status != 0 {
@@ -233,7 +233,7 @@ async test "component command enumerates Preview 3 filesystem preopens through J
     "deny",
     true,
     Text,
-    true,
+    Tiered,
     Some(fn(event) { evidence.record(event) }),
   )
   debug_inspect(
@@ -258,7 +258,7 @@ async test "component command creates and drops a Preview 3 socket through JIT" 
     "deny",
     true,
     Text,
-    true,
+    Tiered,
     Some(fn(event) { evidence.record(event) }),
   )
   debug_inspect(
@@ -303,7 +303,7 @@ async test "component command passes inherited stdin to Preview 3 streams" {
     "deny",
     true,
     Text,
-    true,
+    Tiered,
     Some(fn(event) { evidence.record(event) }),
   )
   debug_inspect(

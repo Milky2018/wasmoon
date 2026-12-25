@@ -105,7 +105,7 @@ async fn main {
         code == 0
       }),
     )
-    for mode in ["tiered", "eager", "interp"] {
+    for mode in ["interp", "nova", "tiered", "eager"] {
       let args = ["run", "--engine", mode, file]
       let (pipe, writer) = @process.write_to_process()
       defer pipe.close()

@@ -273,6 +273,7 @@ async fn run_component_invoke_eval(
   export_path : String,
   args : Array[String],
   wit_names : Bool,
+  engine~ : @core_jit.Engine = Tiered,
   component_implements~ : Bool = true,
   features~ : @core_validator.WasmFeatures = WasmFeatures(),
   formbt~ : Bool = false,
@@ -287,7 +288,7 @@ async fn run_component_invoke_eval(
       }
   }
   let runtime = @component_runtime.ComponentRuntime(
-    engine=@component_runtime.native_component_engine(formbt~),
+    engine=component_execution_engine(engine~, formbt~, None),
     wit_names~,
     component_implements~,
     features~,
@@ -366,6 +367,7 @@ pub async fn run_component_invoke_command(
   args : Array[String],
   wit_names : Bool,
   error_format : ComponentErrorFormat,
+  engine~ : @core_jit.Engine = Tiered,
   component_implements~ : Bool = true,
   features~ : @core_validator.WasmFeatures = WasmFeatures(),
   formbt~ : Bool = false,
@@ -375,6 +377,7 @@ pub async fn run_component_invoke_command(
     export_path,
     args,
     wit_names,
+    engine~,
     formbt~,
     component_implements~,
     features~,
@@ -513,7 +516,7 @@ async fn run_wasi_component_command_with_evidence(
   network : String,
   wit_names : Bool,
   error_format : ComponentErrorFormat,
-  use_jit : Bool,
+  engine : @core_jit.Engine,
   on_execution : ((@component_runtime.NativeComponentExecutionEvent) -> Unit)?,
   formbt~ : Bool = false,
   component_implements~ : Bool = true,
@@ -538,7 +541,7 @@ async fn run_wasi_component_command_with_evidence(
       )
   }
   let runtime = @component_runtime.ComponentRuntime(
-    engine=component_execution_engine(use_jit~, formbt~, on_execution),
+    engine=component_execution_engine(engine~, formbt~, on_execution),
     wit_names~,
     component_implements~,
     features~,
@@ -593,10 +596,16 @@ pub async fn run_wasi_component_command(
   wit_names : Bool,
   error_format : ComponentErrorFormat,
   use_jit~ : Bool = true,
+  engine? : @core_jit.Engine,
   component_implements~ : Bool = true,
   features~ : @core_validator.WasmFeatures = WasmFeatures(),
   formbt~ : Bool = false,
 ) -> Int32 {
+  let effective_engine = @core_jit.resolve_engine(
+    use_jit~,
+    engine?,
+    default_native=Tiered,
+  )
   run_wasi_component_command_with_evidence(
     file_path,
     args,
@@ -605,7 +614,7 @@ pub async fn run_wasi_component_command(
     network,
     wit_names,
     error_format,
-    use_jit,
+    effective_engine,
     None,
     formbt~,
     component_implements~,

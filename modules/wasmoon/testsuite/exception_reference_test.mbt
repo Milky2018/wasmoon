@@ -1,12 +1,5 @@
 ///|
 test "native exception references preserve GC payloads across calls and collection" {
-  let compiler = @core_jit.JITCompiler(fn(mod_, instance, store) {
-    Ok(prepare_async_jit_context(mod_, instance, store)) catch {
-      error => Err("\{error}")
-    }
-  })
-  let context = @wast.WastContext(true, jit_compiler=Some(compiler))
-  defer context.close()
   let source =
     #|(module
     #|  (type $s (struct (field i32)))
@@ -26,22 +19,28 @@ test "native exception references preserve GC payloads across calls and collecti
     #|        (try_table (catch $e $caught) (throw_ref (global.get $saved)))
     #|        unreachable))))
     #|(assert_return (invoke "save"))
-  let result = @wast.WastResult()
-  for (command, line) in @wast.parse(source).commands {
-    @wast.run_wast_command(context, command, line, result, false)
+  for engine in [@core_jit.Tiered, Eager] {
+    let context = @wast.WastContext(engine~)
+    defer context.close()
+    let result = @wast.WastResult()
+    for (command, line) in @wast.parse(source).commands {
+      @wast.run_wast_command(context, command, line, result, false)
+    }
+    assert_eq(result.failed, 0, msg=result.failures.join("\n"))
+    guard context.store.native_heap() is Some(_) else {
+      fail("missing native heap")
+    }
+    inspect(context.store.collect_garbage(), content="1")
+    for
+      entry in @wast.parse(
+        "(assert_return (invoke \"restore\") (i32.const 42))",
+      ).commands {
+      let (command, line) = entry
+      @wast.run_wast_command(context, command, line, result, false)
+    }
+    assert_eq(result.failed, 0, msg=result.failures.join("\n"))
+    inspect(result.passed, content="2")
   }
-  assert_eq(result.failed, 0, msg=result.failures.join("\n"))
-  guard context.store.native_heap() is Some(_) else {
-    fail("missing native heap")
-  }
-  inspect(context.store.collect_garbage(), content="1")
-  for
-    entry in @wast.parse("(assert_return (invoke \"restore\") (i32.const 42))").commands {
-    let (command, line) = entry
-    @wast.run_wast_command(context, command, line, result, false)
-  }
-  assert_eq(result.failed, 0, msg=result.failures.join("\n"))
-  inspect(result.passed, content="2")
 }
 
 ///|

@@ -304,7 +304,7 @@ test "component preparation applies the range-check profile" {
       fail("expected one core module")
     }
     assert_eq(
-      artifact.artifact().functions[1].sources.any(s => {
+      artifact.loaded.artifact().functions[1].sources.any(s => {
         s.source.inline_origin is Some(_)
       }),
       formbt,
@@ -337,7 +337,7 @@ test "inlined component stores retain the original core instruction offsets" {
   assert_eq(prepared.artifacts.length(), 2)
   for _, artifact in prepared.artifacts {
     assert_true(
-      artifact.artifact().functions[1].sources.any(s => {
+      artifact.loaded.artifact().functions[1].sources.any(s => {
         s.source.inline_origin is Some(_)
       }),
     )

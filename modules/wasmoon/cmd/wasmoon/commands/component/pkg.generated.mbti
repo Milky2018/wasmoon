@@ -3,19 +3,20 @@ package "Milky2018/wasmoon/cmd/wasmoon/commands/component"
 
 import {
   "Milky2018/wasm_core/validator",
+  "Milky2018/wasmoon/jit/execution",
   "moonbitlang/core/debug",
 }
 
 // Values
 pub async fn run_component_command(String, dump~ : Bool, validate~ : Bool, wit_names~ : Bool, ComponentErrorFormat, component_implements? : Bool, features? : @validator.WasmFeatures) -> Int32
 
-pub async fn run_component_invoke_command(String, String, Array[String], Bool, ComponentErrorFormat, component_implements? : Bool, features? : @validator.WasmFeatures, formbt? : Bool) -> Int32
+pub async fn run_component_invoke_command(String, String, Array[String], Bool, ComponentErrorFormat, engine? : @execution.Engine, component_implements? : Bool, features? : @validator.WasmFeatures, formbt? : Bool) -> Int32
 
-pub async fn run_http_component_command(String, Array[String], Array[String], Array[String], String, Bool, formbt? : Bool, ComponentErrorFormat, wit_names~ : Bool, component_implements~ : Bool, features? : @validator.WasmFeatures) -> Int32
+pub async fn run_http_component_command(String, Array[String], Array[String], Array[String], String, @execution.Engine, formbt? : Bool, ComponentErrorFormat, wit_names~ : Bool, component_implements~ : Bool, features? : @validator.WasmFeatures) -> Int32
 
-pub async fn run_wasi_component_command(String, Array[String], Array[String], Array[String], String, Bool, ComponentErrorFormat, use_jit? : Bool, component_implements? : Bool, features? : @validator.WasmFeatures, formbt? : Bool) -> Int32
+pub async fn run_wasi_component_command(String, Array[String], Array[String], Array[String], String, Bool, ComponentErrorFormat, use_jit? : Bool, engine? : @execution.Engine, component_implements? : Bool, features? : @validator.WasmFeatures, formbt? : Bool) -> Int32
 
-pub async fn serve_http(String, Array[String], String, String, Bool, formbt? : Bool, envs? : Array[String], features? : @validator.WasmFeatures, component_implements? : Bool) -> Int32
+pub async fn serve_http(String, Array[String], String, String, @execution.Engine, formbt? : Bool, envs? : Array[String], features? : @validator.WasmFeatures, component_implements? : Bool) -> Int32
 
 // Errors
 

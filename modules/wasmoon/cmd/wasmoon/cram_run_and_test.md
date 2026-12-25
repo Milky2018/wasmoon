@@ -9,6 +9,17 @@ Passing scripts exit with `0`; failed assertions and parse/validation errors exi
 ```mooncram Milky2018/wasmoon
 $ moonx Milky2018/wasmoon/cmd/wasmoon test testdata/passing.wast
 Running WAST script: testdata/passing.wast
+Engine: tiered
+==================================================
+
+Results:
+  Passed:  1
+  Failed:  0
+  Skipped: 0
+==================================================
+
+$ moonx Milky2018/wasmoon/cmd/wasmoon test testdata/passing.wast --engine eager
+Running WAST script: testdata/passing.wast
 Engine: eager
 ==================================================
 
@@ -31,7 +42,7 @@ Results:
 
 $ moonx Milky2018/wasmoon/cmd/wasmoon test testdata/failing.wast
 Running WAST script: testdata/failing.wast
-Engine: eager
+Engine: tiered
 ==================================================
 
 Results:

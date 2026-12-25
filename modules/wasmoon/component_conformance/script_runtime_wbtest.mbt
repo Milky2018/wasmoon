@@ -1,6 +1,6 @@
 ///|
 async test "component script releases only unreachable instance Stores" {
-  let runtime = ComponentScriptRuntime(false)
+  let runtime = ComponentScriptRuntime(Interp)
   defer runtime.close()
   let component = @component_types.parse_component(
     @fs.read_binary("testsuite/fixtures/minimal.component.wasm"),

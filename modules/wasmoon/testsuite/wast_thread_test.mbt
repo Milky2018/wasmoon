@@ -5,11 +5,7 @@ test "WAST nested implicit joins include child assertions" {
     #| (thread $inner
     #|  (module (func (export "run") (result i32) i32.const 42))
     #|  (assert_return (invoke "run") (i32.const 42))))
-  let result = @wast.run_wast_commands(
-    @wast.parse(source),
-    use_jit=false,
-    show_success=false,
-  )
+  let result = @wast.run_wast_commands(@wast.parse(source), engine=Interp)
   debug_inspect(
     (result.passed, result.failed, result.skipped),
     content="(1, 0, 0)",
@@ -23,11 +19,7 @@ test "WAST thread assertion failures propagate through joins" {
     #| (module (func (export "run") (result i32) i32.const 1))
     #| (assert_return (invoke "run") (i32.const 2)))
     #|(wait $child)
-  let result = @wast.run_wast_commands(
-    @wast.parse(source),
-    use_jit=false,
-    show_success=false,
-  )
+  let result = @wast.run_wast_commands(@wast.parse(source), engine=Interp)
   debug_inspect(
     (result.passed, result.failed, result.skipped),
     content="(0, 1, 0)",
@@ -38,11 +30,7 @@ test "WAST thread assertion failures propagate through joins" {
 ///|
 test "WAST thread joins reject unknown and already joined names" {
   for source in ["(wait $unknown)", "(thread $child)(wait $child)(wait $child)"] {
-    let result = @wast.run_wast_commands(
-      @wast.parse(source),
-      use_jit=false,
-      show_success=false,
-    )
+    let result = @wast.run_wast_commands(@wast.parse(source), engine=Interp)
     debug_inspect(
       (result.passed, result.failed, result.skipped),
       content="(0, 1, 0)",
@@ -58,11 +46,7 @@ test "WAST shared contexts reject ordinary memory imports" {
     #|(thread $child (shared (module $M))
     #| (module (memory (import "M" "memory") 1)))
     #|(wait $child)
-  let result = @wast.run_wast_commands(
-    @wast.parse(source),
-    use_jit=false,
-    show_success=false,
-  )
+  let result = @wast.run_wast_commands(@wast.parse(source), engine=Interp)
   debug_inspect(
     (result.passed, result.failed, result.skipped),
     content="(0, 1, 0)",
@@ -83,18 +67,8 @@ test "WAST starts dispatch imported host and guest functions to their owners" {
     #|(register "owner" $owner)
     #|(module (func $start (import "owner" "start")) (start $start))
     #|(assert_return (invoke $owner "count") (i32.const 1))
-  for use_jit in [false, true] {
-    let compiler = @core_jit.JITCompiler(fn(mod_, instance, store) {
-      Ok(prepare_async_jit_context(mod_, instance, store, cooperative=true)) catch {
-        error => Err("\{error}")
-      }
-    })
-    let result = @wast.run_wast_commands(
-      @wast.parse(source),
-      use_jit~,
-      show_success=false,
-      jit_compiler=Some(compiler),
-    )
+  for engine in [@core_jit.Interp, Tiered, Eager] {
+    let result = @wast.run_wast_commands(@wast.parse(source), engine~)
     debug_inspect(
       (result.passed, result.failed, result.skipped),
       content="(1, 0, 0)",

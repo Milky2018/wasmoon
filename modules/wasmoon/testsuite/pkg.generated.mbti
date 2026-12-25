@@ -18,7 +18,9 @@ pub fn run_interp_only(String, String, Array[@types.Value]) -> Result[Array[@typ
 // Types and methods
 #derive(@debug.Debug)
 pub(all) enum CompareMode {
+  All
   Jit
+  Tiered
   Nova
   Osr
 }

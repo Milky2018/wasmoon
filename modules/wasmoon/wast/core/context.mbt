@@ -63,16 +63,20 @@ impl WastEngine for CoreWastContext with fn closed(self) {
 
 ///|
 impl WastEngine for CoreWastContext with fn validate(self, module_) {
-  @validator.validate_module(module_, features=self.features)
-  @executor.validate_continuation_gc_storage(module_)
-}
-
-///|
-impl WastEngine for CoreWastContext with fn instantiate(self, module_, name) {
   let validated = @validator.ValidatedModule::new(
     module_,
     features=self.features,
   )
+  @executor.validate_continuation_gc_storage(module_)
+  validated
+}
+
+///|
+impl WastEngine for CoreWastContext with fn instantiate_validated(
+  self,
+  validated,
+  name,
+) {
   let instance = @executor.instantiate_validated_module_with_imports(
     self.store,
     validated,
@@ -124,13 +128,11 @@ pub fn run_wast_command(
 ///|
 impl WastEngine for CoreWastContext with fn source_traps(ctx, source, expected) {
   let module_ = parse_module_source(source) catch { _ => return false }
-  WastEngine::validate(ctx, module_) catch {
-    _ => return false
-  }
+  let validated = WastEngine::validate(ctx, module_) catch { _ => return false }
   try {
-    @executor.instantiate_module_with_imports(
+    @executor.instantiate_validated_module_with_imports(
       ctx.store,
-      module_,
+      validated,
       ctx.build_imports(),
     )
     |> ignore
@@ -138,10 +140,20 @@ impl WastEngine for CoreWastContext with fn source_traps(ctx, source, expected) 
   } catch {
     error =>
       match classify_runtime_failure(error) {
-        GuestTrap(message) => wast_trap_message_matches(message, expected)
+        GuestTrap(message) | GuestExhaustion(message) =>
+          wast_trap_message_matches(message, expected)
         _ => false
       }
   }
+}
+
+///|
+impl WastEngine for CoreWastContext with fn source_links(
+  ctx,
+  source,
+  track_unsupported,
+) {
+  try_instantiate_source(ctx, source, track_unsupported)
 }
 
 ///|

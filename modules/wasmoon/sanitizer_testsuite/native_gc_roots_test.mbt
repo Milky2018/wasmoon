@@ -5,39 +5,19 @@ fn build_gc_root_context(
   store : @runtime.Store,
   enable_cancellation~ : Bool = false,
 ) -> @core_jit.JITModuleContext raise {
-  let (artifact, debug_db) = @wasmoon_jit.compile_module_to_jit(
+  let validated = @validator.ValidatedModule::new_with_context(
     mod_,
-    debug=false,
-    dump_on_trap=false,
-    nan_canonicalization=store.nan_canonicalization,
-    enable_cancellation~,
     features=WasmFeatures(stack_switching=true),
   )
-  let loaded = @wasmoon_jit.verify_compiled_jit_artifact(artifact)
-  let jit_module = @jit.JITModule::load_with_import_resolver(
-    loaded,
-    @core_jit.build_func_signatures(mod_),
-    @core_jit.jit_import_resolver(instance, store),
-    function_names=@wasmoon_jit.build_jit_function_names(mod_),
-    debug_db~,
-    resource_budget=store.resource_budget,
+  let context = @core_jit.bind_eager(
+    store,
+    validated,
+    instance,
+    enable_cancellation~,
+    compute_mask=false,
   )
-  assert_true(jit_module.set_cooperative_scheduling(false))
-  @core_jit.register_instance_funcrefs_for_jit(jit_module, instance, store)
-  jit_module.configure_native_fiber_stack_size(1048576L) |> ignore
-  @core_jit.init_jit_memories_from_store(instance, store, jit_module) |> ignore
-  @core_jit.init_jit_globals_from_store(instance, store, jit_module) |> ignore
-  @core_jit.bind_instance_tables(instance, store, jit_module)
-  @core_jit.init_bulk_segments(mod_, jit_module, instance, store)
-  JITModuleContext(
-    jit_module,
-    instance.global_addrs[:].to_owned(),
-    instance.table_addrs[:].to_owned(),
-    instance.func_addrs[:].to_owned(),
-    instance.func_type_indices[:].to_owned(),
-    instance.canonical_type_indices[:].to_owned(),
-    mod_.types.copy(),
-  )
+  assert_true(context.jit_module.set_cooperative_scheduling(false))
+  context
 }
 
 ///|

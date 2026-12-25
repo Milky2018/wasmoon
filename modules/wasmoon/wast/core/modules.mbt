@@ -4,8 +4,8 @@ struct WastModules {
   mut current : @runtime.ModuleInstance?
   named : Map[String, @runtime.ModuleInstance]
   registered : Map[String, @runtime.ModuleInstance]
-  definitions : Map[String, @types.Module]
-  mut latest_definition : @types.Module?
+  definitions : Map[String, @validator.ValidatedModule]
+  mut latest_definition : @validator.ValidatedModule?
 }
 
 ///|
@@ -45,7 +45,7 @@ pub fn WastModules::instance(
 pub fn WastModules::definition(
   self : WastModules,
   name : String?,
-) -> @types.Module? {
+) -> @validator.ValidatedModule? {
   match name {
     Some(name) => self.definitions.get(name)
     None => self.latest_definition
@@ -66,12 +66,12 @@ pub fn WastModules::inherit_definitions(
 ///|
 fn WastModules::record_definition(
   self : WastModules,
-  module_ : @types.Module,
+  validated : @validator.ValidatedModule,
   name : String?,
 ) -> Unit {
-  self.latest_definition = Some(module_)
+  self.latest_definition = Some(validated)
   if name is Some(name) {
-    self.definitions[name] = module_
+    self.definitions[name] = validated
   }
 }
 

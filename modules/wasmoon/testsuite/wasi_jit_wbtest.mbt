@@ -312,29 +312,14 @@ fn run_wasi_jit_quiet(
       configure(wasi_ctx)
     }
     @wasi.register_wasi(linker, wasi_ctx)
-    let instance = @executor.instantiate_with_linker(linker, "test", mod_)
-    let (artifact, debug_db) = @wasmoon_jit.compile_module_to_jit(
-      mod_,
-      debug=false,
-      dump_on_trap=false,
-    ) catch {
-      err => return (Err("\{err}"), Bytes::from_array([]))
-    }
-    let loaded = @wasmoon_jit.verify_compiled_jit_artifact(artifact)
-    let jm = @jit.JITModule::load_with_import_resolver(
-      loaded,
-      @core_jit.build_func_signatures(mod_),
-      @core_jit.jit_import_resolver(instance, store),
-      function_names=@wasmoon_jit.build_jit_function_names(mod_),
-      debug_db~,
-    )
-    let (jit_context, _) = @core_jit.bind_owned_jit_module_context(
-      mod_,
-      jm,
-      instance,
+    let validated = @validator.ValidatedModule::new_with_context(mod_)
+    let (instance, maybe_ctx) = @core_jit.instantiate_engine(
       store,
-      require_fiber_stack=true,
+      validated,
+      linker.build_imports(),
+      engine=Eager,
     )
+    let jit_context = maybe_ctx.unwrap()
     defer jit_context.close()
     result_types |> ignore
     (

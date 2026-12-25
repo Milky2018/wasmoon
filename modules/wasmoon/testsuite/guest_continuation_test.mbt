@@ -14,8 +14,7 @@ test "guest continuation interpreter: suspension differs from traps and exceptio
     #|(assert_exception (invoke "throw"))
   let result = @wast.run_wast_commands(
     @wast.parse(source),
-    use_jit=false,
-    show_success=false,
+    engine=Interp,
     features~,
   )
   assert_eq(result.failed, 0, msg=result.failures.join("\n"))
@@ -27,8 +26,7 @@ test "guest continuation interpreter: suspension differs from traps and exceptio
     ] {
     let result = @wast.run_wast_commands(
       @wast.parse(source + assertion),
-      use_jit=false,
-      show_success=false,
+      engine=Interp,
       features~,
     )
     debug_inspect((result.passed, result.failed), content="(3, 1)")
@@ -61,8 +59,7 @@ test "guest continuation interpreter: resuspended owner survives stale alias tra
     #|(assert_return (invoke "finish") (i32.const 42))
   let result = @wast.run_wast_commands(
     @wast.parse(source),
-    use_jit=false,
-    show_success=false,
+    engine=Interp,
     features=WasmFeatures(stack_switching=true),
   )
   assert_eq(result.failed, 0, msg=result.failures.join("\n"))
@@ -157,8 +154,7 @@ test "guest continuation GC capability: unused storage types remain valid" {
     $|(assert_invalid \{used} "Stack switching feature not compatible with GC")
   let result = @wast.run_wast_commands(
     @wast.parse(script),
-    use_jit=false,
-    show_success=false,
+    engine=Interp,
     features~,
   )
   debug_inspect((result.passed, result.failed), content="(1, 1)")

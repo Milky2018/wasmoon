@@ -22,7 +22,7 @@ pub fn parse(String) -> @wat.WastScript raise @wat.WatError
 
 pub fn run_wast_command(WastContext, @wat.WastCommand, Int32, @core.WastResult, Bool) -> Unit
 
-pub fn run_wast_commands(@wat.WastScript, use_jit~ : Bool, show_success~ : Bool, features? : @validator.WasmFeatures, nan_canonicalization? : Bool, jit_compiler? : @execution.JITCompiler?, register_named_modules? : Bool, wasmtime_validation? : Bool) -> @core.WastResult
+pub fn run_wast_commands(@wat.WastScript, engine? : @execution.Engine, formbt? : Bool, tier_budget? : Int32, show_success? : Bool, features? : @validator.WasmFeatures, nan_canonicalization? : Bool, register_named_modules? : Bool, wasmtime_validation? : Bool, stats? : WastNativeStats, on_module_bound? : ((@execution.JITModuleContext, @runtime.Store) -> Unit)?) -> @core.WastResult
 
 pub fn values_match(@types.Value, @wat.WastValue, func_addrs? : ArrayView[Int32]) -> Bool
 
@@ -36,18 +36,25 @@ pub fn wast_value_to_runtime(@wat.WastValue, func_addrs? : ArrayView[Int32]) -> 
 pub struct WastContext {
   store : @runtime.Store
   modules : @core.WastModules
-  jit_modules : Map[String, @execution.JITModuleContext]
-  mut current_jit : @execution.JITModuleContext?
-  use_jit : Bool
+  engine : @execution.Engine
+  formbt : Bool
+  tier_budget : Int32
   features : @validator.WasmFeatures
   register_named_modules : Bool
-  jit_compiler : @execution.JITCompiler?
+  stats : WastNativeStats
   wasi_ctx : @wasi.WasiContext
   // private fields
 }
-pub fn WastContext::WastContext(Bool, features? : @validator.WasmFeatures, nan_canonicalization? : Bool, jit_compiler? : @execution.JITCompiler?, register_named_modules? : Bool, wasmtime_validation? : Bool) -> Self raise @runtime.RuntimeError
+pub fn WastContext::WastContext(engine? : @execution.Engine, formbt? : Bool, tier_budget? : Int32, features? : @validator.WasmFeatures, nan_canonicalization? : Bool, register_named_modules? : Bool, wasmtime_validation? : Bool, stats? : WastNativeStats, on_module_bound? : ((@execution.JITModuleContext, @runtime.Store) -> Unit)?) -> Self raise @runtime.RuntimeError
 pub fn WastContext::build_imports(Self) -> @runtime.Imports
 pub fn WastContext::close(Self) -> Unit
+
+pub struct WastNativeStats {
+  mut attempts : Int32
+  mut compiled_modules : Int32
+  mut compiled_functions : Int32
+}
+pub fn WastNativeStats::new() -> Self
 
 // Type aliases
 pub using @wat {type WastAction}
