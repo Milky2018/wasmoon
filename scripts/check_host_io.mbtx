@@ -101,7 +101,7 @@ async fn main {
     )
     let mut all_passed = true
     let rows : Array[Json] = []
-    for engine in ["tiered", "eager", "interp"] {
+    for engine in ["interp", "nova", "tiered", "eager"] {
       let dir = tmp + "/" + engine
       @fs.mkdir(dir)
       let result = @async.with_timeout(30000, () => {
@@ -200,7 +200,7 @@ async fn main {
             "pass": 0,
             "fail": 0,
             "timeout": 0,
-            "unsupported": 2,
+            "unsupported": 4,
             "harness_error": 0,
             ..
           },
@@ -307,7 +307,7 @@ async fn main {
         is {
           "host_symlinks_available": Null,
           "counts": {
-            "pass": 4,
+            "pass": 8,
             "fail": 0,
             "timeout": 0,
             "harness_error": 0,
@@ -388,7 +388,7 @@ async fn main {
         is {
           "host_symlinks_available": True,
           "counts": {
-            "pass": 2,
+            "pass": 4,
             "fail": 0,
             "timeout": 0,
             "unsupported": 0,
