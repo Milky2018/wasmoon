@@ -55,6 +55,9 @@ pub fn JITModuleContext::JITModuleContext(
 pub fn JITModuleContext::close(self : JITModuleContext) -> Unit {
   self.jit_module.close()
   self.gc_environment = None
+  self.owner = None
+  self.async_host_drivers.clear()
+  self.imported_wasm_continuations.clear()
 }
 
 ///|

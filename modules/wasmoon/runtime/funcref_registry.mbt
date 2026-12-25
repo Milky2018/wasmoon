@@ -174,10 +174,15 @@ pub fn StoreFuncrefRegistration::release(
     return
   }
   self.active.val = false
+  let mut removed_lazy = false
   for i = self.registry.lazy_resolvers.length() - 1; i >= 0; i = i - 1 {
     if self.registry.lazy_resolvers[i].registration == self.registration {
       self.registry.lazy_resolvers.remove(i) |> ignore
+      removed_lazy = true
     }
+  }
+  if removed_lazy {
+    self.registry.lazy_resolvers.shrink_to_fit()
   }
   for entry in self.entries {
     let { store_addr, func_ptr, } = entry
@@ -194,6 +199,8 @@ pub fn StoreFuncrefRegistration::release(
       }
     }
   }
+  self.entries.clear()
+  self.entries.shrink_to_fit()
   self.registry.publish_functions()
 }
 
@@ -245,6 +252,7 @@ fn StoreFuncrefRegistry::clear(self : StoreFuncrefRegistry) -> Unit {
     resolver.resolve |> ignore
   }
   self.lazy_resolvers.clear()
+  self.lazy_resolvers.shrink_to_fit()
   self.publish_functions()
   self.native = None
   self.bindings.close()
@@ -283,6 +291,7 @@ pub fn Store::retain_jit_callable_owner(
   self.on_instantiation_rollback(fn() {
     if owners.search_by(other => physical_equal(other, owner)) is Some(i) {
       owners.remove(i) |> ignore
+      owners.shrink_to_fit()
       release()
     }
   })
