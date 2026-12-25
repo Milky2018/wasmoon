@@ -130,9 +130,7 @@ resource-budget error.
 | Guest WASI, Components and HTTP worlds | Not provided by this module |
 | Threads | Not advertised |
 
-`runtime_capabilities()` reports JIT, Component and WASIp1 host availability as
-false on wasm. Native capabilities retain their existing values. The separate
-Core conformance adapter reports unsupported host mechanisms separately from
+The Core conformance adapter reports unsupported host mechanisms separately from
 passes and failures and exits nonzero for an unsupported file.
 
 ## Unified package paths across targets
