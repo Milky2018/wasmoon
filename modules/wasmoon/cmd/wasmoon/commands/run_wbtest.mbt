@@ -7,7 +7,11 @@ using @compiler {
 }
 
 ///|
-using @wasmoon_jit {type ValidatedJITInput, jit_artifact_compatibility}
+using @wasmoon_jit {
+  type ValidatedJITInput,
+  jit_artifact_compatibility,
+  verify_compiled_jit_artifact,
+}
 
 ///|
 fn minimal_i32_const_module_bytes() -> Bytes {
@@ -1465,13 +1469,13 @@ async test "CLI warm skeleton load skips Section-10 decoding, isolates compile_r
     warm.validated,
     Imports(store),
   )
-  let ctx = bind_native_module_context(
+  let ctx = bind_loaded_artifact(
     warm.module_,
     instance,
     store,
     warm.cached_loaded.unwrap(),
     validated=Some(warm.validated),
-  ).unwrap()
+  )
   defer ctx.close()
   inspect(
     ctx.call_core_func(store, instance, entry_fast, [I32(32)]) == [I32(42)],

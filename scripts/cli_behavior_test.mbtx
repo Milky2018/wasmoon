@@ -612,6 +612,10 @@ async fn main {
   for command in ["run", "test"] {
     ignore(check([command, "--no-jit", wasm], 2, stdout=""))
   }
+  ignore(check(
+    ["test", "modules/wasmoon/cmd/wasmoon/testdata/passing.wast"], 0,
+    out_has=["Engine: tiered", "Passed:  1"],
+  ))
   for engine in ["eager", "tiered", "nova", "interp"] {
     ignore(check(
       ["test", "--engine", engine, "modules/wasmoon/cmd/wasmoon/testdata/passing.wast"], 0,

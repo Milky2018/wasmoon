@@ -186,7 +186,7 @@ fn build_command() -> @argparse.Command {
           wasm,
           OptionArg(
             "engine",
-            about="Core execution engine: eager (default), tiered, nova or interp",
+            about="Core execution engine: tiered (default), eager, nova or interp",
           ),
         ],
         positionals=[

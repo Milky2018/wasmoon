@@ -180,14 +180,13 @@ test "a known reference getter attributes division by zero to the inlined instru
     m,
     Imports(store),
   )
-  let ctx = compile_native_module_context(
-    m,
-    instance,
+  let ctx = @core_jit.bind_eager(
     store,
-    fn(_) { () },
+    validate_module_for_execution(m),
+    instance,
     source_module=Some(bytes),
     instruction_sources=sources,
-  ).unwrap()
+  )
   defer ctx.close()
   try ctx.call_core_func(store, instance, 1, [I32(0)]) catch {
     Trap(IntegerDivisionByZero, _) => ()

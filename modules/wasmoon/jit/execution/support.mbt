@@ -63,26 +63,6 @@ fn decode_gc_value(raw : Int64, store : @runtime.Store) -> @types.Value {
 }
 
 ///|
-/// JIT compiler function type - compiles a module to JIT if possible
-/// Provided by the main package
-pub struct JITCompiler {
-  compile_fn : (@types.Module, @runtime.ModuleInstance, @runtime.Store) -> Result[
-    JITModuleContext,
-    String,
-  ]
-}
-
-///|
-pub fn JITCompiler::JITCompiler(
-  compile_fn : (@types.Module, @runtime.ModuleInstance, @runtime.Store) -> Result[
-    JITModuleContext,
-    String,
-  ],
-) -> JITCompiler {
-  { compile_fn, }
-}
-
-///|
 /// Exact registry entries owned by one installed JIT module.
 struct FuncrefRegistration {
   lease : @runtime.StoreFuncrefRegistration

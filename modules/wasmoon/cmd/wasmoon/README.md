@@ -158,7 +158,7 @@ Options:
   --wasmtime-validation  Include Wasmtime engine build restrictions in assert_invalid
   --show-success         Print successful assertions (default: only print failures)
   -W, --wasm <wasm>      Core Wasm features (-W help)
-  --engine <engine>      Core execution engine: eager (default), tiered, nova or interp
+  --engine <engine>      Core execution engine: tiered (default), eager, nova or interp
 "" (escaped)
 [2]
 

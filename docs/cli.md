@@ -67,7 +67,7 @@ Options:
 Execute a WAST (WebAssembly Script Test) file. WAST files contain test assertions for WebAssembly modules.
 
 Options:
-- `--engine` selects `eager` (default), `tiered`, `nova` or `interp`.
+- `--engine` selects `tiered` (default), `eager`, `nova` or `interp`.
   Tiered WAST tests use a budget of one to exercise OSR on the first backedge.
 
 Example:

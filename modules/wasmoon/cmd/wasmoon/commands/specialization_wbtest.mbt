@@ -122,7 +122,11 @@ test "GC closure calls retain poll, executable check, mutable slot and null trap
     m,
     Imports(store),
   )
-  let ctx = compile_native_module_context(m, instance, store, _ => ()).unwrap()
+  let ctx = @core_jit.bind_eager(
+    store,
+    validate_module_for_execution(m),
+    instance,
+  )
   defer ctx.close()
   assert_eq(ctx.call_core_func(store, instance, 3, [I32(10)]), [I32(24)])
   assert_eq(ctx.call_core_func(store, instance, 4, [I32(10)]), [I32(16)])

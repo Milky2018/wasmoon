@@ -69,10 +69,6 @@ pub fn bind_nova(
   } else {
     None
   }
-  let effective_force_subtype = match force_subtype_indirect_check {
-    Some(flag) => Some(flag)
-    None => if closed_store { None } else { Some(true) }
-  }
   let header = validated.header_snapshot()
   let needs_alias_rewrite = has_aliased_mutable_globals_or_tags(
     header, instance,
@@ -110,10 +106,12 @@ pub fn bind_nova(
       }
       (rewritten, same, ev, sources)
     }
-    let effective_closed_table = match closed_table {
-      Some(flag) => flag
-      None => @compiler.use_closed_table(lowered, closed_store~)
-    }
+    let (effective_force_subtype, effective_closed_table) = effective_indirect_policy(
+      lowered,
+      closed_store~,
+      closed_table~,
+      force_subtype_indirect_check~,
+    )
     let compiler = @compiler.NovaCompiler::prepare(
       evidence,
       @compiler.host_native_target(),
@@ -166,15 +164,28 @@ pub fn JITModuleContext::run_start(
   store : @runtime.Store,
   instance : @runtime.ModuleInstance,
   validated : @validator.ValidatedModule,
+  lookup_owner~ : (@runtime.ModuleInstance) -> JITModuleContext? = _ => None,
 ) -> Unit raise @runtime.RuntimeError {
   if validated.start() is Some(index) {
-    let _ = self.call_core_func(store, instance, index, []) catch {
-      Exit(status) => raise HostExit(status)
-      HostInvocation(error) => raise error
-      UncaughtException => raise UncaughtException
-      Cancelled => raise ExecutionCancelled
-      Trap(kind, message) => raise start_trap(kind, message)
-      e => raise HostCallbackError(e.to_string())
+    match resolve_core_call(store, instance, Some(self), index, lookup_owner~) {
+      Native(target_instance, target_jit, target_index) => {
+        let _ = target_jit.call_core_func(
+          store,
+          target_instance,
+          target_index,
+          [],
+        ) catch {
+          Exit(status) => raise HostExit(status)
+          HostInvocation(error) => raise error
+          UncaughtException => raise UncaughtException
+          Cancelled => raise ExecutionCancelled
+          Trap(kind, message) => raise start_trap(kind, message)
+          e => raise HostCallbackError(e.to_string())
+        }
+      }
+      Host(target_instance, target_index) =>
+        @executor.call_func_by_index(store, target_instance, target_index, [])
+        |> ignore
     }
   }
 }

@@ -2,6 +2,7 @@
 #derive(Debug)
 pub(all) enum CompareMode {
   Jit
+  Tiered
   Nova
   Osr
 }
@@ -167,20 +168,30 @@ fn run_jit(
     let store = @runtime.Store::with_c_heap()
     let linker = @runtime.Linker::with_store(store)
     defer linker.close()
+    let (engine, tier_budget) : (@core_jit.Engine, Int32) = match mode {
+      Jit => (Eager, @core_jit.DEFAULT_TIERED_BUDGET)
+      Tiered => (Tiered, @core_jit.DEFAULT_TIERED_BUDGET)
+      Nova => (Nova, @core_jit.DEFAULT_TIERED_BUDGET)
+      Osr => (Tiered, @core_jit.TEST_TIERED_BUDGET)
+    }
+    let validated = @validator.ValidatedModule::new_with_context(mod_)
+    let (instance, maybe_ctx) = @core_jit.instantiate_engine(
+      store,
+      validated,
+      linker.build_imports(),
+      engine~,
+      tier_budget~,
+    )
+    let ctx = maybe_ctx.unwrap()
+    defer ctx.close()
+    // Instantiation may have already tiered up a loop in the start function.
+    let osr_before = ctx.jit_module.nova_osr_count()
+    let values = ctx.call_core_func(store, instance, func_idx, args) catch {
+      err if mode is (Nova | Osr | Tiered) => return Err(err.to_string())
+      err => raise err
+    }
     if mode is (Nova | Osr) {
       let osr = mode is Osr
-      let (instance, ctx) = @core_jit.instantiate_nova(
-        store,
-        @validator.ValidatedModule::new(mod_),
-        linker.build_imports(),
-        budget=if osr { Some(1) } else { None },
-      )
-      defer ctx.close()
-      // Instantiation may have already tiered up a loop in the start function.
-      let osr_before = ctx.jit_module.nova_osr_count()
-      let values = ctx.call_core_func(store, instance, func_idx, args) catch {
-        err => return Err(err.to_string())
-      }
       let (baseline, optimized) = ctx.jit_module.nova_counts()
       if osr && ctx.jit_module.nova_osr_count() == osr_before {
         return Err("expected an OSR continuation")
@@ -188,33 +199,8 @@ fn run_jit(
       guard baseline > 0 && (osr || optimized == 0) else {
         return Err("expected Nova baseline execution")
       }
-      return Ok(values)
     }
-    let instance = @executor.instantiate_with_linker(linker, "test", mod_)
-    let (artifact, debug_db) = @wasmoon_jit.compile_module_to_jit(
-      mod_,
-      debug=false,
-      dump_on_trap=false,
-    ) catch {
-      err => return Err("\{err}")
-    }
-    let loaded = @wasmoon_jit.verify_compiled_jit_artifact(artifact)
-    let jm = @jit.JITModule::load_with_import_resolver(
-      loaded,
-      @core_jit.build_func_signatures(mod_),
-      @core_jit.jit_import_resolver(instance, store),
-      function_names=@wasmoon_jit.build_jit_function_names(mod_),
-      debug_db~,
-    )
-    let (jit_context, _) = @core_jit.bind_owned_jit_module_context(
-      mod_,
-      jm,
-      instance,
-      store,
-      require_fiber_stack=true,
-    )
-    defer jit_context.close()
-    Ok(jit_context.call_core_func(store, instance, func_idx, args))
+    Ok(values)
   } catch {
     @core_jit.HostInvocation(err) => Err("JIT error: \{err}")
     @core_jit.Trap(_, msg) => Err("JIT error: \{msg}")

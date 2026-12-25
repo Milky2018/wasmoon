@@ -29,11 +29,31 @@ pub(open) trait WastEngine {
   fn modules(Self) -> WastModules
   fn store(Self) -> @runtime.Store
   fn closed(Self) -> Bool
-  fn instantiate(Self, @types.Module, String?) -> Unit raise
-  fn validate(Self, @types.Module) -> Unit raise
+  fn instantiate_validated(Self, @validator.ValidatedModule, String?) -> Unit raise
+  fn validate(Self, @types.Module) -> @validator.ValidatedModule raise
   fn invoke(Self, @wat.WastAction) -> Array[@types.Value] raise WastRunnerError
   fn source_is_invalid(Self, @wat.WastModuleSource, String) -> Bool raise WastRunnerError
   fn source_traps(Self, @wat.WastModuleSource, String) -> Bool
+  fn source_links(Self, @wat.WastModuleSource, Bool) -> Bool raise WastRunnerError
+}
+
+///|
+fn[E : WastEngine] instantiate_validated_command(
+  engine : E,
+  validated : @validator.ValidatedModule,
+  name : String?,
+  line : Int32,
+  result : WastResult,
+  track_unsupported : Bool,
+) -> Unit {
+  engine.instantiate_validated(validated, name) catch {
+    @runtime.RuntimeError::UnsupportedHostCapability(detail) if track_unsupported =>
+      result.unsupported.push("line \{line}: \{detail}")
+    error =>
+      result.record_failure(
+        "line \{line}: module instantiation failed: \{error}",
+      )
+  }
 }
 
 ///|
@@ -45,14 +65,21 @@ fn[E : WastEngine] instantiate_command(
   result : WastResult,
   track_unsupported : Bool,
 ) -> Unit {
-  engine.instantiate(module_, name) catch {
-    @runtime.RuntimeError::UnsupportedHostCapability(detail) if track_unsupported =>
+  let validated = engine.validate(module_) catch {
+    @runtime.RuntimeError::UnsupportedHostCapability(detail) if track_unsupported => {
       result.unsupported.push("line \{line}: \{detail}")
-    error =>
+      return
+    }
+    error => {
       result.record_failure(
-        "line \{line}: module instantiation failed: \{error}",
+        "line \{line}: module instantiation failed: module validation failed: \{error}",
       )
+      return
+    }
   }
+  instantiate_validated_command(
+    engine, validated, name, line, result, track_unsupported,
+  )
 }
 
 ///|
@@ -88,9 +115,9 @@ pub fn[E : WastEngine] execute_command(
       result.failures.push("line \{line}: binary parse failed: \{err}")
     }
     ModuleDefinition(mod_, name) => {
-      // Module definition - validates and stores for later instantiation
+      // Module definition - validates once and stores for later instantiation
       // Used with (module instance ...) to create multiple instances
-      engine.validate(mod_) catch {
+      let validated = engine.validate(mod_) catch {
         e => {
           result.failed = result.failed + 1
           result.failures.push(
@@ -99,21 +126,21 @@ pub fn[E : WastEngine] execute_command(
           return
         }
       }
-      modules.record_definition(mod_, name)
+      modules.record_definition(validated, name)
       result.passed = result.passed + 1
     }
     ModuleInstance(instance_name, def_name) => {
-      // Instantiate a previously defined module
+      // Instantiate a previously defined and validated module
       let definition = modules.definition(def_name)
-      guard definition is Some(mod_) else {
+      guard definition is Some(validated) else {
         result.failed = result.failed + 1
         result.failures.push(
           "line \{line}: module definition '\{def_name.unwrap_or("<latest>")}' not found",
         )
         return
       }
-      instantiate_command(
-        engine, mod_, instance_name, line, result, track_unsupported,
+      instantiate_validated_command(
+        engine, validated, instance_name, line, result, track_unsupported,
       )
     }
     AssertReturn(action, _)
@@ -192,7 +219,7 @@ pub fn[E : WastEngine] execute_command(
       }
     }
     AssertUnlinkable(source, msg) => {
-      let linked = try_instantiate_source(engine, source, track_unsupported) catch {
+      let linked = engine.source_links(source, track_unsupported) catch {
         UnsupportedCapability(detail) if track_unsupported => {
           result.unsupported.push("line \{line}: \{detail}")
           return
@@ -273,14 +300,14 @@ fn[E : WastEngine] try_instantiate_source(
 ) -> Bool raise WastRunnerError {
   // Parse and validation failures cannot satisfy an instantiation assertion.
   let module_ = parse_module_source(source)
-  engine.validate(module_) catch {
+  let validated = engine.validate(module_) catch {
     error => raise RuntimeError("module validation failed: \{error}")
   }
   let store = engine.store()
   try
-    @executor.instantiate_module_with_imports(
+    @executor.instantiate_validated_module_with_imports(
       store,
-      module_,
+      validated,
       engine.modules().build_imports(store),
     )
   catch {
@@ -297,12 +324,9 @@ pub fn invoke_script_action(
   store : @runtime.Store,
   modules : WastModules,
   action : @wat.WastAction,
-  invoke_native? : (
-    String?,
-    @runtime.ModuleInstance,
-    String,
-    Array[@types.Value],
-  ) -> Array[@types.Value]? raise WastRunnerError,
+  invoke_native? : (@runtime.ModuleInstance, Int32, Array[@types.Value]) -> Array[
+    @types.Value,
+  ] raise WastRunnerError,
 ) -> Array[@types.Value] raise WastRunnerError {
   let name = match action {
     Invoke(name, _, _) | Get(name, _) => name
@@ -314,21 +338,19 @@ pub fn invoke_script_action(
     }
   }
   match action {
-    Invoke(module_name, func_name, args) => {
-      // Get instance for validation
-      let runtime_args = args.map(value => {
-        wast_value_to_runtime(value, func_addrs=instance.func_addrs)
-      })
-      if invoke_native is Some(invoke) &&
-        invoke(module_name, instance, func_name, runtime_args) is Some(values) {
-        return values
-      }
+    Invoke(_module_name, func_name, args) => {
       let index = for export_ in instance.exports {
         if export_.name == func_name && export_.desc is Func(index) {
           break index
         }
       } nobreak {
         raise RuntimeError("unknown exported function: \{func_name}")
+      }
+      let runtime_args = args.map(value => {
+        wast_value_to_runtime(value, func_addrs=instance.func_addrs)
+      })
+      if invoke_native is Some(invoke) {
+        return invoke(instance, index, runtime_args)
       }
       let outcome = @executor.call_func_by_index_with_exception(
         store, instance, index, runtime_args,

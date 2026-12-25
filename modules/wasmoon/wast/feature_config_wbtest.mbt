@@ -96,14 +96,9 @@ test "bulk memory feature rejects instructions and passive segments" {
     let script = parse(
       "(assert_invalid " + source + " \"bulk memory support is not enabled\")",
     )
-    let disabled = run_wast_commands(
-      script,
-      use_jit=false,
-      show_success=false,
-      features~,
-    )
+    let disabled = run_wast_commands(script, engine=Interp, features~)
     assert_eq((disabled.passed, disabled.failed), (1, 0))
-    let enabled = run_wast_commands(script, use_jit=false, show_success=false)
+    let enabled = run_wast_commands(script, engine=Interp)
     assert_eq((enabled.passed, enabled.failed), (0, 1))
   }
 }
@@ -122,8 +117,7 @@ test "disabled bulk memory retains active table64 elements and reference table o
     #|(assert_return (invoke "check") (i64.const 1))
   let result = run_wast_commands(
     parse(source),
-    use_jit=false,
-    show_success=false,
+    engine=Interp,
     features=WasmFeatures(bulk_memory=false),
   )
   assert_eq((result.passed, result.failed), (1, 0))
@@ -141,18 +135,12 @@ test "Wasmtime invalidity profile checks only the typed engine build restriction
     #|(assert_invalid
     $|  \{module_}
     #|  "Stack switching feature not compatible with GC")
-  for use_jit in [false, true] {
-    let strict = run_wast_commands(
-      parse(assertion),
-      use_jit~,
-      show_success=false,
-      features~,
-    )
+  for engine in [@core_jit.Interp, Tiered, Eager] {
+    let strict = run_wast_commands(parse(assertion), engine~, features~)
     assert_eq((strict.passed, strict.failed), (0, 1))
     let compatible = run_wast_commands(
       parse(assertion),
-      use_jit~,
-      show_success=false,
+      engine~,
       features~,
       wasmtime_validation=true,
     )
@@ -177,8 +165,7 @@ test "Wasmtime invalidity profile checks only the typed engine build restriction
       ] {
       let result = run_wast_commands(
         parse(source),
-        use_jit~,
-        show_success=false,
+        engine~,
         features~,
         wasmtime_validation=true,
       )
@@ -186,8 +173,7 @@ test "Wasmtime invalidity profile checks only the typed engine build restriction
     }
     let nested = run_wast_commands(
       parse("(thread $child " + assertion + ") (wait $child)"),
-      use_jit~,
-      show_success=false,
+      engine~,
       features~,
       wasmtime_validation=true,
     )

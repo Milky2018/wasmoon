@@ -27,7 +27,7 @@ Example:
 
 ```bash
 WASMOON_PERF_METRICS=1 WASMOON_PERF_METRICS_FILE="${TMPDIR:-/tmp}/wasmoon-perf-metrics.json" \
-  ./wasmoon test tests/upstream/core-spec/f32.wast
+  ./wasmoon test --engine eager tests/upstream/core-spec/f32.wast
 ```
 
 ## Collected Data

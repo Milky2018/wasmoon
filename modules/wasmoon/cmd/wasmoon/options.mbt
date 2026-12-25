@@ -25,7 +25,7 @@ fn resolve_options(
   }
   let engine : @commands.Engine = match args.values.get("engine") {
     None if args.flags.get("no-jit") is Some(true) => Interp
-    None if command == "run" => Tiered
+    None if command is ("run" | "test") => Tiered
     None | Some(["eager"]) => Eager
     Some(["interp"]) => Interp
     Some(["nova"]) => Nova

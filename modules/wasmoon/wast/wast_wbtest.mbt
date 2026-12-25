@@ -188,12 +188,11 @@ test "Wasmtime named module imports are opt-in" {
     #|  (func (export "size") (result i32) memory.size))
     #|(assert_return (invoke "size") (i32.const 1))
   let script = parse(source) catch { e => fail("Parse error: \{e}") }
-  let original = run_wast_commands(script, use_jit=false, show_success=false)
+  let original = run_wast_commands(script, engine=Interp)
   inspect(original.failed > 0, content="true")
   let compatible = run_wast_commands(
     script,
-    use_jit=false,
-    show_success=false,
+    engine=Interp,
     register_named_modules=true,
   )
   debug_inspect(compatible.failures, content="[]")
@@ -207,7 +206,7 @@ test "bare invoke traps fail the script" {
     #|(module (func (export "trap") unreachable))
     #|(invoke "trap")
   let script = parse(source) catch { e => fail("Parse error: \{e}") }
-  let result = run_wast_commands(script, use_jit=false, show_success=false)
+  let result = run_wast_commands(script, engine=Interp)
   inspect(result.failed, content="1")
   inspect(result.passed, content="0")
 }
@@ -224,7 +223,7 @@ test "active data segments are dropped after initialization" {
     #|(assert_trap (invoke "init" (i32.const 0) (i32.const 1)) "out of bounds")
     #|(assert_trap (invoke "init" (i32.const 1) (i32.const 0)) "out of bounds")
   let script = parse(source) catch { e => fail("Parse error: \{e}") }
-  let result = run_wast_commands(script, use_jit=false, show_success=false)
+  let result = run_wast_commands(script, engine=Interp)
   inspect(result.failed, content="0")
   inspect(result.passed, content="4")
 }
@@ -240,7 +239,7 @@ test "indexed ref.func expectations compare function identity" {
     #|(assert_return (invoke "get") (ref.func 0))
     #|(assert_return (invoke "get") (either (ref.func 0) (ref.func 1)))
   let script = parse(source) catch { e => fail("Parse error: \{e}") }
-  let result = run_wast_commands(script, use_jit=false, show_success=false)
+  let result = run_wast_commands(script, engine=Interp)
   inspect(result.failed, content="1")
   inspect(result.passed, content="2")
 }
@@ -262,7 +261,7 @@ test "table imports share the index space with local definitions" {
     #|  (func (export "size") (result i32) table.size))
     #|(assert_return (invoke "size") (i32.const 2))
   let script = parse(source) catch { e => fail("Parse error: \{e}") }
-  let result = run_wast_commands(script, use_jit=false, show_success=false)
+  let result = run_wast_commands(script, engine=Interp)
   inspect(result.failed, content="0")
   inspect(result.passed, content="3")
 }
@@ -274,7 +273,7 @@ test "anonymous module definitions can be instantiated" {
     #|(module instance)
     #|(assert_return (invoke "f") (i32.const 7))
   let script = parse(source) catch { e => fail("Parse error: \{e}") }
-  let result = run_wast_commands(script, use_jit=false, show_success=false)
+  let result = run_wast_commands(script, engine=Interp)
   inspect(result.failed, content="0")
   inspect(result.passed, content="2")
 }
@@ -292,7 +291,7 @@ test "shared memory flags participate in import compatibility" {
     #|(assert_unlinkable
     #|  (module (import "private" "memory" (memory 1 2 shared))) "incompatible import type")
   let script = parse(source) catch { e => fail("Parse error: \{e}") }
-  let result = run_wast_commands(script, use_jit=false, show_success=false)
+  let result = run_wast_commands(script, engine=Interp)
   inspect(result.failed, content="0")
   inspect(result.passed, content="2")
 }
@@ -313,41 +312,42 @@ test "WAST assertions reject wrong trap kinds and missing actions" {
     #| (assert_trap (invoke "trap") "unreachable")
     #| (assert_exception (invoke "throw"))
     #| (assert_trap (module (func $start unreachable) (start $start)) "unreachable")
-  let result = run_wast_commands(
-    parse(source),
-    use_jit=false,
-    show_success=false,
-  )
+  let result = run_wast_commands(parse(source), engine=Interp)
   inspect(result.passed, content="3")
   inspect(result.failed, content="8")
 }
 
 ///|
 test "WAST assertions do not accept host errors as guest failures" {
-  let ctx = WastContext(false)
-  let linker = @runtime.Linker::with_store(ctx.store)
-  linker.add_host_func("host", "trap", fn(_args) raise @runtime.RuntimeError {
-    raise Unreachable
-  })
-  linker.add_host_func("host", "throw", fn(_args) raise @runtime.RuntimeError {
-    raise UncaughtException
-  })
-  ctx.modules.register("host", linker.get_module("host").unwrap())
-  let source =
-    #| (module (import "host" "trap" (func $trap))
-    #|   (import "host" "throw" (func $throw))
-    #|   (func (export "trap") (call $trap))
-    #|   (func (export "throw") (call $throw)))
-    #| (assert_trap (invoke "trap") "unreachable")
-    #| (assert_exception (invoke "trap"))
-    #| (assert_trap (invoke "throw") "uncaught exception")
-    #| (assert_exception (invoke "throw"))
-  let result = WastResult()
-  for (command, line) in parse(source).commands {
-    run_wast_command(ctx, command, line, result, false)
+  for engine in [@core_jit.Interp, Tiered, Eager] {
+    let ctx = WastContext(engine~)
+    defer ctx.close()
+    let linker = @runtime.Linker::with_store(ctx.store)
+    linker.add_host_func("host", "trap", fn(_args) raise @runtime.RuntimeError {
+      raise Unreachable
+    })
+    linker.add_host_func("host", "throw", fn(
+      _args,
+    ) raise @runtime.RuntimeError {
+      raise UncaughtException
+    })
+    ctx.modules.register("host", linker.get_module("host").unwrap())
+    let source =
+      #| (module (import "host" "trap" (func $trap))
+      #|   (import "host" "throw" (func $throw))
+      #|   (func (export "trap") (call $trap))
+      #|   (func (export "throw") (call $throw)))
+      #| (assert_trap (invoke "trap") "unreachable")
+      #| (assert_exception (invoke "trap"))
+      #| (assert_trap (invoke "throw") "uncaught exception")
+      #| (assert_exception (invoke "throw"))
+    let result = WastResult()
+    for (command, line) in parse(source).commands {
+      run_wast_command(ctx, command, line, result, false)
+    }
+    inspect(result.passed, content="0")
+    inspect(result.failed, content="4")
   }
-  inspect(result.passed, content="0")
-  inspect(result.failed, content="4")
 }
 
 ///|

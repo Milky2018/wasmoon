@@ -1,36 +1,54 @@
 // WAST Runner - Execute WAST test scripts
 
 ///|
+/// Native compilation/binding counters recorded by a `WastContext` session.
+pub struct WastNativeStats {
+  mut attempts : Int32
+  mut compiled_modules : Int32
+  mut compiled_functions : Int32
+}
+
+///|
+pub fn WastNativeStats::new() -> WastNativeStats {
+  { attempts: 0, compiled_modules: 0, compiled_functions: 0, }
+}
+
+///|
 /// WAST execution context
 pub struct WastContext {
   priv mut closed : Bool
+  priv mut cooperative : Bool
   priv compiled_modules : Array[@core_jit.JITModuleContext]
+  priv jit_by_instance : Map[Int32, @core_jit.JITModuleContext]
   store : @runtime.Store
   modules : @core_wast.WastModules
-  // JIT support
-  jit_modules : Map[String, @core_jit.JITModuleContext]
-  mut current_jit : @core_jit.JITModuleContext?
-  use_jit : Bool
+  engine : @core_jit.Engine
+  formbt : Bool
+  tier_budget : Int32
   features : @validator.WasmFeatures
   register_named_modules : Bool
   priv wasmtime_validation : Bool
-  // JIT compiler callback (provided by main package)
-  jit_compiler : @core_jit.JITCompiler?
+  stats : WastNativeStats
+  priv on_module_bound : ((@core_jit.JITModuleContext, @runtime.Store) -> Unit)?
   // WASI context (for WASI function support in tests)
   wasi_ctx : @wasi.WasiContext
 }
 
 ///|
 pub fn WastContext::WastContext(
-  use_jit : Bool,
+  engine~ : @core_jit.Engine = Tiered,
+  formbt~ : Bool = false,
+  tier_budget~ : Int32 = @core_jit.TEST_TIERED_BUDGET,
   features~ : @validator.WasmFeatures = WasmFeatures(),
   nan_canonicalization~ : Bool = false,
-  jit_compiler~ : @core_jit.JITCompiler? = None,
   register_named_modules~ : Bool = false,
   wasmtime_validation~ : Bool = false,
+  stats~ : WastNativeStats = WastNativeStats::new(),
+  on_module_bound~ : ((@core_jit.JITModuleContext, @runtime.Store) -> Unit)? = None,
 ) -> WastContext raise @runtime.RuntimeError {
-  // Use c_heap when JIT is enabled for GC support
-  let store = if use_jit {
+  // Enable native C-heap up front when running on any native engine so later
+  // WasmGC modules in the same WAST script share one heap representation.
+  let store = if engine.is_native() {
     @runtime.Store::with_c_heap(nan_canonicalization~)
   } else {
     Store(nan_canonicalization~)
@@ -67,16 +85,19 @@ pub fn WastContext::WastContext(
   registered_modules.set("wasi_snapshot_preview1", wasi_instance)
   {
     closed: false,
+    cooperative: false,
     compiled_modules: [],
+    jit_by_instance: Map([]),
     store,
     modules: WastModules(registered_modules),
-    jit_modules: Map([]),
-    current_jit: None,
-    use_jit,
+    engine,
+    formbt,
+    tier_budget,
     features,
     register_named_modules,
     wasmtime_validation,
-    jit_compiler,
+    stats,
+    on_module_bound,
     wasi_ctx,
   }
 }
@@ -96,8 +117,7 @@ pub fn WastContext::close(self : WastContext) -> Unit {
     context.close()
   }
   self.compiled_modules.clear()
-  self.current_jit = None
-  self.jit_modules.clear()
+  self.jit_by_instance.clear()
   self.modules.clear()
   // Store funcref leases keep code alive until the last callable is removed.
   self.store.close()
@@ -108,25 +128,51 @@ pub fn WastContext::close(self : WastContext) -> Unit {
 }
 
 ///|
-/// Try to compile a module using the JIT compiler callback
-fn WastContext::try_compile_jit(
+fn WastContext::jit_for_instance(
   self : WastContext,
-  mod_ : @types.Module,
   instance : @runtime.ModuleInstance,
-) -> Result[@core_jit.JITModuleContext, String] {
-  if !self.use_jit {
-    return Err("JIT is disabled")
+) -> @core_jit.JITModuleContext? {
+  self.jit_by_instance.get(instance.store_index())
+}
+
+///|
+/// Bind an unstarted instance to `self.engine`, retaining ownership in `self`.
+fn WastContext::bind_instance_engine(
+  self : WastContext,
+  validated : @validator.ValidatedModule,
+  instance : @runtime.ModuleInstance,
+  cooperative~ : Bool = false,
+) -> Result[@core_jit.JITModuleContext?, String] {
+  if !self.engine.is_native() {
+    return Ok(None)
   }
-  match self.jit_compiler {
-    Some(compiler) => {
-      let result = (compiler.compile_fn)(mod_, instance, self.store)
-      if result is Ok(context) {
-        self.compiled_modules.push(context)
-      }
-      result
-    }
-    None => Err("WAST JIT strict mode: JIT compiler callback is missing")
+  self.stats.attempts += 1
+  let mut loaded_functions = 0
+  let bound = @core_jit.bind_engine(
+    self.store,
+    validated,
+    instance,
+    engine=self.engine,
+    tier_budget=self.tier_budget,
+    enable_cancellation=true,
+    formbt=self.engine is (Eager | Tiered) && self.formbt,
+    on_loaded=count => loaded_functions = count,
+  ) catch {
+    error => return Err("WAST \{self.engine.name()}: \{error}")
   }
+  guard bound is Some(context) else { return Ok(None) }
+  self.compiled_modules.push(context)
+  self.jit_by_instance.set(instance.store_index(), context)
+  self.stats.compiled_modules += 1
+  self.stats.compiled_functions += loaded_functions
+  if self.on_module_bound is Some(notify) {
+    notify(context, self.store)
+  }
+  if (self.cooperative || cooperative) &&
+    !context.jit_module.set_cooperative_scheduling(true) {
+    return Err("WAST scheduling requires instrumented JIT code")
+  }
+  Ok(Some(context))
 }
 
 ///|
@@ -138,22 +184,28 @@ pub fn WastContext::build_imports(self : WastContext) -> @runtime.Imports {
 /// Run WAST script commands
 pub fn run_wast_commands(
   script : @wat.WastScript,
-  use_jit~ : Bool,
-  show_success~ : Bool,
+  engine~ : @core_jit.Engine = Tiered,
+  formbt~ : Bool = false,
+  tier_budget~ : Int32 = @core_jit.TEST_TIERED_BUDGET,
+  show_success~ : Bool = false,
   features~ : @validator.WasmFeatures = WasmFeatures(),
   nan_canonicalization~ : Bool = false,
-  jit_compiler~ : @core_jit.JITCompiler? = None,
   register_named_modules~ : Bool = false,
   wasmtime_validation~ : Bool = false,
+  stats~ : WastNativeStats = WastNativeStats::new(),
+  on_module_bound~ : ((@core_jit.JITModuleContext, @runtime.Store) -> Unit)? = None,
 ) -> WastResult {
   let result = WastResult()
   let ctx = WastContext(
-    use_jit,
+    engine~,
+    formbt~,
+    tier_budget~,
     features~,
     nan_canonicalization~,
-    jit_compiler~,
     register_named_modules~,
     wasmtime_validation~,
+    stats~,
+    on_module_bound~,
   ) catch {
     error => {
       result.record_failure("WAST context initialization failed: \{error}")
@@ -204,16 +256,16 @@ impl @core_wast.WastEngine for WastContext with fn closed(self) {
 
 ///|
 impl @core_wast.WastEngine for WastContext with fn validate(self, module_) {
-  self.validate_core_module(module_)
+  self.validate_module_for_wast(module_)
 }
 
 ///|
-impl @core_wast.WastEngine for WastContext with fn instantiate(
+impl @core_wast.WastEngine for WastContext with fn instantiate_validated(
   self,
-  module_,
+  validated,
   name,
 ) {
-  instantiate_script_module(self, module_, name)
+  instantiate_validated_script_module(self, validated, name)
 }
 
 ///|
@@ -235,6 +287,15 @@ impl @core_wast.WastEngine for WastContext with fn source_traps(
 }
 
 ///|
+impl @core_wast.WastEngine for WastContext with fn source_links(
+  self,
+  source,
+  track_unsupported,
+) {
+  try_instantiate_source_links(self, source, track_unsupported)
+}
+
+///|
 impl @core_wast.WastEngine for WastContext with fn invoke(self, action) {
   invoke_action(self, action)
 }
@@ -244,26 +305,14 @@ pub fn invoke_action(
   ctx : WastContext,
   action : @wat.WastAction,
 ) -> Array[@types.Value] raise WastRunnerError {
+  if !ctx.engine.is_native() {
+    return @core_wast.invoke_script_action(ctx.store, ctx.modules, action)
+  }
   @core_wast.invoke_script_action(ctx.store, ctx.modules, action, invoke_native=(
-    name,
     instance,
-    function,
+    index,
     args,
-  ) => {
-    let jit = match name {
-      Some(name) => ctx.jit_modules.get(name)
-      None => ctx.current_jit
-    }
-    guard jit is Some(jit) &&
-      jit.jit_module.get_func_by_name(function) is Some(func) else {
-      return None
-    }
-    Some(
-      jit.call_core_func(ctx.store, instance, func.func_idx, args) catch {
-        error => raise classify_jit_failure(error)
-      },
-    )
-  })
+  ) => invoke_wast_native_func(ctx, instance, index, args))
 }
 
 ///|
@@ -295,188 +344,61 @@ fn WastContext::native_source_is_invalid(
 }
 
 ///|
-fn build_partial_instance_for_trapped_module(
-  ctx : WastContext,
-  mod_ : @types.Module,
-  imports : @runtime.Imports,
-  before_funcs : Int32,
-  before_tables : Int32,
-  before_mems : Int32,
-  before_globals : Int32,
-  before_tags : Int32,
-) -> @runtime.ModuleInstance? {
-  let after_funcs = ctx.store.counts().funcs
-  if after_funcs <= before_funcs {
-    return None
-  }
-
-  let func_addrs : Array[Int32] = []
-  let func_type_indices : Array[Int32] = []
-  let table_addrs : Array[Int32] = []
-  let mem_addrs : Array[Int32] = []
-  let global_addrs : Array[Int32] = []
-  let tag_addrs : Array[Int32] = []
-
-  for imp in mod_.imports {
-    match imp.desc {
-      Func(type_idx) =>
-        match imports.resolve(imp.mod_name, imp.name) {
-          Some(Func(addr)) => {
-            func_addrs.push(addr)
-            func_type_indices.push(type_idx)
-          }
-          _ => ()
-        }
-      Table(_) =>
-        match imports.resolve(imp.mod_name, imp.name) {
-          Some(Table(addr)) => table_addrs.push(addr)
-          _ => ()
-        }
-      Memory(_) =>
-        match imports.resolve(imp.mod_name, imp.name) {
-          Some(Memory(addr)) => mem_addrs.push(addr)
-          _ => ()
-        }
-      Global(_) =>
-        match imports.resolve(imp.mod_name, imp.name) {
-          Some(Global(addr)) => global_addrs.push(addr)
-          _ => ()
-        }
-      Tag(type_idx) =>
-        match imports.resolve(imp.mod_name, imp.name) {
-          Some(Tag(addr)) => {
-            tag_addrs.push(addr)
-            ignore(type_idx)
-          }
-          _ => ()
-        }
-    }
-  }
-
-  for i, type_idx in mod_.funcs {
-    let addr = before_funcs + i
-    if addr >= 0 && addr < after_funcs {
-      func_addrs.push(addr)
-      func_type_indices.push(type_idx)
-    }
-  }
-
-  let after_tables = ctx.store.counts().tables
-  for i in 0..<mod_.tables.length() {
-    let addr = before_tables + i
-    if addr >= 0 && addr < after_tables {
-      table_addrs.push(addr)
-    }
-  }
-
-  let after_mems = ctx.store.counts().mems
-  for i in 0..<mod_.memories.length() {
-    let addr = before_mems + i
-    if addr >= 0 && addr < after_mems {
-      mem_addrs.push(addr)
-    }
-  }
-
-  let after_globals = ctx.store.counts().globals
-  for i in 0..<mod_.globals.length() {
-    let addr = before_globals + i
-    if addr >= 0 && addr < after_globals {
-      global_addrs.push(addr)
-    }
-  }
-
-  let after_tags = ctx.store.counts().tags
-  for i in 0..<mod_.tags.length() {
-    let addr = before_tags + i
-    if addr >= 0 && addr < after_tags {
-      tag_addrs.push(addr)
-    }
-  }
-
-  try {
-    let validated = @validator.ValidatedModule::new(mod_, features=ctx.features)
-    Some(
-      ctx.store.new_instance(
-        validated,
-        func_addrs~,
-        table_addrs~,
-        mem_addrs~,
-        global_addrs~,
-        tag_addrs~,
-        elem_values=Array::makei(mod_.elems.length(), _ => []),
-      ),
-    )
-  } catch {
-    _ => None
-  }
-}
-
-///|
-/// Try to instantiate a module source and check if it traps.
-/// Returns true if instantiation traps (for assert_trap with module).
+/// Try to instantiate a module source on the active engine and check if it traps.
 fn try_instantiate_source_traps(
   ctx : WastContext,
   source : @wat.WastModuleSource,
   expected_msg : String,
 ) -> Bool {
   let mod_ = @core_wast.parse_module_source(source) catch { _ => return false }
-  let imports = ctx.build_imports()
-  ctx.validate_core_module(mod_) catch {
-    _ => return false
+  let validated = ctx.validate_module_for_wast(mod_) catch { _ => return false }
+  match instantiate_ephemeral_wast_module(ctx, validated) {
+    Ok(_) => false
+    Err(JitBuildFailure(_)) => false
+    Err(ExecutionFailure(GuestTrap(message) | GuestExhaustion(message))) =>
+      wast_trap_message_matches(message, expected_msg)
+    Err(ExecutionFailure(_)) => false
   }
-  let before_instances = ctx.store.counts().instances
-  let before_funcs = ctx.store.counts().funcs
-  let before_tables = ctx.store.counts().tables
-  let before_mems = ctx.store.counts().mems
-  let before_globals = ctx.store.counts().globals
-  let before_tags = ctx.store.counts().tags
-  let trapped = try {
-    @executor.instantiate_module_with_imports(ctx.store, mod_, imports)
-    |> ignore
-    false
-  } catch {
-    error =>
-      match classify_runtime_failure(error) {
-        GuestTrap(message) => wast_trap_message_matches(message, expected_msg)
-        _ => false
-      }
-  }
-  if trapped && ctx.use_jit && ctx.jit_compiler is Some(_) {
-    if ctx.store.counts().instances > before_instances {
-      let trapped_instance = ctx.store.get_instance(
-        ctx.store.counts().instances - 1,
-      ) catch {
-        _ => return false
-      }
-      match ctx.try_compile_jit(mod_, trapped_instance) {
-        Ok(_) => ()
-        Err(_) => return false
-      }
-    } else {
-      match
-        build_partial_instance_for_trapped_module(
-          ctx, mod_, imports, before_funcs, before_tables, before_mems, before_globals,
-          before_tags,
-        ) {
-        Some(partial_instance) =>
-          match ctx.try_compile_jit(mod_, partial_instance) {
-            Ok(_) => ()
-            Err(_) => return false
-          }
-        None => ()
-      }
-    }
-  }
-  trapped
 }
 
 ///|
-fn WastContext::validate_core_module(
+/// Try to link and instantiate a module source on the active engine for `assert_unlinkable`.
+/// Parse, validation, and JIT compilation failures raise `WastRunnerError` rather than
+/// masquerading as unlinkable modules.
+fn try_instantiate_source_links(
+  ctx : WastContext,
+  source : @wat.WastModuleSource,
+  track_unsupported : Bool,
+) -> Bool raise WastRunnerError {
+  let mod_ = @core_wast.parse_module_source(source)
+  let validated = ctx.validate_module_for_wast(mod_) catch {
+    error => raise RuntimeError("module validation failed: \{error}")
+  }
+  match instantiate_ephemeral_wast_module(ctx, validated) {
+    Ok(_) => true
+    Err(JitBuildFailure(message)) =>
+      raise RuntimeError("JIT module compile failed: \{message}")
+    Err(ExecutionFailure(UnsupportedCapability(detail))) if track_unsupported =>
+      raise UnsupportedCapability(detail)
+    Err(ExecutionFailure(_)) => false
+  }
+}
+
+///|
+fn WastContext::validate_module_for_wast(
   self : WastContext,
   module_ : @types.Module,
-) -> Unit raise {
-  @validator.validate_module(module_, features=self.features)
+) -> @validator.ValidatedModule raise {
+  let validated = if self.engine.is_native() {
+    @validator.ValidatedModule::new_with_context(
+      module_,
+      features=self.features,
+    )
+  } else {
+    @validator.ValidatedModule::new(module_, features=self.features)
+  }
   @executor.validate_continuation_gc_storage(module_)
+  validated
 }
 
 ///|

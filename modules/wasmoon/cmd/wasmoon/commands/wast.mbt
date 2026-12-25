@@ -34,67 +34,28 @@ pub async fn run_testsuite(
   // report below it, and a heading with no report reads like a run that was
   // cut short rather than one that never started.
   println("Running WAST script: \{wast_path}")
-  let use_jit = !(engine is Interp)
-  let use_nova = engine is (Tiered | Nova)
   println("Engine: \{engine.name()}")
   println("=".repeat(50))
 
-  let mut compiled_modules = 0
-  let mut compiled_functions = 0
-  let mut attempts = 0
+  let stats = @wast.WastNativeStats::new()
   let mut last_compile_metrics = None
-  // Run WAST commands with JIT compiler callback
-  let jit_compiler : @core_jit.JITCompiler? = if use_jit {
-    Some(
-      JITCompiler((mod_, instance, store) => {
-        attempts += 1
-        if use_nova {
-          // Tiered exercises OSR at the first backedge. Nova never promotes.
-          // Cooperative WAST threads require poll sites in both modes.
-          try {
-            let ctx = @core_jit.bind_nova(
-              store,
-              @validator.ValidatedModule::new_with_context(mod_, features~),
-              instance,
-              budget=if engine is Tiered { Some(1) } else { None },
-              enable_cancellation=true,
-              formbt=engine is Tiered && formbt,
-              source_module=None,
-              instruction_sources=[],
-            )
-            compiled_modules += 1
-            return Ok(ctx)
-          } catch {
-            e => return Err("WAST \{engine.name()}: \{e}")
-          }
-        }
-        compile_native_module_context(
-          mod_,
-          instance,
-          store,
-          fn(count) {
-            compiled_modules += 1
-            compiled_functions += count
-            if @perf.enabled() {
-              last_compile_metrics = Some(@perf.export_json())
-            }
-          },
-          formbt~,
-          features~,
-        ).map_err(message => "WAST " + message)
-      }),
-    )
+  let on_module_bound : ((@core_jit.JITModuleContext, @runtime.Store) -> Unit)? = if engine
+    is Eager &&
+    @perf.enabled() {
+    Some(fn(_, _) { last_compile_metrics = Some(@perf.export_json()) })
   } else {
     None
   }
   let result = @wast.run_wast_commands(
     script,
-    use_jit~,
+    engine~,
+    formbt~,
     show_success~,
     features~,
     nan_canonicalization~,
     wasmtime_validation~,
-    jit_compiler~,
+    stats~,
+    on_module_bound~,
     register_named_modules=match
       @env.get_env_var("WASMOON_WAST_REGISTER_NAMED_MODULES") {
       Some(value) => is_truthy_env(value)
@@ -123,13 +84,13 @@ pub async fn run_testsuite(
       Some(v) => is_truthy_env(v)
       None => false
     }) {
-    if use_nova {
+    if engine is (Tiered | Nova) {
       println(
-        "WAST \{engine.name()} trace: attempts=\{attempts} bound_modules=\{compiled_modules}",
+        "WAST \{engine.name()} trace: attempts=\{stats.attempts} bound_modules=\{stats.compiled_modules}",
       )
     } else {
       println(
-        "WAST JIT trace: attempts=\{attempts} compiled_modules=\{compiled_modules} compiled_functions=\{compiled_functions}",
+        "WAST JIT trace: attempts=\{stats.attempts} compiled_modules=\{stats.compiled_modules} compiled_functions=\{stats.compiled_functions}",
       )
     }
   }

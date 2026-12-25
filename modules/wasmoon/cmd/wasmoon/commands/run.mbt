@@ -51,7 +51,17 @@ fn format_value(v : @types.Value) -> String {
 }
 
 ///|
-using @compiler {build_compile_mask, find_exported_func_idx, use_closed_table}
+using @compiler {find_exported_func_idx, use_closed_table}
+
+///|
+using @core_jit {
+  bind_loaded_artifact,
+  default_compile_roots,
+  prepare_native_module,
+}
+
+///|
+pub using @core_jit {type Engine}
 
 ///|
 priv struct LoadedRunModule {
@@ -334,24 +344,6 @@ pub(all) struct RunOptions {
 }
 
 ///|
-pub(all) enum Engine {
-  Interp
-  Eager
-  Nova
-  Tiered
-}
-
-///|
-fn Engine::name(self : Engine) -> String {
-  match self {
-    Interp => "interp"
-    Nova => "nova"
-    Tiered => "tiered"
-    Eager => "eager"
-  }
-}
-
-///|
 /// Validate all inputs under the same policy before binding the shared Store.
 pub async fn run_with_options(
   wasm_path : String,
@@ -583,6 +575,7 @@ async fn run_with_options_in_cache(
   }
   let mut dwarf_builder : @wasmoon_jit.DWARFBuilder? = None
   let contexts : Array[@core_jit.JITModuleContext] = []
+  let contexts_by_instance : Map[Int32, @core_jit.JITModuleContext] = Map([])
   let entry = find_exported_func_idx(mod_, func_name)
   let tiered_caches = if engine is Tiered {
     let has_binary = (entry is Some(_) && wasm_binary is Some(_)) ||
@@ -661,20 +654,15 @@ async fn run_with_options_in_cache(
         None
       }
       let cached = if engine is Tiered && cached_artifact is Some(loaded) {
-        match
-          bind_native_module_context(
-            module_,
-            instance,
-            store,
-            loaded,
-            validated=Some(evidence),
-          ) {
-          Ok(context) => {
-            @logger.debug("JIT: cache hit (tiered)")
-            Some(context)
-          }
-          Err(message) => raise LinkErrorDetail(message)
-        }
+        let context = bind_loaded_artifact(
+          module_,
+          instance,
+          store,
+          loaded,
+          validated=Some(evidence),
+        )
+        @logger.debug("JIT: cache hit (tiered)")
+        Some(context)
       } else if !cache_probed && caches is Some(group) {
         bind_cached_jit(
           module_,
@@ -697,38 +685,28 @@ async fn run_with_options_in_cache(
               if on_cache_hit is Some(notify) {
                 notify(true, true)
               }
-              match
-                bind_native_module_context(
-                  module_,
-                  instance,
-                  store,
-                  loaded,
-                  validated=Some(evidence),
-                ) {
-                Ok(ctx) => ctx
-                Err(message) => raise LinkErrorDetail(message)
-              }
+              bind_loaded_artifact(
+                module_,
+                instance,
+                store,
+                loaded,
+                validated=Some(evidence),
+              )
             }
             None =>
-              match
-                compile_eager_preload(
-                  module_,
-                  evidence,
-                  instance,
-                  store,
-                  bytes,
-                  sources,
-                  formbt,
-                  dump_on_trap,
-                  skip_lookup=cache_probed,
-                  cache_dir_override~,
-                  on_cache_hit=on_cache_hit.map(notify => {
-                    hit => notify(true, hit)
-                  }),
-                ) {
-                Ok(ctx) => ctx
-                Err(message) => raise LinkErrorDetail(message)
-              }
+              compile_eager_preload(
+                module_,
+                evidence,
+                instance,
+                store,
+                bytes,
+                sources,
+                formbt,
+                dump_on_trap,
+                skip_lookup=cache_probed,
+                cache_dir_override~,
+                on_cache_hit=on_cache_hit.map(notify => hit => notify(true, hit)),
+              )
           }
           if @perf.enabled() {
             write_compile_metrics(@perf.export_json())
@@ -750,18 +728,14 @@ async fn run_with_options_in_cache(
               }
               report_run_jit_cache(false, None)
               record_run_phase(run_metrics, "cache_write_and_report")
-              match
-                bind_native_module_context(
-                  module_,
-                  instance,
-                  store,
-                  loaded,
-                  validated=Some(evidence),
-                  load_error_prefix="Failed to load JIT module",
-                ) {
-                Ok(ctx) => ctx
-                Err(message) => raise LinkErrorDetail(message)
-              }
+              bind_loaded_artifact(
+                module_,
+                instance,
+                store,
+                loaded,
+                validated=Some(evidence),
+                load_error_prefix="Failed to load JIT module",
+              )
             }
             None =>
               compile_eager_main(
@@ -806,16 +780,17 @@ async fn run_with_options_in_cache(
       } else if cached is Some(ctx) {
         ctx
       } else {
-        @core_jit.bind_nova(
+        @core_jit.bind_engine(
           store,
           evidence,
           instance,
+          engine~,
+          tier_budget=@core_jit.DEFAULT_TIERED_BUDGET,
           source_module=bytes,
           instruction_sources=sources,
-          budget=if engine is Tiered { Some(32_000_000) } else { None },
           formbt=engine is Tiered && formbt,
           closed_store=!preload && closed_store,
-        )
+        ).unwrap()
       }
       errdefer close_context(ctx)
       if cached is None && caches is Some(group) {
@@ -835,7 +810,9 @@ async fn run_with_options_in_cache(
       if debug && evidence.start() is Some(index) {
         @logger.debug("Native start: function \{index}")
       }
-      ctx.run_start(store, instance, evidence) catch {
+      ctx.run_start(store, instance, evidence, lookup_owner=owner => {
+        contexts_by_instance.get(owner.store_index())
+      }) catch {
         error if engine is Eager &&
           ctx.jit_module.get_last_trap_report() is Some(_) => {
           report_eager_trap(
@@ -851,6 +828,7 @@ async fn run_with_options_in_cache(
         }
         error => raise error
       }
+      contexts_by_instance.set(instance.store_index(), ctx)
       contexts.push(ctx)
       instance
     })
@@ -903,17 +881,52 @@ async fn run_with_options_in_cache(
       Nova | Tiered | Eager => {
         let ctx = contexts[contexts.length() - 1]
         defer record_run_phase(run_metrics, "invoke_including_hostcalls")
-        ctx.call_core_func(store, instance, func_idx, args) catch {
-          Exit(status) => return status
-          err => {
-            match err {
-              Trap(_, message) if engine is Eager =>
-                report_eager_trap(ctx.jit_module, message, dwarf_builder)
-              HostInvocation(error) => @logger.error(error.to_string())
-              UncaughtException => @logger.error("JIT Trap: uncaught exception")
-              _ => @logger.error(err.to_string())
-            }
+        let resolved = @core_jit.resolve_core_call(
+          store,
+          instance,
+          Some(ctx),
+          func_idx,
+          lookup_owner=owner => contexts_by_instance.get(owner.store_index()),
+        ) catch {
+          error => {
+            @logger.error(error.to_string())
             return 1
+          }
+        }
+        match resolved {
+          Native(target_instance, target_ctx, target_idx) =>
+            target_ctx.call_core_func(store, target_instance, target_idx, args) catch {
+              Exit(status) => return status
+              err => {
+                match err {
+                  Trap(_, message) if engine is Eager =>
+                    report_eager_trap(
+                      target_ctx.jit_module,
+                      message,
+                      dwarf_builder,
+                    )
+                  HostInvocation(error) => @logger.error(error.to_string())
+                  UncaughtException =>
+                    @logger.error("JIT Trap: uncaught exception")
+                  _ => @logger.error(err.to_string())
+                }
+                return 1
+              }
+            }
+          Host(target_instance, target_idx) => {
+            let values = @executor.call_func_by_index(
+              store, target_instance, target_idx, args,
+            ) catch {
+              HostExit(code) => return code
+              e => {
+                @logger.error("\{e}")
+                return 1
+              }
+            }
+            if wasi_ctx is Some(ctx) && ctx.exit_code is Some(status) {
+              return status
+            }
+            values
           }
         }
       }
@@ -1126,19 +1139,14 @@ async fn compile_eager_main(
   explore~ : RunExploration? = None,
 ) -> @core_jit.JITModuleContext raise @runtime.RuntimeError {
   @logger.debug("JIT: Compiling module...")
-  let input = match
-    prepare_native_module(
-      mod_,
-      instance,
-      store,
-      Some(validated),
-      validated.features(),
-      wasm_binary,
-      entry~,
-    ) {
-    Ok(input) => input
-    Err(message) => raise LinkErrorDetail(message)
-  }
+  let input = prepare_native_module(
+    mod_,
+    instance,
+    store,
+    validated,
+    wasm_binary,
+    entry~,
+  )
   let mod_ = input.lowered
   let closed_table = use_closed_table(mod_, closed_store~)
   let report = explore.map(request => {
@@ -1235,19 +1243,15 @@ async fn compile_eager_main(
     report_cache_write(result.write_result),
   )
   record_run_phase(run_metrics, "cache_write_and_report")
-  match
-    bind_native_module_context(
-      mod_,
-      instance,
-      store,
-      loaded,
-      validated=Some(input.validated),
-      debug_db~,
-      load_error_prefix="Failed to load JIT module",
-    ) {
-    Ok(context) => context
-    Err(message) => raise LinkErrorDetail(message)
-  }
+  bind_loaded_artifact(
+    mod_,
+    instance,
+    store,
+    loaded,
+    validated=Some(input.validated),
+    debug_db~,
+    load_error_prefix="Failed to load JIT module",
+  )
 }
 
 ///|

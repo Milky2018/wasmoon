@@ -23,7 +23,7 @@ pub fn format_action(@wat.WastAction) -> String
 
 pub fn invoke_action(CoreWastContext, @wat.WastAction) -> Array[@types.Value] raise WastRunnerError
 
-pub fn invoke_script_action(@runtime.Store, WastModules, @wat.WastAction, invoke_native? : (String?, @runtime.ModuleInstance, String, Array[@types.Value]) -> Array[@types.Value]? raise WastRunnerError) -> Array[@types.Value] raise WastRunnerError
+pub fn invoke_script_action(@runtime.Store, WastModules, @wat.WastAction, invoke_native? : (@runtime.ModuleInstance, Int32, Array[@types.Value]) -> Array[@types.Value] raise WastRunnerError) -> Array[@types.Value] raise WastRunnerError
 
 pub fn parse_module_source(@wat.WastModuleSource) -> @types.Module raise WastRunnerError
 
@@ -69,7 +69,7 @@ type WastModules
 pub fn WastModules::WastModules(Map[String, @runtime.ModuleInstance]) -> Self
 pub fn WastModules::build_imports(Self, @runtime.Store) -> @runtime.Imports
 pub fn WastModules::clear(Self) -> Unit
-pub fn WastModules::definition(Self, String?) -> @types.Module?
+pub fn WastModules::definition(Self, String?) -> @validator.ValidatedModule?
 pub fn WastModules::inherit_definitions(Self, Self) -> Unit
 pub fn WastModules::instance(Self, String?) -> @runtime.ModuleInstance?
 pub fn WastModules::publish(Self, @runtime.ModuleInstance, String?) -> Unit
@@ -93,9 +93,10 @@ pub(open) trait WastEngine {
   fn modules(Self) -> WastModules
   fn store(Self) -> @runtime.Store
   fn closed(Self) -> Bool
-  fn instantiate(Self, @types.Module, String?) -> Unit raise
-  fn validate(Self, @types.Module) -> Unit raise
+  fn instantiate_validated(Self, @validator.ValidatedModule, String?) -> Unit raise
+  fn validate(Self, @types.Module) -> @validator.ValidatedModule raise
   fn invoke(Self, @wat.WastAction) -> Array[@types.Value] raise WastRunnerError
   fn source_is_invalid(Self, @wat.WastModuleSource, String) -> Bool raise WastRunnerError
   fn source_traps(Self, @wat.WastModuleSource, String) -> Bool
+  fn source_links(Self, @wat.WastModuleSource, Bool) -> Bool raise WastRunnerError
 }
