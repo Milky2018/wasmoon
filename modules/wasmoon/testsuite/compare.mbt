@@ -13,6 +13,7 @@ pub(all) enum CompareMode {
 struct CompareResult {
   jit_result : Result[Array[@types.Value], String]
   tiered_result : Result[Array[@types.Value], String]?
+  nova_result : Result[Array[@types.Value], String]?
   interp_result : Result[Array[@types.Value], String]
   match_ : Bool
 }
@@ -31,9 +32,17 @@ pub fn compare_result_errors_contain(
   if !base_ok {
     return false
   }
-  match result.tiered_result {
+  let tiered_ok = match result.tiered_result {
     None => true
     Some(Err(tiered_error)) => tiered_error.contains(expected)
+    Some(Ok(_)) => false
+  }
+  if !tiered_ok {
+    return false
+  }
+  match result.nova_result {
+    None => true
+    Some(Err(nova_error)) => nova_error.contains(expected)
     Some(Ok(_)) => false
   }
 }
@@ -112,22 +121,20 @@ fn values_array_equal(
 
 ///|
 fn early_compare_error(mode : CompareMode, err : String) -> CompareResult {
+  let opt_err = if mode is All { Some(Err(err)) } else { None }
   {
     jit_result: Err(err),
-    tiered_result: if mode is All {
-      Some(Err(err))
-    } else {
-      None
-    },
+    tiered_result: opt_err,
+    nova_result: opt_err,
     interp_result: Err(err),
     match_: false,
   }
 }
 
 ///|
-/// Run a function with both JIT and interpreter, compare results.
-/// By default (`CompareMode::All`), verifies both `Eager` and `Tiered`
-/// (first-backedge OSR) against the interpreter.
+/// Run a function across JIT engines and the interpreter, comparing results.
+/// By default (`CompareMode::All`), verifies `Eager`, `Tiered` (first-backedge
+/// OSR), and `Nova` (pure baseline) against `Interp`.
 pub fn compare_jit_interp(
   source : String,
   func_name : String,
@@ -168,11 +175,17 @@ pub fn compare_jit_interp(
       mode=Jit,
     )
     let (tiered_result, tiered_addrs) = run_jit_with_addrs(
-      mod_,
+      mod_.snapshot(),
       idx,
       args,
       mode=Tiered,
       tier_budget=@core_jit.TEST_TIERED_BUDGET,
+    )
+    let (nova_result, nova_addrs) = run_jit_with_addrs(
+      mod_,
+      idx,
+      args,
+      mode=Nova,
     )
     let eager_match = match (eager_result, interp_result) {
       (Ok(jv), Ok(iv)) =>
@@ -194,11 +207,22 @@ pub fn compare_jit_interp(
         )
       _ => false
     }
+    let nova_match = match (nova_result, interp_result) {
+      (Ok(nv), Ok(iv)) =>
+        values_array_equal(
+          nv,
+          iv,
+          a_func_addrs=nova_addrs,
+          b_func_addrs=interp_addrs,
+        )
+      _ => false
+    }
     return {
       jit_result: eager_result,
       tiered_result: Some(tiered_result),
+      nova_result: Some(nova_result),
       interp_result,
-      match_: eager_match && tiered_match,
+      match_: eager_match && tiered_match && nova_match,
     }
   }
 
@@ -213,7 +237,7 @@ pub fn compare_jit_interp(
       )
     _ => false // Success parity never accepts an error from either engine.
   }
-  { jit_result, tiered_result: None, interp_result, match_, }
+  { jit_result, tiered_result: None, nova_result: None, interp_result, match_, }
 }
 
 ///|
@@ -309,14 +333,18 @@ pub fn CompareResult::to_string(self : CompareResult) -> String {
   let jit_str = format_compare_side(self.jit_result)
   let interp_str = format_compare_side(self.interp_result)
   let match_str = if self.match_ { "MATCH" } else { "MISMATCH" }
-  if !self.match_ && self.tiered_result is Some(tiered) {
-    let tiered_str = format_compare_side(tiered)
-    (
-      $|JIT: \{jit_str}
-      $|Tiered: \{tiered_str}
-      $|Interpreter: \{interp_str}
-      $|Result: \{match_str}
-    )
+  if !self.match_ &&
+    (self.tiered_result is Some(_) || self.nova_result is Some(_)) {
+    let lines = ["JIT: \{jit_str}"]
+    if self.tiered_result is Some(tiered) {
+      lines.push("Tiered: \{format_compare_side(tiered)}")
+    }
+    if self.nova_result is Some(nova) {
+      lines.push("Nova: \{format_compare_side(nova)}")
+    }
+    lines.push("Interpreter: \{interp_str}")
+    lines.push("Result: \{match_str}")
+    lines.join("\n")
   } else {
     (
       $|JIT: \{jit_str}

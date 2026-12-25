@@ -87,7 +87,13 @@ async fn main {
     },
   )
   let mut failures = 0
-  for mode in [[], ["--engine", "interp"]] {
+  for
+    mode in [
+      ["--engine", "interp"],
+      ["--engine", "nova"],
+      ["--engine", "tiered"],
+      ["--engine", "eager"],
+    ] {
     let dir = @fs.tmpdir(prefix="wasmoon-p1-")
     defer @fs.remove(dir, recursive=true)
     for (file, expected, options) in cases {

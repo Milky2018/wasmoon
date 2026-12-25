@@ -155,7 +155,9 @@ async fn main {
   let dump = args.flags.get("dump") == Some(true)
   let mut failed = false
   let mut interp_passed = None
-  let modes = args.values.get("engine").unwrap_or(["interp", "tiered", "eager"])
+  let modes = args.values
+    .get("engine")
+    .unwrap_or(["interp", "nova", "tiered", "eager"])
   for mode in modes {
     guard ["interp", "nova", "eager", "tiered"].contains(mode) else {
       fail("unknown engine " + mode)

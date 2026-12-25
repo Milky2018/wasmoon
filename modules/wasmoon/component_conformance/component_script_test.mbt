@@ -12,7 +12,20 @@ async fn run_script_fixture(
     error => fail(error.to_string())
   }
   defer (@fs.remove(path) catch { _ => () })
-  @component_conformance.run_component_script(path, Json)
+  let first = @component_conformance.run_component_script(
+    path,
+    Json,
+    engine=Interp,
+  )
+  for engine in [@core_jit.Nova, Tiered, Eager] {
+    let status = @component_conformance.run_component_script(
+      path,
+      Json,
+      engine~,
+    )
+    assert_eq(status, first)
+  }
+  first
 }
 
 ///|

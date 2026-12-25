@@ -387,7 +387,7 @@ async fn main {
     fail("invalid profile")
   }
   let mode = args.values["mode"][0]
-  guard ["both", "interp", "tiered", "eager", "wasmtime"].contains(mode) else {
+  guard ["both", "interp", "nova", "tiered", "eager", "wasmtime"].contains(mode) else {
     fail("invalid mode")
   }
   let filter = args.values["filter"][0]
@@ -484,7 +484,12 @@ async fn main {
     println("Results: " + dir)
   }
   for name in names {
-    for m in (if mode == "both" { ["interp", "tiered"] } else { [mode] }) {
+    for
+      m in (if mode == "both" {
+        ["interp", "nova", "tiered", "eager"]
+      } else {
+        [mode]
+      }) {
       for
         pending in (if name == "p1_poll_oneoff_stdio" {
           [false, true]

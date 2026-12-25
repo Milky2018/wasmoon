@@ -19,6 +19,7 @@ import {
 import {
   "moonbitlang/core/async",
   "Milky2018/wasmoon/component_conformance",
+  "Milky2018/wasmoon/jit/execution" @core_jit,
   "moonbitlang/core/async/fs",
 } for "test"
 

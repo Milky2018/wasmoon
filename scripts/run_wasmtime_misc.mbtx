@@ -264,6 +264,11 @@ async fn run_case(
   if c.config.get("hogs_memory") == Some(true) && !high {
     return done("deferred", "Upstream marks this test hogs_memory")
   }
+  if mode == "nova" && c.config.get("stack_switching") == Some(true) {
+    return done(
+      "unsupported", "Nova baseline delegates stack_switching to Tiered/Eager",
+    )
+  }
   let cmd = [binary, "test", c.path, "--wasmtime-validation"]
   if c.config.get("nan_canonicalization") == Some(true) {
     cmd.push("-W")
@@ -382,7 +387,7 @@ async fn main {
     return
   }
   let modes = match args.values["mode"][0] {
-    "both" => ["interp", "tiered", "eager"]
+    "both" => ["interp", "nova", "tiered", "eager"]
     "eager" | "tiered" | "nova" | "interp" as m => [m]
     _ => fail("invalid mode")
   }
