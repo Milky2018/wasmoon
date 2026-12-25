@@ -125,6 +125,26 @@ pub fn resolver_stub(arm : Bool) -> @obj.UnlinkedCodeObject raise Error {
 }
 
 ///|
+/// Budgets at or above this threshold reserve bit 0 of the 64-bit budget
+/// cell to record that at least one invocation has returned or tail-called.
+/// Smaller test budgets keep exact unit debits for deterministic OSR gates.
+pub const RETURN_MARK_MIN_BUDGET : Int32 = 1024
+
+///|
+pub fn supports_return_mark(budget : Int32) -> Bool {
+  budget >= RETURN_MARK_MIN_BUDGET
+}
+
+///|
+pub fn initial_budget_cell(budget : Int32) -> Int64 {
+  if supports_return_mark(budget) {
+    budget.to_int64() & -2L
+  } else {
+    budget.to_int64()
+  }
+}
+
+///|
 /// Estimate work in emitted bytes, including Liftoff's allowances for
 /// a call (1000) and the budget check (20). Fold the cost at compile time.
 fn Compiler::debit(
@@ -138,8 +158,10 @@ fn Compiler::debit(
     Some(start) => out.pc() - start
     None => out.pc() + 1000
   }
-  let cost = (distance + 20).min((budget / 4).max(1))
-  out.debit(self.index, cost, osr)
+  let raw_cost = (distance + 20).min((budget / 4).max(1))
+  let mark = supports_return_mark(budget)
+  let cost = if mark { ((raw_cost + 1) & -2).max(2) } else { raw_cost }
+  out.debit(self.index, cost, osr, mark_return=mark && osr is None)
 }
 
 ///|
@@ -165,7 +187,15 @@ fn Asm::load_table(
 
 ///|
 /// Saturate at zero and preserve -1 if a nested call already promoted us.
-fn Asm::debit(self : Asm, index : Int32, cost : Int32, osr : Int32?) -> Unit {
+/// When return marking is active, even debits preserve bit 0 across backedges
+/// while non-exhausted returns set bit 0 (`odd - even != 0`).
+fn Asm::debit(
+  self : Asm,
+  index : Int32,
+  cost : Int32,
+  osr : Int32?,
+  mark_return~ : Bool = false,
+) -> Unit {
   self.load(11, self.sp, 0)
   self.load_table(11, 11, NovaCells)
   let offset = if self.arm && index >= 2048 {
@@ -180,6 +210,9 @@ fn Asm::debit(self : Asm, index : Int32, cost : Int32, osr : Int32?) -> Unit {
   if osr is None {
     self.test_zero(0, wide=true)
     self.jump(skip, cond=RawLe)
+    if mark_return && !self.binary_immediate(Or, true, 0, 0, 1L) {
+      abort("expected 64-bit immediate OR encoding for return mark")
+    }
   }
   if self.arm && cost > 4095 {
     self.imm(1, cost.to_int64())

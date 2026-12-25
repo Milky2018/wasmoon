@@ -938,3 +938,166 @@ async test "Tiered cache isolates formbt promotions and preserves void-leaf trap
     content="Some(0)",
   )
 }
+
+///|
+async test "Repeated callee backedge expiry promotes ordinary entry and resumes cached locals" {
+  let dir = @fs.tmpdir(prefix="wasmoon-nova-repeated-callee-")
+  defer @fs.remove(dir, recursive=true)
+  // Exercise both cached scalar local slots (1..5), uncached integer/float
+  // locals, a live operand-stack prefix, and two distinct loop exits.
+  let source =
+    #|(module
+    #|  (func $step (param $mode i32) (param $trips i32) (result i64)
+    #|    (local $a i64) (local $b i64) (local $c i64) (local $d i64) (local $f f64)
+    #|    i64.const 1 local.set $a
+    #|    i64.const 2 local.set $b
+    #|    i64.const 3 local.set $c
+    #|    i64.const 4 local.set $d
+    #|    f64.const 5.0 local.set $f
+    #|    i64.const 1000
+    #|    local.get $mode
+    #|    if
+    #|      loop
+    #|        local.get $a local.get $trips i64.extend_i32_u i64.const 2 i64.mul i64.add local.set $a
+    #|        local.get $b i64.const 20 i64.add local.set $b
+    #|        local.get $c i64.const 200 i64.add local.set $c
+    #|        local.get $d i64.const 2000 i64.add local.set $d
+    #|        local.get $f f64.const 2.5 f64.add local.set $f
+    #|        local.get $trips i32.const 1 i32.sub local.tee $trips br_if 0
+    #|      end
+    #|    else
+    #|      loop
+    #|        local.get $a local.get $trips i64.extend_i32_u i64.add local.set $a
+    #|        local.get $b i64.const 10 i64.add local.set $b
+    #|        local.get $c i64.const 100 i64.add local.set $c
+    #|        local.get $d i64.const 1000 i64.add local.set $d
+    #|        local.get $f f64.const 1.5 f64.add local.set $f
+    #|        local.get $trips i32.const 1 i32.sub local.tee $trips br_if 0
+    #|      end
+    #|    end
+    #|    local.get $a i64.add
+    #|    local.get $b i64.add
+    #|    local.get $c i64.add
+    #|    local.get $d i64.add
+    #|    local.get $f i64.trunc_f64_s i64.add)
+    #|  (func (param $mode i32) (param $trips i32) (result i64)
+    #|    local.get $mode local.get $trips call $step))
+  fn expected(mode : Int64, n : Int64) -> Int64 {
+    let sum = n * (n + 1L) / 2L
+    if mode == 0L {
+      1000L +
+      (1L + sum) +
+      (2L + 10L * n) +
+      (3L + 100L * n) +
+      (4L + 1000L * n) +
+      (5L + n * 3L / 2L)
+    } else {
+      1000L +
+      (1L + 2L * sum) +
+      (2L + 20L * n) +
+      (3L + 200L * n) +
+      (4L + 2000L * n) +
+      (5L + n * 5L / 2L)
+    }
+  }
+  for mode in [0L, 1L] {
+    let caches = if mode == 0L {
+      Some(@wasmoon_jit.TieredCaches::new(dir))
+    } else {
+      None
+    }
+    let jm = lazy_module(source, budget=Some(20480), caches?)
+    defer jm.close()
+    let caller = jm.get_func(1).unwrap()
+    let step = jm.get_func(0).unwrap()
+    // First return marks $step as a multi-call callee without exhausting budget.
+    assert_eq(jm.call_with_context(caller, [mode, 1L]), [expected(mode, 1L)])
+    assert_eq(jm.nova_counts(), (2, 0))
+    assert_eq(jm.nova_osr_count(), 0)
+    // Second call expires mid-loop on a backedge, promotes $step's ordinary
+    // entry directly, reloads cached locals, and finishes in Nova without OSR.
+    assert_eq(jm.call_with_context(caller, [mode, 220L]), [expected(mode, 220L)])
+    assert_eq(jm.nova_osr_count(), 0)
+    assert_eq(jm.nova_counts(), (2, 1))
+    assert_false(jm.nova.unwrap().entries.is_mutable_callee(0))
+    // Subsequent direct and exported calls enter the promoted Tier 1 body.
+    assert_eq(jm.call_with_context(caller, [mode, 220L]), [expected(mode, 220L)])
+    assert_eq(jm.call_with_context(step, [mode, 220L]), [expected(mode, 220L)])
+    assert_eq(jm.nova_osr_count(), 0)
+    assert_eq(jm.nova_counts(), (2, 1))
+    if caches is Some(group) {
+      for cache in group.values() {
+        inspect(cache.flush() is Some(Ok(_)), content="true")
+      }
+    }
+  }
+
+  // The promoted ordinary body from the repeated-callee backedge is persisted.
+  let warm = lazy_module(
+    source,
+    budget=Some(20480),
+    caches=@wasmoon_jit.TieredCaches::new(dir),
+  )
+  defer warm.close()
+  let warm_step = warm.get_func(0).unwrap()
+  assert_eq(warm.call_with_context(warm_step, [0L, 12L]), [expected(0L, 12L)])
+  assert_eq(warm.nova.unwrap().stats.cached, 1)
+  assert_eq(warm.nova_counts(), (0, 0))
+  assert_eq(warm.nova_osr_count(), 0)
+}
+
+///|
+test "Single-call loops still OSR immediately while huge second calls fall back after grace" {
+  let wat =
+    #|(module
+    #|  (func (param $n i32) (result i64) (local $acc i64)
+    #|    loop
+    #|      local.get $acc local.get $n i64.extend_i32_u i64.add local.set $acc
+    #|      local.get $n i32.const 1 i32.sub local.tee $n br_if 0
+    #|    end
+    #|    local.get $acc))
+  fn tri(n : Int64) -> Int64 {
+    n * (n + 1L) / 2L
+  }
+  // 0 prior returns: first-invocation long loop still compiles OSR immediately.
+  let first_call = lazy_module(wat, budget=Some(4096))
+  defer first_call.close()
+  let f0 = first_call.get_func(0).unwrap()
+  assert_eq(first_call.call_with_context(f0, [500L]), [tri(500L)])
+  assert_eq(first_call.nova_osr_count(), 1)
+  assert_eq(first_call.nova_counts(), (1, 0))
+
+  // 1 prior return followed by a loop far exceeding grace: promotes ordinary
+  // entry first, then falls back to OSR once the grace window also expires.
+  let huge_second = lazy_module(wat, budget=Some(4096))
+  defer huge_second.close()
+  let f1 = huge_second.get_func(0).unwrap()
+  assert_eq(huge_second.call_with_context(f1, [1L]), [1L])
+  assert_eq(huge_second.call_with_context(f1, [2000L]), [tri(2000L)])
+  assert_eq(huge_second.nova_counts(), (1, 1))
+  assert_eq(huge_second.nova_osr_count(), 1)
+
+  // CodeBytes failure during repeated-callee promotion rolls back cleanly and
+  // leaves ordinary entry promotion armed for the next call.
+  let limit = 1048576L
+  let quota = @runtime.ResourceBudget::new(code_bytes=limit)
+  let gated = lazy_module(wat, budget=Some(4096), resource_budget=Some(quota))
+  defer gated.close()
+  let f2 = gated.get_func(0).unwrap()
+  assert_eq(gated.call_with_context(f2, [1L]), [1L])
+  let before = quota.used(CodeBytes)
+  let lease = quota.reserve(CodeBytes, limit - before)
+  try gated.call_with_context(f2, [500L]) catch {
+    JITResourceLimit(CodeBytes) => ()
+    e => fail("unexpected error: \{e}")
+  } noraise {
+    _ => fail("expected repeated-callee promotion code quota failure")
+  }
+  lease.release()
+  assert_eq(quota.used(CodeBytes), before)
+  assert_eq(gated.nova_osr_count(), 0)
+  assert_eq(gated.nova_counts(), (1, 0))
+  assert_eq(gated.call_with_context(f2, [500L]), [tri(500L)])
+  assert_eq(gated.nova_osr_count(), 0)
+  assert_eq(gated.nova_counts(), (1, 1))
+}

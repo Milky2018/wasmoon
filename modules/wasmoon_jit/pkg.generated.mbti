@@ -213,6 +213,8 @@ pub fn native_value_slot_read(Int64, Int32) -> Int64
 
 pub fn native_value_slot_write(Int64, Int32, Int64) -> Unit
 
+pub fn nova_initial_budget_cell(Int32?) -> Int64
+
 pub fn plan_hostcall_import_trampoline_layout(ArrayView[@types.ValueType], ArrayView[@types.ValueType]) -> HostcallImportTrampolineLayout
 
 pub fn private_table_targets(@types.Module) -> Map[Int32, Int32]
@@ -451,14 +453,17 @@ pub fn NativeCallableBatch::register_linked_code(Self, FixedArray[Int64], Array[
 pub fn NativeCallableBatch::release(Self) -> Unit
 
 type NativeEntryTable
+pub fn NativeEntryTable::begin_repeated_callee_promotion(Self, Int32, Int32?) -> Int64?
 pub fn NativeEntryTable::has_body(Self, Int32) -> Bool?
 pub fn NativeEntryTable::install(Self, @wasmoon_compiler.NovaCompiler, Int32, budget~ : Int32?, optimize~ : Bool, osr_ordinal? : Int32, cache? : TieredCache?, code_quota~ : @ffi.Quota?) -> @installer.InstalledCode raise
 pub fn NativeEntryTable::install_single(Self, @wasmoon_compiler.NovaCompiler, Int32, budget~ : Int32?, optimize~ : Bool, osr_ordinal? : Int32, cache? : TieredCache?, code_quota~ : @ffi.Quota?) -> InstalledNovaBody raise
+pub fn NativeEntryTable::is_final(Self, Int32) -> Bool
 pub fn NativeEntryTable::is_mutable_callee(Self, Int32) -> Bool
 pub fn NativeEntryTable::new(Int32, Int32, code_quota~ : @ffi.Quota?) -> Self raise @installer.JitInstallError
-pub fn NativeEntryTable::publish(Self, Int32, Int64, Int64) -> Unit
+pub fn NativeEntryTable::publish(Self, Int32, Int64, Int64, final_body? : Bool) -> Unit
 pub fn NativeEntryTable::release(Self) -> Unit
 pub fn NativeEntryTable::rollback_last_body(Self, InstalledNovaBody) -> Unit
+pub fn NativeEntryTable::settle_final(Self, Int32) -> Int64
 pub fn NativeEntryTable::target_address(Self, Int32) -> Int64
 
 type NativeFiber

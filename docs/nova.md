@@ -64,7 +64,7 @@ resumable calls preserve compilation diagnostics and `JITResourceLimit(CodeBytes
 | First call with a cached promotion | Link and publish the batch, then enter the requested MilkIR body. |
 | First call without a cached promotion | Compile only the requested body with Nova, publish Tier 0 code and enter it. |
 | Baseline execution | Debit the function's budget on returns, tail calls and taken loop backedges. |
-| Exhausted budget on an eligible backedge | Transfer the current invocation to a private Tier 1 loop continuation. |
+| Exhausted budget on an eligible backedge | If the function has already returned under a production budget (`>= 1024`), promote its ordinary Tier 1 entry and let the active loop finish under a one-window grace budget; otherwise (or if the grace budget also expires) transfer the current invocation to a private Tier 1 loop continuation. |
 | First ordinary call after exhaustion | Reuse a promotion from another instance if available. Otherwise compile the complete function through MilkIR and publish its Tier 1 entry. |
 
 Nova estimates work from emitted machine code. A backedge costs the byte
@@ -91,8 +91,9 @@ Nova records the loop's preorder instruction ordinal and shares entry
 signatures across loops with the same operand layout. Taken backedges move
 operands and merge cached locals into the header's expected locations.
 The [cold path](../modules/wasmoon_compiler/nova/osr.mbt) spills the header
-registers and passes the ordinal to a shared resolver call. Ordinal zero
-selects ordinary entry resolution.
+registers and passes the ordinal to the resolver. Ordinal zero selects
+ordinary entry resolution; a zero return value reloads the header's cached
+locals and resumes the Nova loop after an in-place ordinary promotion.
 
 The continuation receives current parameters, declared locals, the operand
 stack below the loop arguments, and the loop arguments in that order. It
@@ -113,8 +114,10 @@ does not run again. Recursive calls use the ordinary function entry.
 
 Each instance caches continuations by function index and loop ordinal.
 They share the installation, code quota and lifetime of ordinary bodies.
-They never enter the function table or the persistent cache. An invocation
-that later calls the same function can pay for a second MilkIR compilation.
+They never enter the function table or the persistent cache. Single-call
+loops that transfer through OSR and are later called again can pay for a
+second MilkIR compilation, whereas repeatedly-called helpers promote their
+ordinary Tier 1 entry directly when a loop backedge expires.
 `nova_osr_count()` counts installed continuations separately from
 `nova_counts()`.
 

@@ -730,3 +730,40 @@ test "lazy NovaCompiler promotion matches eager codegen across transitive inlini
     }
   }
 }
+
+///|
+test "Nova encodes return-mark debits and resumable multi-loop OSR exits on both targets" {
+  let leaf = @validator.ValidatedModule::new(
+    @core_wat.parse("(module (func (result i32) i32.const 1))"),
+  )
+  let loops = @validator.ValidatedModule::new(
+    @core_wat.parse(
+      (
+        #|(module
+        #|  (func (param i32 i32) (result i32)
+        #|    loop
+        #|      local.get 0 i32.const 1 i32.sub local.tee 0 br_if 0
+        #|    end
+        #|    loop
+        #|      local.get 1 i32.const 1 i32.sub local.tee 1 br_if 0
+        #|    end
+        #|    local.get 0 local.get 1 i32.add))
+      ),
+    ),
+  )
+  for target in [NativeTarget::AArch64, X64] {
+    let leaf_compiler = NovaCompiler::prepare(leaf, target)
+    let without_mark = leaf_compiler.compile_function(0, budget=Some(1000)).code.length()
+    let with_mark = leaf_compiler.compile_function(0, budget=Some(1024)).code.length()
+    // `orr x0, x0, #1` (AArch64) and `or rax, 1` (x64) are each 4 bytes.
+    assert_eq(with_mark - without_mark, 4)
+
+    let loop_compiler = NovaCompiler::prepare(loops, target)
+    let baseline = loop_compiler.compile_function(0, budget=Some(32_000_000))
+    let bridge_calls = baseline.relocations
+      .iter()
+      .filter(r => r.target is External(sym) && sym.name == "nova.bridge")
+      .count()
+    assert_eq(bridge_calls, 2)
+  }
+}

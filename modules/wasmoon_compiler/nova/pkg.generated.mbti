@@ -10,9 +10,15 @@ import {
 }
 
 // Values
+pub const RETURN_MARK_MIN_BUDGET : Int32 = 1024
+
 pub fn entry_stubs(Bool, Int32, FixedArray[Int32]) -> @code_object.UnlinkedCodeObject raise
 
+pub fn initial_budget_cell(Int32) -> Int64
+
 pub fn resolver_stub(Bool) -> @code_object.UnlinkedCodeObject raise
+
+pub fn supports_return_mark(Int32) -> Bool
 
 // Errors
 pub(all) suberror ExperimentalInstruction {
