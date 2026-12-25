@@ -42,6 +42,7 @@ struct NativeEntryTable {
   first : Int32
   cells : FixedArray[Int64]
   targets : FixedArray[Int64]
+  final_bodies : FixedArray[Bool]
   runtime : RuntimeSymbolResolver
   bridge : InstalledTrampoline
   slow : InstalledTrampoline
@@ -86,6 +87,7 @@ pub fn NativeEntryTable::new(
     first,
     cells,
     targets: FixedArray::make(count, 0L),
+    final_bodies: FixedArray::make(count, false),
     bridge,
     slow,
     arena,
@@ -93,6 +95,14 @@ pub fn NativeEntryTable::new(
     arena_reserved_bytes: 0L,
     arm,
     runtime,
+  }
+}
+
+///|
+pub fn nova_initial_budget_cell(budget : Int32?) -> Int64 {
+  match budget {
+    Some(b) => @nova.initial_budget_cell(b)
+    None => -1L
   }
 }
 
@@ -122,13 +132,59 @@ pub fn NativeEntryTable::target_address(
 }
 
 ///|
-/// Only a final local body has a negative budget. Baseline bodies still
-/// dispatch through the entry stub, even after their budget reaches zero.
+pub fn NativeEntryTable::is_final(
+  self : NativeEntryTable,
+  index : Int32,
+) -> Bool {
+  index >= self.first &&
+  index < self.final_bodies.length() &&
+  self.final_bodies[index]
+}
+
+///|
+pub fn NativeEntryTable::settle_final(
+  self : NativeEntryTable,
+  index : Int32,
+) -> Int64 {
+  if self.is_final(index) {
+    self.cells[2 * index + 1] = -1L
+  }
+  self.target_address(index)
+}
+
+///|
+/// Check whether a baseline backedge expiry belongs to a function that has
+/// already completed at least one call. When so, zero its remaining budget so
+/// any failed promotion retries on reentry, and return an even grace budget
+/// allowing the in-flight Nova loop to finish while subsequent calls enter Tier 1.
+pub fn NativeEntryTable::begin_repeated_callee_promotion(
+  self : NativeEntryTable,
+  index : Int32,
+  budget : Int32?,
+) -> Int64? {
+  guard index >= self.first &&
+    index < self.final_bodies.length() &&
+    !self.final_bodies[index] &&
+    budget is Some(b) &&
+    @nova.supports_return_mark(b) else {
+    return None
+  }
+  let remaining = self.cells[2 * index + 1]
+  guard remaining > 0L && (remaining & 1L) != 0L else { return None }
+  self.cells[2 * index + 1] = 0L
+  Some(@nova.initial_budget_cell(b))
+}
+
+///|
+/// Track final ordinary bodies explicitly so a promoted repeated callee stays
+/// non-mutable even while an in-flight baseline loop finishes its grace budget.
 pub fn NativeEntryTable::is_mutable_callee(
   self : NativeEntryTable,
   index : Int32,
 ) -> Bool {
-  index >= self.first && self.cells[2 * index + 1] >= 0L
+  index >= self.first &&
+  index < self.final_bodies.length() &&
+  !self.final_bodies[index]
 }
 
 ///|
@@ -187,10 +243,12 @@ pub fn NativeEntryTable::install_single(
   cache~ : TieredCache? = None,
   code_quota~ : @jit_ffi.Quota?,
 ) -> InstalledNovaBody raise Error {
-  if osr_ordinal != 0 &&
-    self.has_body(index) is Some(true) &&
-    self.cells[2 * index + 1] > 0L {
-    self.cells[2 * index + 1] = 0L
+  if osr_ordinal != 0 && self.has_body(index) is Some(true) {
+    if self.is_final(index) {
+      self.cells[2 * index + 1] = -1L
+    } else if self.cells[2 * index + 1] > 0L {
+      self.cells[2 * index + 1] = 0L
+    }
   }
   let compiled = compiler.compile_single_body(
     index,
@@ -342,10 +400,12 @@ pub fn NativeEntryTable::install(
 ) -> InstalledCode raise Error {
   // OSR branches before storing the exhausted counter. Leave a nested
   // promotion's -1 intact and request an ordinary promotion on reentry.
-  if osr_ordinal != 0 &&
-    self.has_body(index) is Some(true) &&
-    self.cells[2 * index + 1] > 0L {
-    self.cells[2 * index + 1] = 0L
+  if osr_ordinal != 0 && self.has_body(index) is Some(true) {
+    if self.is_final(index) {
+      self.cells[2 * index + 1] = -1L
+    } else if self.cells[2 * index + 1] > 0L {
+      self.cells[2 * index + 1] = 0L
+    }
   }
   let artifact = compiler.compile_entry(
     index,
@@ -434,10 +494,12 @@ pub fn NativeEntryTable::publish(
   index : Int32,
   body : Int64,
   budget : Int64,
+  final_body~ : Bool = budget < 0L,
 ) -> Unit {
   self.cells[2 * index] = body
   self.cells[2 * index + 1] = budget
-  if budget < 0L {
+  if final_body {
+    self.final_bodies[index] = true
     self.targets[index] = body
   }
 }

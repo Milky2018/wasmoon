@@ -106,7 +106,8 @@ fn Compiler::osr_label(
 
 ///|
 /// Keep only the spill mask and ordinal specific to each cold edge.
-/// All exits share one resolver call and jump with the Nova frame intact.
+/// A zero result means the resolver promoted the ordinary entry with a
+/// grace budget, so reload the header's cached locals and resume the loop.
 fn Compiler::emit_osr(self : Compiler) -> Unit {
   guard !self.slow_paths.is_empty() else { return }
   let cache = self.cache
@@ -122,19 +123,24 @@ fn Compiler::emit_osr(self : Compiler) -> Unit {
     }
     return
   }
-  let resolve = out.label()
+  let enter_osr = out.label()
   for exit in self.slow_paths {
     points[(self.index, exit.ordinal)] = exit.signature
     out.bind(exit.label)
     cache.dirty = exit.mask
     cache.merge_locals(0)
+    out.load(if out.arm { 0 } else { 7 }, out.sp, 0)
+    out.imm(if out.arm { 1 } else { 6 }, self.index.to_int64())
     out.imm(2, exit.ordinal.to_int64())
-    out.jump(resolve)
+    out.call(External(ExternalSymbol("nova.bridge")))
+    out.test_zero(0, wide=true)
+    out.jump(enter_osr, cond=RawNe)
+    cache.dirty = 0
+    cache.merge_locals(exit.mask)
+    out.jump(exit.header)
   }
-  out.bind(resolve)
-  out.load(if out.arm { 0 } else { 7 }, out.sp, 0)
-  out.imm(if out.arm { 1 } else { 6 }, self.index.to_int64())
-  out.call(External(ExternalSymbol("nova.bridge")))
+  cache.dirty = 0
+  out.bind(enter_osr)
   if out.arm {
     out.a.emit_word(@a64.encode_register_branch(0))
   } else {

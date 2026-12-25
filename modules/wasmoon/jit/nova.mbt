@@ -177,11 +177,21 @@ fn JITModule::publish_entry(
   guard state.entries.has_body(index) is Some(promote) else {
     fail("invalid Nova function index")
   }
+  if ordinal == 0 && state.entries.is_final(index) {
+    return state.entries.settle_final(index)
+  }
   let code_quota = state.resources.map(b => b.native_quota(CodeBytes))
-  if ordinal == 0 &&
+  let resume_grace = if ordinal != 0 && promote {
+    state.entries.begin_repeated_callee_promotion(index, state.budget)
+  } else {
+    None
+  }
+  let effective_ordinal = if resume_grace is Some(_) { 0 } else { ordinal }
+  if effective_ordinal == 0 &&
     state.cache is Some(cache) &&
     cache.install_cached(state.entries, index, code_quota~) is Some(image) {
-    return self.publish_image(state, image, Cached)
+    let entry = self.publish_image(state, image, Cached, resume_grace~)
+    return if resume_grace is Some(_) { 0L } else { entry }
   }
   fn install(optimize : Bool) -> @wasmoon_jit.InstalledNovaBody raise Error {
     state.entries.install_single(
@@ -189,7 +199,7 @@ fn JITModule::publish_entry(
       index,
       budget=if optimize { None } else { state.budget },
       optimize~,
-      osr_ordinal=ordinal,
+      osr_ordinal=effective_ordinal,
       cache=if promote { state.cache } else { None },
       code_quota~,
     )
@@ -202,14 +212,19 @@ fn JITModule::publish_entry(
       return self.publish_single_body(state, install(true), Experimental)
     e => raise e
   }
-  let kind : NovaBodyKind = if ordinal != 0 {
-    Osr(ordinal)
+  let kind : NovaBodyKind = if effective_ordinal != 0 {
+    Osr(effective_ordinal)
   } else if promote {
     Promoted
   } else {
     Baseline
   }
-  self.publish_single_body(state, body, kind)
+  let entry = self.publish_single_body(state, body, kind, resume_grace~)
+  if resume_grace is Some(_) {
+    0L
+  } else {
+    entry
+  }
 }
 
 ///|
@@ -315,6 +330,7 @@ fn JITModule::publish_single_body(
   state : NovaState,
   body : @wasmoon_jit.InstalledNovaBody,
   kind : NovaBodyKind,
+  resume_grace~ : Int64? = None,
 ) -> Int64 raise Error {
   guard self.context is Some(context) else {
     state.entries.rollback_last_body(body)
@@ -345,17 +361,20 @@ fn JITModule::publish_single_body(
     extend_existing=!body.is_new_slab,
   )
   if kind is Osr(ordinal) {
+    if state.entries.is_final(index) {
+      state.entries.settle_final(index) |> ignore
+    }
     state.osr[(index, ordinal)] = body.entry_address
     state.stats.osr += 1
     return body.entry_address
   }
   record_ordinary_nova_publication_stats(state, kind)
-  let budget = if kind is Baseline {
-    state.budget.unwrap_or(-1).to_int64()
+  let (budget, final_body) = if kind is Baseline {
+    (@wasmoon_jit.nova_initial_budget_cell(state.budget), state.budget is None)
   } else {
-    -1L
+    (resume_grace.unwrap_or(-1L), true)
   }
-  state.entries.publish(index, body.entry_address, budget)
+  state.entries.publish(index, body.entry_address, budget, final_body~)
   body.entry_address
 }
 
@@ -365,6 +384,7 @@ fn JITModule::publish_image(
   state : NovaState,
   image : @wasmoon_jit.InstalledCode,
   kind : NovaBodyKind,
+  resume_grace~ : Int64? = None,
 ) -> Int64 raise Error {
   errdefer image.release()
   guard self.context is Some(context) else { fail("missing Nova context") }
@@ -414,18 +434,27 @@ fn JITModule::publish_image(
     )
   }
   if kind is Osr(ordinal) {
+    if state.entries.is_final(root.function_index()) {
+      state.entries.settle_final(root.function_index()) |> ignore
+    }
     state.osr[(root.function_index(), ordinal)] = root.entry_address()
     state.stats.osr += 1
     return root.entry_address()
   }
   record_ordinary_nova_publication_stats(state, kind, count=bodies.length())
-  let budget = if kind is Baseline {
-    state.budget.unwrap_or(-1).to_int64()
-  } else {
-    -1L
-  }
   for body in bodies {
-    state.entries.publish(body.function_index(), body.entry_address(), budget)
+    let idx = body.function_index()
+    let (budget, final_body) = if kind is Baseline {
+      (
+        @wasmoon_jit.nova_initial_budget_cell(state.budget),
+        state.budget is None,
+      )
+    } else if idx == root.function_index() {
+      (resume_grace.unwrap_or(-1L), true)
+    } else {
+      (-1L, true)
+    }
+    state.entries.publish(idx, body.entry_address(), budget, final_body~)
   }
   root.entry_address()
 }
