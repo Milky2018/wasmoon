@@ -42,17 +42,13 @@ async test "CLI entry preserves Store function identities and abstract array res
   )
   let validated = validate_module_for_execution(code)
   let index = find_exported_func_idx(code, "run").unwrap()
-  let ctx = compile_eager_main(
+  let ctx = compile_or_load_eager_module(
     code,
     validated,
     instance,
     store,
-    Some(index),
-    debug=false,
-    dump_on_trap=false,
-    None,
-    None,
-    [],
+    preload=false,
+    entry=Some(index),
   )
   defer ctx.close()
   let results = ctx.call_core_func(store, instance, index, [])

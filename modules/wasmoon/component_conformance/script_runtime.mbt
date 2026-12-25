@@ -9,7 +9,7 @@ priv struct ScriptHost {
 
 ///|
 priv struct ComponentScriptRuntime {
-  use_jit : Bool
+  engine : @core_jit.Engine
   formbt : Bool
   component_implements : Bool
   features : @core_validator.WasmFeatures
@@ -21,13 +21,13 @@ priv struct ComponentScriptRuntime {
 
 ///|
 fn ComponentScriptRuntime::ComponentScriptRuntime(
-  use_jit : Bool,
+  engine : @core_jit.Engine,
   formbt~ : Bool = false,
   component_implements~ : Bool = true,
   features~ : @core_validator.WasmFeatures = WasmFeatures(),
 ) -> ComponentScriptRuntime {
   {
-    use_jit,
+    engine,
     formbt,
     component_implements,
     features,
@@ -112,7 +112,7 @@ fn ComponentScriptRuntime::instantiate(
   name : String,
   component : @component_types.Component,
 ) -> Result[@runtime_impl.ComponentInstance, String] {
-  let host = create_script_host(self.use_jit, formbt=self.formbt) catch {
+  let host = create_script_host(self.engine, formbt=self.formbt) catch {
     error => return Err(error.to_string())
   }
   let linker = host.linker

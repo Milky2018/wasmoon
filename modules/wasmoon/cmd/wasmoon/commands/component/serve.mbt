@@ -5,7 +5,7 @@ pub async fn serve_http(
   middleware : Array[String],
   address : String,
   network : String,
-  use_jit : Bool,
+  engine : @core_jit.Engine,
   formbt~ : Bool = false,
   envs~ : Array[String] = [],
   features~ : @core_validator.WasmFeatures = WasmFeatures(),
@@ -33,7 +33,7 @@ pub async fn serve_http(
     let service = @wasi_http.PreparedHttpService::new(
       component,
       middleware=layers,
-      use_jit~,
+      engine~,
       formbt~,
     )
     let server = @socket.TcpServer(
@@ -116,7 +116,7 @@ pub async fn run_http_component_command(
   envs : Array[String],
   dirs : Array[String],
   network : String,
-  use_jit : Bool,
+  engine : @core_jit.Engine,
   formbt~ : Bool = false,
   error_format : ComponentErrorFormat,
   wit_names~ : Bool,
@@ -136,7 +136,7 @@ pub async fn run_http_component_command(
       validated,
       ctx,
       network~,
-      use_jit~,
+      engine~,
       formbt~,
     )
   } catch {

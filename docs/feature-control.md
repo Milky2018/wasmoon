@@ -45,7 +45,7 @@ Each execution path retains its required cancellation checks.
 | `test` | Core proposals, NaN canonicalization, `--formbt`, `--engine` (default `tiered`). WAST host fixtures and `--wasmtime-validation` remain independent. |
 | `explore` | Core proposals, NaN canonicalization, `-D logging`, `--formbt`, `--enable-cancellation`. Compiles without executing or reading the cache. |
 | `wasmoon-tools validate`, Core `wat2wasm` | Core proposals only. Component text conversion rejects Core flags. |
-| `component --validate`, `--run`, `--invoke`, `component-test`, `serve` | Core proposals for nested modules and middleware, plus `-W component-implements`. Execution accepts `--formbt`. |
+| `component --validate`, `--run`, `--invoke`, `component-test`, `serve` | Core proposals for nested modules and middleware, plus `-W component-implements`. Execution accepts `--engine` (default `tiered`, or `eager` on `serve`), `--no-jit` and `--formbt`. |
 | `component --run --http` | Also accepts `-D logging` for HTTP diagnostics. Network grants and Preview 2/3 host selection remain separate. |
 | Parse-only commands, `disasm`, `wasm2wat`, WIT and JSON conversion | No execution or validation switches. Unsupported input can still be inspected. |
 

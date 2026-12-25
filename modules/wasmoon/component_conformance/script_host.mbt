@@ -2,12 +2,16 @@
 /// Build fresh host resources for one WAST component instance. The upstream
 /// runner creates a separate Store on every component instantiation.
 fn create_script_host(
-  use_jit : Bool,
+  engine : @core_jit.Engine,
   formbt~ : Bool = false,
 ) -> ScriptHost raise @runtime_impl.ComponentRuntimeError {
-  let linker = if use_jit {
+  let linker = if engine.is_native() {
     @runtime_impl.ComponentLinker::with_core_execution_engine(
-      @component_native.open_native_component_session(formbt~),
+      @component_native.open_native_component_session(
+        engine~,
+        tier_budget=@core_jit.TEST_TIERED_BUDGET,
+        formbt~,
+      ),
     )
   } else {
     ComponentLinker()

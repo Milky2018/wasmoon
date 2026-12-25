@@ -34,8 +34,6 @@ import {
 } for "test"
 
 import {
-  "Milky2018/wasmoon/jit",
-  "Milky2018/wasmoon_jit",
   "Milky2018/wasm_core/parser",
   "Milky2018/wasmoon/wasi",
   "Milky2018/wasmoon_jit/native_test_support",

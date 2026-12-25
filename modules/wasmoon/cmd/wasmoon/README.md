@@ -198,9 +198,10 @@ Options:
   --validate                     Validate the component after parsing
   --http                         Enable WASI HTTP interfaces for the command
   --run                          Run a pinned WASI Preview 2 or Preview 3 command component
-  --no-jit                       Disable JIT compilation for synchronous component core functions
+  --no-jit                       Disable JIT compilation for component core functions (alias for --engine interp)
   --no-wit-names                 Disable WIT name validation (kebab-case/package-name checks)
   -W, --wasm <wasm>              Core Wasm features (-W help)
+  --engine <engine>              Core execution engine: tiered (default), eager, nova or interp
   -D, --debug <debug>            HTTP diagnostics (-D logging)
   --invoke <invoke>              Invoke export or interface#function with typed JSON arguments
   --arg <arg>                    Command strings for --run or typed JSON values for --invoke
@@ -231,6 +232,7 @@ Options:
   --formbt                       Tune JIT code generation for MoonBit Wasm
   --no-jit                       Use the core interpreter for all component test calls
   -W, --wasm <wasm>              Core Wasm features (-W help)
+  --engine <engine>              Core execution engine: tiered (default), eager, nova or interp
   --error-format <error-format>  component-test output format: text (default) or json [default: text]
 "" (escaped)
 [2]
@@ -289,9 +291,10 @@ Options:
   --validate                     Validate the component after parsing
   --http                         Enable WASI HTTP interfaces for the command
   --run                          Run a pinned WASI Preview 2 or Preview 3 command component
-  --no-jit                       Disable JIT compilation for synchronous component core functions
+  --no-jit                       Disable JIT compilation for component core functions (alias for --engine interp)
   --no-wit-names                 Disable WIT name validation (kebab-case/package-name checks)
   -W, --wasm <wasm>              Core Wasm features (-W help)
+  --engine <engine>              Core execution engine: tiered (default), eager, nova or interp
   -D, --debug <debug>            HTTP diagnostics (-D logging)
   --invoke <invoke>              Invoke export or interface#function with typed JSON arguments
   --arg <arg>                    Command strings for --run or typed JSON values for --invoke
@@ -324,9 +327,10 @@ Options:
   --validate                     Validate the component after parsing
   --http                         Enable WASI HTTP interfaces for the command
   --run                          Run a pinned WASI Preview 2 or Preview 3 command component
-  --no-jit                       Disable JIT compilation for synchronous component core functions
+  --no-jit                       Disable JIT compilation for component core functions (alias for --engine interp)
   --no-wit-names                 Disable WIT name validation (kebab-case/package-name checks)
   -W, --wasm <wasm>              Core Wasm features (-W help)
+  --engine <engine>              Core execution engine: tiered (default), eager, nova or interp
   -D, --debug <debug>            HTTP diagnostics (-D logging)
   --invoke <invoke>              Invoke export or interface#function with typed JSON arguments
   --arg <arg>                    Command strings for --run or typed JSON values for --invoke
@@ -359,9 +363,10 @@ Options:
   --validate                     Validate the component after parsing
   --http                         Enable WASI HTTP interfaces for the command
   --run                          Run a pinned WASI Preview 2 or Preview 3 command component
-  --no-jit                       Disable JIT compilation for synchronous component core functions
+  --no-jit                       Disable JIT compilation for component core functions (alias for --engine interp)
   --no-wit-names                 Disable WIT name validation (kebab-case/package-name checks)
   -W, --wasm <wasm>              Core Wasm features (-W help)
+  --engine <engine>              Core execution engine: tiered (default), eager, nova or interp
   -D, --debug <debug>            HTTP diagnostics (-D logging)
   --invoke <invoke>              Invoke export or interface#function with typed JSON arguments
   --arg <arg>                    Command strings for --run or typed JSON values for --invoke

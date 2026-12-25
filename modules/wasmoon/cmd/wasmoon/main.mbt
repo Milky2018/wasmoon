@@ -90,6 +90,10 @@ fn build_command() -> @argparse.Command {
         options=[
           wasm,
           OptionArg(
+            "engine",
+            about="Core execution engine: eager (default), tiered, nova or interp",
+          ),
+          OptionArg(
             "middleware",
             action=Append,
             about="Middleware component, outermost first (repeatable)",
@@ -216,6 +220,10 @@ fn build_command() -> @argparse.Command {
         options=[
           wasm,
           OptionArg(
+            "engine",
+            about="Core execution engine: tiered (default), eager, nova or interp",
+          ),
+          OptionArg(
             "debug",
             short='D',
             action=Append,
@@ -268,8 +276,7 @@ fn build_command() -> @argparse.Command {
           ),
           FlagArg(
             "no-jit",
-            about="Disable JIT compilation for synchronous component core functions",
-            requires=["run"],
+            about="Disable JIT compilation for component core functions (alias for --engine interp)",
           ),
           FlagArg(
             "no-wit-names",
@@ -294,6 +301,10 @@ fn build_command() -> @argparse.Command {
         ],
         options=[
           wasm,
+          OptionArg(
+            "engine",
+            about="Core execution engine: tiered (default), eager, nova or interp",
+          ),
           OptionArg(
             "error-format",
             about="component-test output format: text (default) or json",
@@ -394,7 +405,6 @@ async fn main {
       @env.exit(2)
     }
   }
-  let use_jit = !(engine is Interp)
   let run_component = command == "component" &&
     sub.flags.get("run") is Some(true)
   let http_component = run_component && sub.flags.get("http") is Some(true)
@@ -421,7 +431,7 @@ async fn main {
         sub.values.get("middleware").unwrap_or([]),
         sub.values["addr"][0],
         network,
-        use_jit,
+        engine,
         formbt=sub.flags.get("formbt") is Some(true),
         envs=sub.values.get("env").unwrap_or([]),
         features~,
@@ -504,6 +514,7 @@ async fn main {
           component_args,
           wit_names,
           error_format,
+          engine~,
           formbt=sub.flags.get("formbt") is Some(true),
           component_implements~,
           features~,
@@ -522,7 +533,7 @@ async fn main {
             sub.values.get("env").unwrap_or([]),
             sub.values.get("dir").unwrap_or([]),
             network,
-            use_jit,
+            engine,
             error_format,
             wit_names~,
             formbt=sub.flags.get("formbt") is Some(true),
@@ -538,10 +549,10 @@ async fn main {
             network,
             wit_names,
             error_format,
+            engine~,
             formbt=sub.flags.get("formbt") is Some(true),
             component_implements~,
             features~,
-            use_jit~,
           )
         }
       } else {
@@ -566,7 +577,7 @@ async fn main {
         } else {
           Text
         },
-        use_jit~,
+        engine~,
         formbt=sub.flags.get("formbt") is Some(true),
         component_implements=sub.flags
           .get("component-implements")

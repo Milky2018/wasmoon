@@ -729,13 +729,19 @@ async fn main {
       #|  (func (export "entry") (canon lift (core func $c "run"))))
     ),
   )
-  for flags in [[], ["--formbt"]] {
+  for
+    flags in [
+      [],
+      ["--formbt"],
+      ["--engine", "eager"],
+      ["--engine", "eager", "--formbt"],
+    ] {
     ignore(
       check(
         ["component", ..flags, "--invoke", "entry", linked_component],
         125,
         err_has=[
-          "out of bounds memory access", "wasm=0 'func_0' @0x2e", "caller=1 'run' @0x38",
+          "out of bounds memory access", "wasm=0 'set' @0x2e", "caller=1 'run' @0x38",
         ],
       ),
     )
@@ -758,13 +764,19 @@ async fn main {
       #|  (func (export "entry") (canon lift (core func $call "entry"))))
     ),
   )
-  for flags in [[], ["--formbt"]] {
+  for
+    flags in [
+      [],
+      ["--formbt"],
+      ["--engine", "eager"],
+      ["--engine", "eager", "--formbt"],
+    ] {
     ignore(
       check(
         ["component", ..flags, "--invoke", "entry", indirect_component],
         125,
         err_has=[
-          "out of bounds memory access", "wasm=0 'func_0' @0x49", "caller=1 'run' @0x53",
+          "out of bounds memory access", "wasm=0 'set' @0x49", "caller=1 'run' @0x53",
         ],
       ),
     )
@@ -773,7 +785,14 @@ async fn main {
     let file = compile(
       template.replace_all(old="i32.const 7", new="i32.const \{status}"),
     )
-    for mode in [[], ["--no-jit"]] {
+  for mode in [
+    [],
+    ["--no-jit"],
+    ["--engine", "tiered"],
+    ["--engine", "eager"],
+    ["--engine", "nova"],
+    ["--engine", "interp"],
+  ] {
       for http in [[], ["--http"]] {
         ignore(
           check(

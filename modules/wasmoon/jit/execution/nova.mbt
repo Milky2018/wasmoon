@@ -59,6 +59,7 @@ pub fn bind_nova(
   closed_store~ : Bool = false,
   closed_table~ : Bool? = None,
   force_subtype_indirect_check~ : Bool? = None,
+  classify_suspension~ : (@runtime.RuntimeError) -> Bool = _ => false,
 ) -> JITModuleContext raise @runtime.RuntimeError {
   if validated.declares_gc_objects() {
     store.enable_c_heap()
@@ -147,11 +148,27 @@ pub fn bind_nova(
       jm,
       instance,
       store,
+      classify_suspension~,
       require_fiber_stack=true,
     ).0
   } catch {
-    @compiled_jit.JITModuleLoadError::CodeQuotaExceeded =>
-      raise ResourceLimitExceeded(CodeBytes)
+    @compiled_jit.JITModuleLoadError::CodeQuotaExceeded
+    | @compiled_jit.JITModuleLoadError::ArtifactInstallationFailed(
+      cause=CodeQuotaExceeded,
+    ) => raise ResourceLimitExceeded(CodeBytes)
+    @compiled_jit.JITModuleLoadError::ContextAllocationFailed(..)
+    | @compiled_jit.JITModuleLoadError::ArtifactInstallationFailed(
+      cause=AllocationFailed(_)
+      | TrampolineAllocationFailed(_),
+    ) => raise OutOfMemory
+    JITInstanceBindError::GlobalInit(error)
+    | JITInstanceBindError::SegmentInit(error)
+    | JITInstanceBindError::FuncrefRegistration(error)
+    | JITInstanceBindError::MemoryInit(error)
+    | JITInstanceBindError::TableInit(error)
+    | JITInstanceBindError::HostcallDispatcher(error) => raise error
+    JITInstanceBindError::FiberStackConfiguration =>
+      raise LinkErrorDetail("Nova: JIT native fiber stack configuration failed")
     e if @runtime.RuntimeError::from_error(e) is Some(error) => raise error
     e => raise LinkErrorDetail("Nova: \{e}")
   }

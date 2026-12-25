@@ -632,6 +632,12 @@ async fn run_with_options_in_cache(
       let instance = @executor.instantiate_validated_module_with_imports_unstarted(
         store, evidence, imports,
       )
+      if !preload &&
+        entry is None &&
+        evidence.start() is None &&
+        explore_output is None {
+        return instance
+      }
       if @core_jit.has_aliased_mutable_globals_or_tags(module_, instance) {
         if (cached_artifact is Some(_) || evidence.has_lazy_bodies()) &&
           loaded_input.skeleton is Some(skeleton) {
@@ -679,91 +685,61 @@ async fn run_with_options_in_cache(
         None
       }
       let ctx = if engine is Eager {
-        if preload {
-          let ctx = match cached_artifact {
-            Some(loaded) => {
-              if on_cache_hit is Some(notify) {
-                notify(true, true)
-              }
-              bind_loaded_artifact(
-                module_,
-                instance,
-                store,
-                loaded,
-                validated=Some(evidence),
-              )
+        let ctx = match cached_artifact {
+          Some(loaded) => {
+            if on_cache_hit is Some(notify) {
+              notify(preload, true)
             }
-            None =>
-              compile_eager_preload(
-                module_,
-                evidence,
-                instance,
-                store,
-                bytes,
-                sources,
-                formbt,
-                dump_on_trap,
-                skip_lookup=cache_probed,
-                cache_dir_override~,
-                on_cache_hit=on_cache_hit.map(notify => hit => notify(true, hit)),
-              )
-          }
-          if @perf.enabled() {
-            write_compile_metrics(@perf.export_json())
-          }
-          ctx
-        } else {
-          if entry is None && evidence.start() is None {
-            return instance
-          }
-          if !check_jit_import_support(module_, instance, store) {
-            raise LinkErrorDetail(
-              "Eager mode does not support these imports. Please re-run with --engine interp.",
-            )
-          }
-          let ctx = match cached_artifact {
-            Some(loaded) => {
-              if on_cache_hit is Some(notify) {
-                notify(false, true)
-              }
+            if !preload {
               report_run_jit_cache(false, None)
               record_run_phase(run_metrics, "cache_write_and_report")
-              bind_loaded_artifact(
-                module_,
-                instance,
-                store,
-                loaded,
-                validated=Some(evidence),
-                load_error_prefix="Failed to load JIT module",
-              )
             }
-            None =>
-              compile_eager_main(
-                module_,
-                evidence,
-                instance,
-                store,
-                entry,
-                debug~,
-                dump_on_trap~,
-                bytes,
-                run_metrics,
-                sources,
-                formbt~,
-                closed_store~,
-                skip_lookup=cache_probed,
-                cache_dir_override~,
-                on_cache_hit=on_cache_hit.map(notify => {
-                  hit => notify(false, hit)
-                }),
-                explore=explore_output.map(output => {
-                  path: wasm_path,
-                  entry: func_name,
-                  output,
-                }),
-              )
+            let bound = bind_loaded_artifact(
+              module_,
+              instance,
+              store,
+              loaded,
+              validated=Some(evidence),
+              load_error_prefix=if preload {
+                "JIT strict mode: failed to create JIT module"
+              } else {
+                "Failed to load JIT module"
+              },
+            )
+            if preload && @perf.enabled() {
+              write_compile_metrics(@perf.export_json())
+            }
+            bound
           }
-          errdefer close_context(ctx)
+          None =>
+            compile_or_load_eager_module(
+              module_,
+              evidence,
+              instance,
+              store,
+              preload~,
+              entry~,
+              debug~,
+              dump_on_trap~,
+              source_module=bytes,
+              run_metrics~,
+              instruction_sources=sources,
+              formbt~,
+              closed_store~,
+              skip_lookup=cache_probed,
+              cache_dir_override~,
+              on_cache_hit=on_cache_hit.map(notify => {
+                hit => notify(preload, hit)
+              }),
+              explore=explore_output.map(output => {
+                path: wasm_path,
+                entry: func_name,
+                output,
+              }),
+            )
+        }
+        errdefer close_context(ctx)
+        if !preload {
           if enable_dwarf {
             dwarf_builder = Some(
               ctx.jit_module.register_dwarf(verbose=@logger.is_debug_enabled()) catch {
@@ -775,8 +751,8 @@ async fn run_with_options_in_cache(
             )
           }
           record_run_phase(run_metrics, "jit_load_and_prepare")
-          ctx
         }
+        ctx
       } else if cached is Some(ctx) {
         ctx
       } else {
@@ -1119,142 +1095,6 @@ priv struct RunExploration {
 }
 
 ///|
-/// Bind the main module before its start function can execute.
-async fn compile_eager_main(
-  mod_ : @types.Module,
-  validated : @validator.ValidatedModule,
-  instance : @runtime.ModuleInstance,
-  store : @runtime.Store,
-  entry : Int32?,
-  debug~ : Bool,
-  dump_on_trap~ : Bool,
-  wasm_binary : Bytes?,
-  run_metrics : RunMetrics?,
-  instruction_sources : Array[Array[@types.InstructionSource]],
-  formbt~ : Bool = false,
-  closed_store~ : Bool = false,
-  skip_lookup~ : Bool = false,
-  cache_dir_override~ : String? = None,
-  on_cache_hit~ : ((Bool) -> Unit)? = None,
-  explore~ : RunExploration? = None,
-) -> @core_jit.JITModuleContext raise @runtime.RuntimeError {
-  @logger.debug("JIT: Compiling module...")
-  let input = prepare_native_module(
-    mod_,
-    instance,
-    store,
-    validated,
-    wasm_binary,
-    entry~,
-  )
-  let mod_ = input.lowered
-  let closed_table = use_closed_table(mod_, closed_store~)
-  let report = explore.map(request => {
-    @explorer.Report(
-      mod_,
-      request.path,
-      [],
-      html=true,
-      entry=Some(request.entry),
-      formbt~,
-      closed_table~,
-      memory_max=input.actual_memory_max,
-      cancellation=false,
-      canonicalize_nans=store.nan_canonicalization,
-      sources=instruction_sources,
-      running=true,
-    )
-  })
-  async fn write_report(
-    artifact : @artifact.Artifact?,
-  ) -> Unit raise @runtime.RuntimeError {
-    if report is Some(r) && explore is Some(request) {
-      for message in r.errors {
-        @logger.error(message)
-      }
-      write_explore_report(
-        request.path,
-        true,
-        r.render(artifact),
-        Some(request.output),
-      ) catch {
-        err => raise LinkErrorDetail("writing report: \{err}")
-      }
-      if !r.errors.is_empty() {
-        raise LinkErrorDetail("compilation report contains errors")
-      }
-    }
-  }
-  let result = @wasmoon_jit.load_or_compile_validated_jit(
-    input.validated,
-    source_module=wasm_binary,
-    cache_dir=if explore is None {
-      run_cache_directory(
-        wasm_binary is Some(_),
-        dump_on_trap~,
-        cache_dir_override~,
-      )
-    } else {
-      None
-    },
-    diagnostics=report.map(r => r.observer(None)),
-    actual_memory_max=input.actual_memory_max,
-    compile_roots=Some(input.compile_roots),
-    instance_rewritten=input.instance_rewritten,
-    nan_canonicalization=store.nan_canonicalization,
-    formbt~,
-    closed_table~,
-    instruction_sources~,
-    dump_on_trap~,
-    skip_lookup=skip_lookup && !input.instance_rewritten && explore is None,
-    on_debug=if debug || @logger.is_debug_enabled() {
-      Some(@logger.debug)
-    } else {
-      None
-    },
-    on_stage=stage => {
-      match stage {
-        Lookup => record_run_phase(run_metrics, "jit_plan_and_cache_lookup")
-        Compile => record_run_phase(run_metrics, "compile")
-        Verify => record_run_phase(run_metrics, "artifact_verify")
-      }
-    },
-  ) catch {
-    @wasmoon_jit.JITCompileError::_ as err if report is Some(r) => {
-      r.failed(err)
-      write_report(None)
-      raise LinkErrorDetail("JIT compilation failed: \{err}")
-    }
-    err => raise LinkErrorDetail("JIT compilation failed: \{err}")
-  }
-  if @perf.enabled() {
-    write_compile_metrics(@perf.export_json())
-  }
-  let loaded = result.loaded
-  let debug_db = result.debug_db
-  if report is Some(_) {
-    write_report(Some(loaded.artifact()))
-  }
-  if on_cache_hit is Some(notify) {
-    notify(result.cache_hit)
-  }
-  report_run_jit_cache(
-    !result.cache_hit,
-    report_cache_write(result.write_result),
-  )
-  record_run_phase(run_metrics, "cache_write_and_report")
-  bind_loaded_artifact(
-    mod_,
-    instance,
-    store,
-    loaded,
-    validated=Some(input.validated),
-    debug_db~,
-    load_error_prefix="Failed to load JIT module",
-  )
-}
-
-///|
 async fn report_eager_trap(
   jm : @jit.JITModule,
   message : String,
@@ -1337,55 +1177,4 @@ fn parse_func_args(
     result.push(value)
   }
   result
-}
-
-///|
-/// Check if all imports are supported by JIT trampolines
-fn unsupported_jit_imports(
-  mod_ : @types.Module,
-  instance : @runtime.ModuleInstance,
-  store : @runtime.Store,
-) -> Array[String] {
-  let unsupported : Array[String] = []
-  let mut func_imp_idx = 0
-  for imp in mod_.imports {
-    if imp.desc is Func(_) {
-      let func_addr = if func_imp_idx < instance.func_addrs.length() {
-        instance.func_addrs[func_imp_idx]
-      } else {
-        -1
-      }
-      let supported = if func_addr < 0 {
-        false
-      } else {
-        match store.get_func_inst_opt(func_addr) {
-          Some(HostFunc(_) | ThrowingHostFunc(_)) => true
-          Some(WasmFunc(_)) =>
-            store.lookup_jit_funcref_ptr(func_addr) is Some(_)
-          Some(AsyncHostFunc(_)) | None => false
-        }
-      }
-      if !supported {
-        unsupported.push("\{imp.mod_name}.\{imp.name}")
-      }
-      func_imp_idx = func_imp_idx + 1
-    }
-  }
-  unsupported
-}
-
-///|
-fn check_jit_import_support(
-  mod_ : @types.Module,
-  instance : @runtime.ModuleInstance,
-  store : @runtime.Store,
-) -> Bool {
-  let unsupported = unsupported_jit_imports(mod_, instance, store)
-  if unsupported.length() > 0 {
-    let joined = unsupported.join(", ")
-    @logger.debug("JIT: unsupported imports: \{joined}")
-    false
-  } else {
-    true
-  }
 }

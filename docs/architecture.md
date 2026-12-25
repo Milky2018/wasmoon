@@ -136,17 +136,21 @@ structured continuation. `PreferNative` is strict; an unavailable native route
 is a structured error rather than an implicit fallback. Interpreter-owned
 imports and re-exports request `InterpreterOnly` explicitly.
 
-The default `component --run` and `component-test` commands enable the JIT
-engine. `--no-jit` selects the interpreter engine for differential testing.
+The `component` (`--run` and `--invoke`), `component-test`, and `serve`
+commands select the unified core execution engine through
+`--engine interp|nova|tiered|eager` (`tiered` by default for `component` and
+`component-test`, `eager` by default for `serve`, with `--no-jit` retained as
+an alias for `--engine interp`).
 
 The stable library surface is `Milky2018/wasmoon/component`. It owns opaque
 engine, runtime, instance, function, and call handles plus typed values and
 structured errors; applications and CLI commands do not depend on
 `component/runtime_impl` or `component_native`. WASI host worlds (`wasi_component`,
 `wasi_http`) layer atop `wasmoon/component` rather than the reverse.
-Default construction uses the strict native engine, while
-`interpreter_component_engine()` selects the continuation-aware interpreter
-explicitly.
+Default construction uses the strict native engine, `component_engine(engine)`
+maps a unified `jit/execution.Engine` onto the matching component session
+policy, and `interpreter_component_engine()` selects the continuation-aware
+interpreter explicitly.
 `Milky2018/wasm_component/wit` owns portable WIT parsing and resolution.
 `Milky2018/wasmoon/wit_binding` can bind a resolved world eagerly against a
 stable component instance, rejecting missing or incompatible exports before

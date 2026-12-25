@@ -49,3 +49,17 @@ test "success parity accepts successful execution with explicit expected values"
     content="false",
   )
 }
+
+///|
+test "compare_jit_interp compares i31ref and module-indexed funcrefs across Eager, Tiered, and Interp" {
+  let source =
+    #|(module
+    #|  (func $f0)
+    #|  (func $f1)
+    #|  (elem declare func $f0 $f1)
+    #|  (func (export "refs") (param i32) (result (ref i31) funcref)
+    #|    (ref.i31 (local.get 0))
+    #|    (ref.func $f1)))
+  let result = @testsuite.compare_jit_interp(source, "refs", [I32(123)])
+  inspect(result, content="matched")
+}

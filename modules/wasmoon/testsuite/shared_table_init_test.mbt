@@ -56,21 +56,23 @@ test "public shared-table initialization preserves Store references and roots" {
 ///|
 test "public shared-table initialization retains standalone native encoding" {
   let mod_ = @wat.parse("(module (func) (func) (table 1 funcref))")
-  let (store, instance) = @executor.instantiate_module(mod_)
-  defer store.close()
-  let context = prepare_async_jit_context(mod_, instance, store)
-  defer context.close()
+  let (artifact, _) = @wasmoon_jit.compile_module_to_jit(
+    mod_,
+    debug=false,
+    dump_on_trap=false,
+  )
+  let jm = @jit.JITModule::load_artifact(
+    @wasmoon_jit.verify_compiled_jit_artifact(artifact),
+    @core_jit.build_func_signatures(mod_),
+  )
+  defer jm.close()
   let owner = @wasmoon_jit.JITTableOwner::try_alloc(1, None).unwrap()
   defer owner.close()
-  context.jit_module.init_shared_tables([Some(owner.table())], [
-    (0, 0, Some(1), 7),
-  ])
+  jm.init_shared_tables([Some(owner.table())], [(0, 0, Some(1), 7)])
   assert_eq(
     owner.table().get_entry_value(0),
-    @wasmoon_jit.tag_funcref_ptr(context.jit_module.get_func_ptr(1)),
+    @wasmoon_jit.tag_funcref_ptr(jm.get_func_ptr(1)),
   )
-  context.jit_module.init_shared_tables([Some(owner.table())], [
-    (0, 0, None, -1),
-  ])
+  jm.init_shared_tables([Some(owner.table())], [(0, 0, None, -1)])
   assert_eq(owner.table().get_entry_value(0), 0L)
 }

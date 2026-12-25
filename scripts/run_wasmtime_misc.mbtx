@@ -318,6 +318,14 @@ async fn run_case(
       "modules": @string.parse_int(trace.group(2).unwrap()),
       "functions": @string.parse_int(trace.group(3).unwrap()),
     }
+  } else if @string.Regex(
+      "WAST (tiered|nova) trace: attempts=([0-9]+) bound_modules=([0-9]+)",
+    ).execute(stdout)
+    is Some(trace) {
+    record["jit_compilation"] = {
+      "attempts": @string.parse_int(trace.group(2).unwrap()),
+      "modules": @string.parse_int(trace.group(3).unwrap()),
+    }
   }
   let passed = @string.parse_int(m.group(1).unwrap())
   let failed = @string.parse_int(m.group(2).unwrap())
@@ -374,8 +382,8 @@ async fn main {
     return
   }
   let modes = match args.values["mode"][0] {
-    "both" => ["interp", "eager"]
-    "eager" | "interp" as m => [m]
+    "both" => ["interp", "tiered", "eager"]
+    "eager" | "tiered" | "nova" | "interp" as m => [m]
     _ => fail("invalid mode")
   }
   let filters = args.values.get("filter").unwrap_or(["*"])

@@ -6,12 +6,15 @@ import {
   "Milky2018/wasm_core/validator",
   "Milky2018/wasmoon/component/runtime_impl",
   "Milky2018/wasmoon/component/runtime_impl/core",
+  "Milky2018/wasmoon/jit/execution",
   "Milky2018/wasmoon/runtime",
   "moonbitlang/core/debug",
   "moonbitlang/core/json",
 }
 
 // Values
+pub fn component_engine(@execution.Engine, tier_budget? : Int32, formbt? : Bool, on_execution? : (NativeComponentExecutionEvent) -> Unit) -> ComponentEngine
+
 pub fn component_value_from_json(@json.Json, ComponentValueType) -> ComponentValue raise ComponentRuntimeError
 
 pub fn component_value_to_json(ComponentValue) -> @json.Json
@@ -20,7 +23,7 @@ pub fn component_values_to_json(Array[ComponentValue]) -> @json.Json
 
 pub fn interpreter_component_engine() -> ComponentEngine
 
-pub fn native_component_engine(formbt? : Bool, on_execution? : (NativeComponentExecutionEvent) -> Unit) -> ComponentEngine
+pub fn native_component_engine(core_engine? : @execution.Engine, tier_budget? : Int32, formbt? : Bool, on_execution? : (NativeComponentExecutionEvent) -> Unit) -> ComponentEngine
 
 pub fn parse_alias_section(Bytes) -> Array[@model.Alias] raise @model.ComponentParseError
 

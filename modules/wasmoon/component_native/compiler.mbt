@@ -1,29 +1,24 @@
 ///|
-fn rewrite_component_alias_indices(
+fn validate_component_core_module(
   module_ : @types.Module,
-  instance : @runtime.ModuleInstance,
-) -> @types.Module {
-  @core_jit.rewrite_module_alias_indices_for_jit(module_, instance)
-}
-
-///|
-fn component_function_name(module_ : @types.Module, index : Int32) -> String {
-  for export_ in module_.exports {
-    if export_.desc is Func(exported) && exported == index {
-      return export_.name
-    }
+) -> @validator.ValidatedModule raise @runtime_impl.ComponentRuntimeError {
+  @validator.ValidatedModule::new_with_context(
+    module_,
+    features=WasmFeatures(stack_switching=true),
+  ) catch {
+    error =>
+      raise NativeCompilationFailed("core module validation failed: \{error}")
   }
-  "func_\{index}"
 }
 
 ///|
 fn compile_component_artifact(
-  module_ : @types.Module,
+  validated : @validator.ValidatedModule,
   target : @wasmoon_jit.NativeTarget,
   actual_memory_max : Int32?,
-  source_bytes~ : Bytes,
+  source_module~ : Bytes? = None,
+  instance_rewritten~ : Bool = false,
   nan_canonicalization~ : Bool,
-  rewritten_binary~ : Bytes? = None,
   instruction_sources~ : Array[Array[@types.InstructionSource]],
   formbt~ : Bool = false,
   checkpoint~ : () -> Unit raise @runtime_impl.ComponentRuntimeError,
@@ -46,17 +41,16 @@ fn compile_component_artifact(
       }
     }
   }
-  let (artifact, _) = @wasmoon_jit.compile_module_to_jit(
-    module_,
+  let (artifact, _) = @wasmoon_jit.compile_validated_module_to_jit(
+    validated,
     nan_canonicalization~,
     debug=false,
     dump_on_trap=false,
     actual_memory_max~,
     force_subtype_indirect_check=Some(true),
     enable_cancellation=true,
-    features=WasmFeatures(stack_switching=true),
-    source_module=Some(source_bytes),
-    rewritten_binary~,
+    source_module~,
+    instance_rewritten~,
     instruction_sources~,
     formbt~,
     target=Some(target),
@@ -107,6 +101,8 @@ fn load_component_jit_context(
   store : @runtime.Store,
   target : @wasmoon_jit.NativeTarget,
   classify_suspension : (@runtime.RuntimeError) -> Bool,
+  engine~ : @core_jit.Engine = Eager,
+  tier_budget~ : Int32 = @core_jit.DEFAULT_TIERED_BUDGET,
   formbt~ : Bool = false,
   prepared_code~ : NativeComponentCode? = None,
   entry_cache~ : @wasmoon_jit.EntryTrampolineCache = EntryTrampolineCache(),
@@ -114,14 +110,26 @@ fn load_component_jit_context(
 ) -> @core_jit.JITModuleContext raise @runtime_impl.ComponentRuntimeError {
   // Checkpoints and compile hooks may reenter caller code. Keep effect proofs,
   // compiled bodies and the later installation metadata on the same snapshot.
-  let (module_, source_bytes) = match definition {
-    HostModule(m) => (m.snapshot(), None)
-    BinaryModule(decoded) => (definition.syntax(), Some(decoded.bytes()))
+  let (module_, source_bytes, instruction_sources) = match definition {
+    HostModule(m) => (m.snapshot(), None, [])
+    BinaryModule(decoded) =>
+      (
+        definition.syntax(),
+        Some(decoded.bytes()),
+        decoded.instruction_sources(),
+      )
   }
   store.check_instance(instance) catch {
     error => raise @runtime_impl.ComponentRuntimeError::from_core(error)
   }
-  let lowered_module = rewrite_component_alias_indices(module_, instance)
+  fn checkpoint() -> Unit raise @runtime_impl.ComponentRuntimeError {
+    if store.execution_scope() is Some(scope) {
+      scope.check() catch {
+        error => raise @runtime_impl.ComponentRuntimeError::from_core(error)
+      }
+    }
+  }
+  checkpoint()
   let actual_memory_max = if instance.mem_addrs.length() > 0 {
     let memory = store.get_mem(instance.mem_addrs[0]) catch {
       error =>
@@ -133,62 +141,79 @@ fn load_component_jit_context(
   } else {
     None
   }
-  fn checkpoint() -> Unit raise @runtime_impl.ComponentRuntimeError {
-    if store.execution_scope() is Some(scope) {
-      scope.check() catch {
-        error => raise @runtime_impl.ComponentRuntimeError::from_core(error)
-      }
-    }
-  }
-  checkpoint()
-  let rewritten_binary = if physical_equal(lowered_module, module_) {
-    None
-  } else {
-    Some(@encoder.encode_bytes(lowered_module))
-  }
+  let lowered_module = @core_jit.rewrite_module_alias_indices_for_jit(
+    module_, instance,
+  )
+  let rewritten = !physical_equal(lowered_module, module_)
   let prepared = match (prepared_code, source_bytes) {
     (Some(code), Some(bytes)) if code.target == target &&
       code.formbt == formbt &&
       code.nan_canonicalization == store.nan_canonicalization &&
-      rewritten_binary is None => code.artifacts.get((bytes, actual_memory_max))
+      !rewritten => code.artifacts.get((bytes, actual_memory_max))
     _ => None
   }
-  let loaded = match prepared {
-    Some(loaded) => loaded
+  if prepared is None && engine is (Tiered | Nova) {
+    on_compile()
+    let validated = validate_component_core_module(module_)
+    return @core_jit.bind_nova(
+      store,
+      validated,
+      instance,
+      budget=if engine is Tiered { Some(tier_budget) } else { None },
+      enable_cancellation=true,
+      formbt=engine is Tiered && formbt,
+      source_module=source_bytes,
+      instruction_sources~,
+      force_subtype_indirect_check=Some(true),
+      classify_suspension~,
+    ) catch {
+      LinkErrorDetail(msg) => raise NativeCompilationFailed(msg)
+      error => raise @runtime_impl.ComponentRuntimeError::from_core(error)
+    }
+  }
+  let (loaded, signatures, name_resolver) = match prepared {
+    Some(cached) =>
+      (
+        cached.loaded,
+        cached.signatures,
+        Some(fn(index : Int32) -> String? {
+          if index >= 0 && index < cached.function_names.length() {
+            cached.function_names[index]
+          } else {
+            None
+          }
+        }),
+      )
     None => {
       on_compile()
-      let instruction_sources = match definition {
-        BinaryModule(decoded) => decoded.instruction_sources()
-        HostModule(_) => []
-      }
-      verify_component_artifact(
+      let validated = validate_component_core_module(lowered_module)
+      let loaded = verify_component_artifact(
         compile_component_artifact(
-          lowered_module,
+          validated,
           target,
           actual_memory_max,
-          source_bytes=source_bytes.unwrap_or_else(() => {
-            @encoder.encode_bytes(module_)
-          }),
-          rewritten_binary~,
+          source_module=source_bytes,
+          instance_rewritten=source_bytes is Some(_) && rewritten,
           nan_canonicalization=store.nan_canonicalization,
           instruction_sources~,
           checkpoint~,
           formbt~,
         ),
       )
+      (
+        loaded,
+        @core_jit.build_validated_readonly_func_signatures(validated),
+        Some(fn(index) { validated.jit_function_name_opt(index) }),
+      )
     }
   }
   let jit_module = @jit.JITModule::load_with_import_resolver(
     loaded,
-    @core_jit.build_func_signatures(lowered_module),
+    signatures,
     @core_jit.jit_import_resolver(instance, store),
     resource_budget=store.resource_budget,
     entry_cache~,
-    function_names=Array::makei(
-      @types.count_func_imports(lowered_module.imports) +
-      lowered_module.funcs.length(),
-      fn(index) { component_function_name(lowered_module, index) },
-    ),
+    name_resolver~,
   ) catch {
     CodeQuotaExceeded => raise ResourceLimitExceeded(CodeBytes)
     ContextAllocationFailed(..) as error =>

@@ -1,11 +1,18 @@
 ///|
+priv struct PreparedComponentArtifact {
+  loaded : @wasmoon_jit.LoadedArtifact
+  signatures : FixedArray[@types.FuncType]
+  function_names : ReadOnlyArray[String?]
+}
+
+///|
 /// Verified Core modules with lazily installed executable images. Preparation
 /// executes no guest code. Sessions own their import bindings and Store quotas.
 struct NativeComponentCode {
   target : @wasmoon_jit.NativeTarget
   formbt : Bool
   nan_canonicalization : Bool
-  artifacts : Map[(Bytes, Int32?), @wasmoon_jit.LoadedArtifact]
+  artifacts : Map[(Bytes, Int32?), PreparedComponentArtifact]
 }
 
 ///|
@@ -33,7 +40,7 @@ pub fn prepare_native_component_code(
   let target = @wasmoon_jit.host_native_target() catch {
     error => raise NativeEngineUnavailable(error.to_string())
   }
-  let artifacts : Map[(Bytes, Int32?), @wasmoon_jit.LoadedArtifact] = Map([])
+  let artifacts : Map[(Bytes, Int32?), PreparedComponentArtifact] = Map([])
   fn prepare(
     component : @component.Component,
   ) -> Unit raise @runtime_impl.ComponentRuntimeError {
@@ -46,18 +53,30 @@ pub fn prepare_native_component_code(
       let memory_max = declared_component_memory_max(module_)
       let key = (bytes, memory_max)
       if !artifacts.contains(key) {
-        artifacts[key] = verify_component_artifact(
+        let validated = validate_component_core_module(module_)
+        let loaded = verify_component_artifact(
           compile_component_artifact(
-            module_,
+            validated,
             target,
             memory_max,
-            source_bytes=bytes,
+            source_module=Some(bytes),
             nan_canonicalization~,
             instruction_sources~,
             formbt~,
             checkpoint=fn() { () },
           ),
         )
+        let total_funcs = @types.count_func_imports(module_.imports) +
+          module_.funcs.length()
+        artifacts[key] = {
+          loaded,
+          signatures: @core_jit.build_validated_readonly_func_signatures(
+            validated,
+          ),
+          function_names: ReadOnlyArray::makei(total_funcs, fn(index) {
+            validated.jit_function_name_opt(index)
+          }),
+        }
       }
     }
     for child in component.components {

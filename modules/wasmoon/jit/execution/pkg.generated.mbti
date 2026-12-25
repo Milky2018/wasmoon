@@ -18,15 +18,15 @@ pub const DEFAULT_TIERED_BUDGET : Int32 = 32_000_000
 
 pub const TEST_TIERED_BUDGET : Int32 = 1
 
-pub fn bind_eager(@runtime.Store, @validator.ValidatedModule, @runtime.ModuleInstance, enable_cancellation? : Bool, formbt? : Bool, source_module? : Bytes?, instruction_sources? : Array[Array[@types.InstructionSource]], closed_store? : Bool, closed_table? : Bool?, force_subtype_indirect_check? : Bool?, entry? : Int32?, compute_mask? : Bool, debug? : Bool, dump_on_trap? : Bool, on_loaded? : (Int32) -> Unit) -> JITModuleContext raise @runtime.RuntimeError
+pub fn bind_eager(@runtime.Store, @validator.ValidatedModule, @runtime.ModuleInstance, enable_cancellation? : Bool, formbt? : Bool, source_module? : Bytes?, instruction_sources? : Array[Array[@types.InstructionSource]], closed_store? : Bool, closed_table? : Bool?, force_subtype_indirect_check? : Bool?, entry? : Int32?, compute_mask? : Bool, local_compile_mask? : Array[Bool]?, debug? : Bool, dump_on_trap? : Bool, classify_suspension? : (@runtime.RuntimeError) -> Bool, on_loaded? : (Int32) -> Unit) -> JITModuleContext raise @runtime.RuntimeError
 
-pub fn bind_engine(@runtime.Store, @validator.ValidatedModule, @runtime.ModuleInstance, engine~ : Engine, tier_budget? : Int32, enable_cancellation? : Bool, formbt? : Bool, source_module? : Bytes?, instruction_sources? : Array[Array[@types.InstructionSource]], closed_store? : Bool, closed_table? : Bool?, force_subtype_indirect_check? : Bool?, entry? : Int32?, compute_mask? : Bool, on_loaded? : (Int32) -> Unit) -> JITModuleContext? raise @runtime.RuntimeError
+pub fn bind_engine(@runtime.Store, @validator.ValidatedModule, @runtime.ModuleInstance, engine~ : Engine, tier_budget? : Int32, enable_cancellation? : Bool, formbt? : Bool, source_module? : Bytes?, instruction_sources? : Array[Array[@types.InstructionSource]], closed_store? : Bool, closed_table? : Bool?, force_subtype_indirect_check? : Bool?, entry? : Int32?, compute_mask? : Bool, classify_suspension? : (@runtime.RuntimeError) -> Bool, on_loaded? : (Int32) -> Unit) -> JITModuleContext? raise @runtime.RuntimeError
 
 pub fn bind_instance_tables(@runtime.ModuleInstance, @runtime.Store, @jit.JITModule) -> Unit raise @runtime.RuntimeError
 
-pub fn bind_loaded_artifact(@types.Module, @runtime.ModuleInstance, @runtime.Store, @wasmoon_jit.LoadedArtifact, validated? : @validator.ValidatedModule?, debug_db? : @wasmoon_compiler.JITDebugDB?, load_error_prefix? : String, on_loaded? : (Int32) -> Unit) -> JITModuleContext raise @runtime.RuntimeError
+pub fn bind_loaded_artifact(@types.Module, @runtime.ModuleInstance, @runtime.Store, @wasmoon_jit.LoadedArtifact, validated? : @validator.ValidatedModule?, debug_db? : @wasmoon_compiler.JITDebugDB?, load_error_prefix? : String, classify_suspension? : (@runtime.RuntimeError) -> Bool, on_loaded? : (Int32) -> Unit) -> JITModuleContext raise @runtime.RuntimeError
 
-pub fn bind_nova(@runtime.Store, @validator.ValidatedModule, @runtime.ModuleInstance, budget~ : Int32?, enable_cancellation? : Bool, formbt? : Bool, source_module~ : Bytes?, instruction_sources~ : Array[Array[@types.InstructionSource]], closed_store? : Bool, closed_table? : Bool?, force_subtype_indirect_check? : Bool?) -> JITModuleContext raise @runtime.RuntimeError
+pub fn bind_nova(@runtime.Store, @validator.ValidatedModule, @runtime.ModuleInstance, budget~ : Int32?, enable_cancellation? : Bool, formbt? : Bool, source_module~ : Bytes?, instruction_sources~ : Array[Array[@types.InstructionSource]], closed_store? : Bool, closed_table? : Bool?, force_subtype_indirect_check? : Bool?, classify_suspension? : (@runtime.RuntimeError) -> Bool) -> JITModuleContext raise @runtime.RuntimeError
 
 pub fn bind_owned_jit_module_context(@types.Module, @jit.JITModule, @runtime.ModuleInstance, @runtime.Store, classify_suspension? : (@runtime.RuntimeError) -> Bool, require_fiber_stack? : Bool) -> (JITModuleContext, FuncrefRegistration) raise JITInstanceBindError
 
@@ -61,6 +61,8 @@ pub fn prepare_native_module(@types.Module, @runtime.ModuleInstance, @runtime.St
 pub fn register_instance_funcrefs_for_jit(@jit.JITModule, @runtime.ModuleInstance, @runtime.Store) -> Unit raise @runtime.RuntimeError
 
 pub fn resolve_core_call(@runtime.Store, @runtime.ModuleInstance, JITModuleContext?, Int32, lookup_owner? : (@runtime.ModuleInstance) -> JITModuleContext?) -> ResolvedCoreCall raise @runtime.RuntimeError
+
+pub fn resolve_engine(use_jit? : Bool, engine? : Engine, default_native? : Engine) -> Engine
 
 pub fn rewrite_module_alias_indices_for_jit(@types.Module, @runtime.ModuleInstance) -> @types.Module
 

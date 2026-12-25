@@ -29,6 +29,21 @@ pub const DEFAULT_TIERED_BUDGET : Int32 = 32_000_000
 pub const TEST_TIERED_BUDGET : Int32 = 1
 
 ///|
+/// Resolve a public `(use_jit, engine?)` pair with explicit `use_jit=false`
+/// preserving compatibility as an interpreter override.
+pub fn resolve_engine(
+  use_jit~ : Bool = true,
+  engine? : Engine,
+  default_native~ : Engine = Tiered,
+) -> Engine {
+  if !use_jit {
+    Interp
+  } else {
+    engine.unwrap_or(default_native)
+  }
+}
+
+///|
 /// Lowered module and compilation boundary derived from an unstarted instance.
 pub struct PreparedNativeModule {
   lowered : @types.Module
@@ -124,6 +139,7 @@ pub fn bind_loaded_artifact(
   validated~ : @validator.ValidatedModule? = None,
   debug_db~ : @compiler.JITDebugDB? = None,
   load_error_prefix~ : String = "JIT strict mode: failed to create JIT module",
+  classify_suspension~ : (@runtime.RuntimeError) -> Bool = _ => false,
   on_loaded? : (Int32) -> Unit,
 ) -> JITModuleContext raise @runtime.RuntimeError {
   let readonly_signatures = match validated {
@@ -151,7 +167,13 @@ pub fn bind_loaded_artifact(
     callable_mask=if mask.is_empty() { None } else { Some(mask) },
     resource_budget=store.resource_budget,
   ) catch {
-    CodeQuotaExceeded => raise ResourceLimitExceeded(CodeBytes)
+    CodeQuotaExceeded | ArtifactInstallationFailed(cause=CodeQuotaExceeded) =>
+      raise ResourceLimitExceeded(CodeBytes)
+    ContextAllocationFailed(..)
+    | ArtifactInstallationFailed(
+      cause=AllocationFailed(_)
+      | TrampolineAllocationFailed(_),
+    ) => raise OutOfMemory
     err => raise LinkErrorDetail("\{load_error_prefix}: \{err}")
   }
   if on_loaded is Some(notify) {
@@ -162,10 +184,17 @@ pub fn bind_loaded_artifact(
     jm,
     instance,
     store,
+    classify_suspension~,
     require_fiber_stack=true,
   ) catch {
-    error =>
-      raise LinkErrorDetail("JIT instance binding failed: \{Repr(error)}")
+    GlobalInit(error)
+    | SegmentInit(error)
+    | FuncrefRegistration(error)
+    | MemoryInit(error)
+    | TableInit(error)
+    | HostcallDispatcher(error) => raise error
+    FiberStackConfiguration =>
+      raise LinkErrorDetail("JIT native fiber stack configuration failed")
   }
   jit_ctx
 }
@@ -185,8 +214,10 @@ pub fn bind_eager(
   force_subtype_indirect_check~ : Bool? = None,
   entry~ : Int32? = None,
   compute_mask~ : Bool = true,
+  local_compile_mask~ : Array[Bool]? = None,
   debug~ : Bool = false,
   dump_on_trap~ : Bool = false,
+  classify_suspension~ : (@runtime.RuntimeError) -> Bool = _ => false,
   on_loaded? : (Int32) -> Unit,
 ) -> JITModuleContext raise @runtime.RuntimeError {
   if validated.declares_gc_objects() {
@@ -212,7 +243,10 @@ pub fn bind_eager(
     debug~,
     dump_on_trap~,
     actual_memory_max=input.actual_memory_max,
-    local_compile_mask=input.local_compile_mask,
+    local_compile_mask=match local_compile_mask {
+      Some(_) as mask => mask
+      None => input.local_compile_mask
+    },
     force_subtype_indirect_check=effective_force_subtype,
     closed_table=effective_closed_table,
     formbt~,
@@ -237,6 +271,7 @@ pub fn bind_eager(
     loaded,
     validated=Some(input.validated),
     debug_db~,
+    classify_suspension~,
     on_loaded?,
   )
 }
@@ -259,6 +294,7 @@ pub fn bind_engine(
   force_subtype_indirect_check~ : Bool? = None,
   entry~ : Int32? = None,
   compute_mask~ : Bool = true,
+  classify_suspension~ : (@runtime.RuntimeError) -> Bool = _ => false,
   on_loaded? : (Int32) -> Unit,
 ) -> JITModuleContext? raise @runtime.RuntimeError {
   match engine {
@@ -277,6 +313,7 @@ pub fn bind_engine(
           closed_store~,
           closed_table~,
           force_subtype_indirect_check~,
+          classify_suspension~,
         ),
       )
     Tiered =>
@@ -293,6 +330,7 @@ pub fn bind_engine(
           closed_store~,
           closed_table~,
           force_subtype_indirect_check~,
+          classify_suspension~,
         ),
       )
     Eager =>
@@ -310,6 +348,7 @@ pub fn bind_engine(
           force_subtype_indirect_check~,
           entry~,
           compute_mask~,
+          classify_suspension~,
           on_loaded?,
         ),
       )
