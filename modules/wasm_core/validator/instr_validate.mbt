@@ -705,7 +705,7 @@ fn validate_leaf_instr(
       let t2_opt = stack.pop_any_or_unknown()
       let t1_opt = stack.pop_any_or_unknown()
       let selected_type = match (t1_opt, t2_opt) {
-        (Some(t1), Some(t2)) => {
+        (Known(t1), Known(t2)) => {
           if t1 != t2 {
             raise TypeMismatch(
               "select operands must have same type: \{t1} vs \{t2}",
@@ -721,9 +721,9 @@ fn validate_leaf_instr(
           t1
         }
         // In polymorphic-unreachable contexts, missing operands are unconstrained.
-        (Some(t1), None) => t1
-        (None, Some(t2)) => t2
-        (None, None) => I32
+        (Known(t1), Unknown) => t1
+        (Unknown, Known(t2)) => t2
+        (Unknown, Unknown) => I32
       }
       stack.push(selected_type)
     }
