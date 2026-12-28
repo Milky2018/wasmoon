@@ -9,7 +9,7 @@ pub struct JITFunction {
   name : String
   priv func_ptr : Int64
   priv code_size : Int32
-  priv mut source_ranges : Array[@artifact.SourceSite]
+  priv mut source_ranges : @wasmoon_jit.SourceMap
   priv mut lazy_sources : (() -> Array[@artifact.SourceSite])?
   param_types : ReadOnlyArray[@types.ValueType] // Parameter types for proper register allocation
   result_types : ReadOnlyArray[@types.ValueType] // Return types (empty = void, 1 = single, 2+ = multi-value)
@@ -51,7 +51,7 @@ fn JITFunction::JITFunction(
   code_size : Int32,
   param_types : ReadOnlyArray[@types.ValueType],
   result_types : ReadOnlyArray[@types.ValueType],
-  source_ranges : Array[@artifact.SourceSite],
+  source_ranges : @wasmoon_jit.SourceMap,
   lazy_sources~ : (() -> Array[@artifact.SourceSite])? = None,
 ) -> JITFunction {
   {
@@ -83,35 +83,17 @@ fn JITFunction::source_site(
   native_offset : Int32,
 ) -> @artifact.SourceSite? {
   if self.lazy_sources is Some(load) {
-    self.source_ranges = load()
+    self.source_ranges = Full(load())
     self.lazy_sources = None
   }
-  let mut lo = 0
-  let mut hi = self.source_ranges.length()
-  while lo < hi {
-    let mid = (lo + hi) / 2
-    if self.source_ranges[mid].offset <= native_offset {
-      lo = mid + 1
-    } else {
-      hi = mid
-    }
-  }
-  if lo == 0 {
-    return None
-  }
-  let site = self.source_ranges[lo - 1]
-  if native_offset < site.offset + site.length {
-    Some(site)
-  } else {
-    None
-  }
+  self.source_ranges.lookup(native_offset)
 }
 
 ///|
 /// Address range for PC-to-function mapping (sorted by start address)
 #derive(Debug)
 struct AddressRange {
-  sources : Array[@artifact.SourceSite]?
+  sources : @wasmoon_jit.SourceMap?
   start : Int64 // Function start address
   end : Int64 // Function end address (start + code_size)
   func_idx : Int32 // Wasm function index
@@ -191,7 +173,7 @@ fn AddressRangeTable::ensure_sorted(
 /// name indices on demand without O(N_funcs) eager map population.
 priv struct JITFunctionStore {
   overrides : Map[Int32, JITFunction]
-  published_bodies : Map[Int32, (Int32, Array[@artifact.SourceSite])]
+  published_bodies : Map[Int32, (Int32, @wasmoon_jit.SourceMap)]
   mut installed : @wasmoon_jit.CompiledImageLease?
   mut nova_callables : @wasmoon_jit.NativeCallableBatch?
   mut signatures : FixedArray[@types.FuncType]
@@ -281,7 +263,7 @@ fn JITFunctionStore::get(
       function.code_size(),
       params,
       results,
-      [],
+      Full([]),
       lazy_sources=Some(() => function.filtered_sources()),
     )
     self.overrides[func_idx] = jf
@@ -297,7 +279,7 @@ fn JITFunctionStore::get(
       let name = self.name(func_idx)
       let (code_size, source_ranges) = self.published_bodies
         .get(func_idx)
-        .unwrap_or((0, []))
+        .unwrap_or((0, Full([])))
       let jf = JITFunction(
         func_idx, name, entry, code_size, params, results, source_ranges,
       )
@@ -680,7 +662,7 @@ fn load_with_import_resolver_using_registrar(
         0,
         params,
         results,
-        [],
+        Full([]),
       )
     }
   }

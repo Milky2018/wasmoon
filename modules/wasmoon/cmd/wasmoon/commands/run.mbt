@@ -341,6 +341,7 @@ async fn load_run_module_input(
           skeleton,
           features~,
           with_context=true,
+          collect_function_effects=engine is Tiered,
         ) catch {
           Parse(e) => raise LoadFailed("\{ParseModuleError(e.to_string())}")
           Validate(err) =>

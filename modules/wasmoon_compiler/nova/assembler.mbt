@@ -16,8 +16,10 @@ priv struct Asm {
   relocations : Array[@obj.Relocation]
   traps : Array[@obj.TrapSite]
   polls : Array[Int32]
-  sources : Array[@obj.SourceSite]
-  mut source : @native.SourceLocation?
+  sources : Array[@obj.CompactSourceSite]
+  symbol : String
+  mut ordinal : Int32
+  mut byte_offset : Int32
   // Last successful memory32 check (memory, local slot, exclusive end offset).
   mut checked_local : (Int32, Int32, Int64)?
   // AArch64 IP0/IP1 hold one unshared memory's base and length within a block.
@@ -25,7 +27,11 @@ priv struct Asm {
 }
 
 ///|
-fn Asm::new(arm : Bool, mutable_callee~ : ((Int32) -> Bool)? = None) -> Asm {
+fn Asm::new(
+  arm : Bool,
+  mutable_callee~ : ((Int32) -> Bool)? = None,
+  symbol~ : String = "",
+) -> Asm {
   let code = []
   {
     arm,
@@ -50,7 +56,9 @@ fn Asm::new(arm : Bool, mutable_callee~ : ((Int32) -> Bool)? = None) -> Asm {
     traps: [],
     polls: [],
     sources: [],
-    source: None,
+    symbol,
+    ordinal: 0,
+    byte_offset: -1,
     checked_local: None,
     cached_memory: -1,
   }
@@ -147,7 +155,17 @@ fn Asm::call(self : Asm, target : @obj.RelocationTarget) -> Unit {
 
 ///|
 fn Asm::trap(self : Asm, reason : @native.TrapReason) -> Unit {
-  self.traps.push(TrapSite(self.pc(), reason, source?=self.source))
+  let source = if self.ordinal == 0 {
+    None
+  } else {
+    let byte_offset = if self.byte_offset < 0 {
+      None
+    } else {
+      Some(self.byte_offset.to_int64())
+    }
+    Some(@native.SourceLocation(self.symbol, self.ordinal, 1, byte_offset~))
+  }
+  self.traps.push(TrapSite(self.pc(), reason, source?))
   if self.arm {
     self.a.emit_word(0xd4200000U | (reason.native_payload() << 5))
   } else {

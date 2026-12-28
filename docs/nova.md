@@ -79,11 +79,13 @@ distance from its loop header plus 20. A return or tail call costs the byte
 offset in the body plus 1,020, including a 1,000-unit call allowance. The
 compiler caps each debit at `max(1, initial_budget / 4)`. The counter stops at zero.
 
-The first promotion streams prevalidated Section-10 bodies once on binary
-`ModuleSkeleton` inputs to compute whole-module non-collecting call-effect
-summaries, reuses the table-mutation summary recorded during
-`ValidatedModule::from_skeleton` validation, builds the module's MilkIR
-contexts, and indexes or lazily probes bounded inline candidates (including wide
+`ValidatedModule::from_skeleton` tracks table mutations while validating
+Section 10. By default it also collects local instruction effects and direct
+call edges. The CLI sets `collect_function_effects=false` for `--engine nova`,
+which never promotes functions. Tiered execution reuses the effect summary
+at first promotion even if `snapshot()` has already materialized the bodies.
+The first promotion builds the module's MilkIR contexts and indexes or
+lazily probes bounded inline candidates (including wide
 multiplication helpers and, under `--formbt`, void range-check,
 conditional-store and allocation helpers). Promotion lazily translates
 referenced direct, function-reference, and specialized private-table targets
@@ -161,6 +163,12 @@ mix specialized and unspecialized bodies across incompatible instances.
 `ModuleCacheSummary` so `TieredCache::flush` persists required Wasm feature bits
 and compilation-unit accounting alongside `.cwasm.tiered` promotions.
 
+The compiler computes the source binary's SHA-256 digest on demand when
+opening the promotion cache or exporting an artifact. In-memory binding
+and promotion share the runtime manifest and skip that digest.
+`CompiledNovaBody::to_artifact` requires the compiler that produced the body
+so the exported code and its module identity stay together.
+
 `compile_function` rejects imports. Subtract the number of function imports
 only for [local body lookup](../modules/wasm_core/validator/validated_module.mbt).
 Calls, symbols and diagnostics use absolute indices.
@@ -212,6 +220,11 @@ in increasing order preserves live inputs. A false `br_if` skips these moves.
   Host calls use the existing bridges.
 - Check frame limits, preserve integer wrapping, shift masks and
   division traps, and record guest source locations.
+  Baseline code stores each [source range](../modules/milkir/code_object/source_map.mbt)
+  as four 32-bit integers covering native offset, length, Wasm byte offset
+  and instruction ordinal. Each code version owns its symbol and prologue
+  size. Trap lookup expands a single range. Artifact export expands the full
+  table into the existing source format.
 - [Scalar accesses](../modules/wasmoon_compiler/nova/memory.mbt) check the
   exclusive end. AArch64 caches one unshared memory's base and length in
   X16 and X17 until a call, control-flow join or scratch register clobber.

@@ -219,6 +219,78 @@ test "continuation signatures do not imply typed function references" {
 }
 
 ///|
+test "streamed validation records effects without decoding bodies again" {
+  let wat =
+    #|(module
+    #|  (import "env" "f" (func $import))
+    #|  (memory 1)
+    #|  (global (mut i32) (i32.const 0))
+    #|  (func $read i32.const 0 i32.load drop)
+    #|  (func $write i32.const 1 global.set 0)
+    #|  (func block call $read end call $write)
+    #|  (func call $import)
+    #|  (func try_table block call $read end end call $write))
+  let input = @validator.ValidatedModule::from_skeleton(
+    @parser.parse_module_skeleton(@encoder.encode_bytes(@wat.parse(wat))),
+  )
+  let effects = input.function_effects().unwrap()
+  assert_true(input.has_lazy_bodies())
+  assert_eq(effects.admitted[:].to_owned(), [true, true, true, false, false])
+  assert_true(effects.reads_memory0[0])
+  assert_false(effects.read_only[1])
+  assert_eq(effects.direct_local_callees[2][:].to_owned(), [0, 1])
+  assert_eq(effects.direct_local_callees[4][:].to_owned(), [1])
+  assert_false(effects.can_track_last_users)
+}
+
+///|
+test "fast and decoded leaves produce the same function effects" {
+  let wat =
+    #|(module
+    #|  (type $fn (func))
+    #|  (type $box (struct (field (mut i32))))
+    #|  (type $vec (array (mut i32)))
+    #|  (memory 1)
+    #|  (func $leaf (type $fn) i64.const 5 i32.wrap_i64 drop)
+    #|  (func call $leaf)
+    #|  (func return_call $leaf)
+    #|  (func (param (ref $fn)) local.get 0 call_ref $fn)
+    #|  (func i32.const 0 i64.load32_u drop)
+    #|  (func i32.const 0 i32.const 1 i32.store)
+    #|  (func (param (ref $box)) local.get 0 struct.get $box 0 drop)
+    #|  (func (param (ref $box)) local.get 0 i32.const 1 struct.set $box 0)
+    #|  (func (param (ref $vec)) local.get 0 i32.const 0 i32.const 1 array.set $vec)
+    #|  (func i32.const 1 struct.new $box drop)
+    #|  (func ref.null any ref.is_null drop)
+    #|  (func ref.null any ref.test (ref $box) drop)
+    #|  (func f64.const 1.5 i32.trunc_sat_f64_s drop))
+  let bytes = @encoder.encode_bytes(@wat.parse(wat))
+  let streamed = @validator.ValidatedModule::from_skeleton(
+      @parser.parse_module_skeleton(bytes),
+    )
+    .function_effects()
+    .unwrap()
+  let codes = @parser.parse_module(bytes).codes
+  let collector = @function_effects.FunctionEffectCollector::new(
+    num_imports=0,
+    local_count=codes.length(),
+  ).unwrap()
+  for index, code in codes {
+    collector.begin_body()
+    for instr in code.body {
+      assert_true(collector.visit_instruction(index, instr))
+    }
+    collector.finish_body(index)
+  }
+  let decoded = collector.finish()
+  assert_eq(streamed.admitted, decoded.admitted)
+  assert_eq(streamed.read_only, decoded.read_only)
+  assert_eq(streamed.reads_memory0, decoded.reads_memory0)
+  assert_eq(streamed.direct_local_callees, decoded.direct_local_callees)
+  assert_eq(streamed.can_track_last_users, decoded.can_track_last_users)
+}
+
+///|
 test "ValidatedModule::from_skeleton streams Section-10 validation without eager AST allocation" {
   let valid_wat =
     #|(module
@@ -245,6 +317,13 @@ test "ValidatedModule::from_skeleton streams Section-10 validation without eager
     skeleton,
     with_context=true,
   )
+  let baseline = @validator.ValidatedModule::from_skeleton(
+    skeleton,
+    collect_function_effects=false,
+  )
+  assert_true(baseline.function_effects() is None)
+  assert_eq(baseline.compilation_summary(), streamed.compilation_summary())
+  assert_eq(baseline.mutated_tables(), streamed.mutated_tables())
   assert_true(streamed.has_lazy_bodies())
   assert_eq(streamed.header_snapshot().codes.length(), 0)
   assert_eq(streamed.header_snapshot().funcs.length(), 2)
@@ -350,16 +429,22 @@ test "ValidatedModule::from_skeleton streams Section-10 validation without eager
     #|  (func (export "ok") (result i32) i32.const 7))
   let bad_bytes = @encoder.encode_bytes(@wat.parse(invalid_wat))
   let bad_skel = @parser.parse_module_skeleton(bad_bytes)
-  let rejected = try {
-    @validator.ValidatedModule::from_skeleton(bad_skel, with_context=true)
-    |> ignore
-    false
-  } catch {
-    Validate(WithContext(ctx)) =>
-      ctx.func_idx == Some(0) &&
-      ctx.instr_offset == Some(1) &&
-      ctx.instruction == Some("I32Eqz")
-    _ => false
+  for collect_function_effects in [true, false] {
+    let rejected = try {
+      @validator.ValidatedModule::from_skeleton(
+        bad_skel,
+        with_context=true,
+        collect_function_effects~,
+      )
+      |> ignore
+      false
+    } catch {
+      Validate(WithContext(ctx)) =>
+        ctx.func_idx == Some(0) &&
+        ctx.instr_offset == Some(1) &&
+        ctx.instruction == Some("I32Eqz")
+      _ => false
+    }
+    assert_true(rejected)
   }
-  assert_true(rejected)
 }

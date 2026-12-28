@@ -494,6 +494,8 @@ fn validate_streamed_function(
   ) -> Unit raise Error,
   format_last_leaf : () -> String,
   func_idx~ : Int32? = None,
+  body_index : Int32,
+  effects : Ref[@function_effects.FunctionEffectCollector?],
   mutated_tables : FixedArray[Bool],
   cont_gc_type_mask : FixedArray[Bool],
   uses_cont_gc : Ref[Bool],
@@ -506,6 +508,11 @@ fn validate_streamed_function(
   )
   stack.reset()
   frames.clear()
+  // As in the decoded traversal, count the outer try_table but skip its body.
+  let mut try_table_depth = 0
+  if effects.val is Some(collector) {
+    collector.begin_body()
+  }
   let mut top_instr_offset = -1
   let mut current_ctrl_tag = NoControl
   let mut current_leaf_text = ""
@@ -564,6 +571,15 @@ fn validate_streamed_function(
             }
             units.val += 1L
             let next_depth = frames.length() + 1
+            if try_table_depth == 0 && effects.val is Some(collector) {
+              let is_try_table = control_op is TryTable(_, _)
+              if !collector.visit_control(body_index, is_try_table~) {
+                effects.val = None
+              }
+              if is_try_table {
+                try_table_depth = next_depth
+              }
+            }
             if next_depth > max_depth.val {
               max_depth.val = next_depth
             }
@@ -615,6 +631,9 @@ fn validate_streamed_function(
             frame.params.push_all(func_ctx, stack)
           }
           End => {
+            if frames.length() == try_table_depth {
+              try_table_depth = 0
+            }
             current_ctrl_tag = CtrlEnd
             let last_idx = frames.length() - 1
             let frame = frames[last_idx]
@@ -641,6 +660,11 @@ fn validate_streamed_function(
       }
     },
     fn(leaf) raise Error {
+      if try_table_depth == 0 &&
+        effects.val is Some(collector) &&
+        !collector.visit_fast_leaf(body_index, leaf) {
+        effects.val = None
+      }
       if frames.is_empty() {
         top_instr_offset += 1
       }
@@ -662,4 +686,7 @@ fn validate_streamed_function(
   )
 
   verify_function_return_stack(stack, func_type, func_idx)
+  if effects.val is Some(collector) {
+    collector.finish_body(body_index)
+  }
 }

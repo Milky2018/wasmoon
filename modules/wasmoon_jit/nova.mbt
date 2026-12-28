@@ -22,6 +22,9 @@ fn link_nova_stub(
 }
 
 ///|
+pub using @code_object {type SourceMap}
+
+///|
 /// Lightweight metadata for a single lazy body bump-allocated in `ExecArena`.
 pub struct InstalledNovaBody {
   function_index : Int32
@@ -33,6 +36,7 @@ pub struct InstalledNovaBody {
   is_new_slab : Bool
   priv prev_slab_used : Int32
   priv prev_reserved_bytes : Int64
+  source_map : SourceMap
   sources : Array[@code_object.SourceSite]
   safepoints : Array[@code_object.SafepointSite]
 }
@@ -233,6 +237,8 @@ fn NativeEntryTable::restore_arena_bytes(
 ///|
 /// Fast single-body link and installation directly into the shared `ExecArena`
 /// without `Artifact` wrapping, `verify_artifact`, or `O(max_func_idx)` tables.
+/// Set `compact_sources` to use `source_map` and leave `sources` empty for
+/// compact baseline bodies. The default preserves the expanded array API.
 pub fn NativeEntryTable::install_single(
   self : NativeEntryTable,
   compiler : @compiler.NovaCompiler,
@@ -241,6 +247,7 @@ pub fn NativeEntryTable::install_single(
   optimize~ : Bool,
   osr_ordinal~ : Int32 = 0,
   cache~ : TieredCache? = None,
+  compact_sources~ : Bool = false,
   code_quota~ : @jit_ffi.Quota?,
 ) -> InstalledNovaBody raise Error {
   if osr_ordinal != 0 && self.has_body(index) is Some(true) {
@@ -356,6 +363,11 @@ pub fn NativeEntryTable::install_single(
     raise @installer.JitInstallError::ProtectionFailed(function_index=index)
   }
   committed = true
+  let source_map = if compact_sources {
+    object.source_map()
+  } else {
+    Full(object.sources())
+  }
   let installed : InstalledNovaBody = {
     function_index: index,
     code_address,
@@ -366,7 +378,11 @@ pub fn NativeEntryTable::install_single(
     is_new_slab: slab_commit.is_new_slab,
     prev_slab_used: slab_commit.prev_slab_used,
     prev_reserved_bytes: prev_reserved,
-    sources: object.sources(),
+    source_map,
+    sources: match source_map {
+      Full(sites) => sites
+      Compact(_, _, _) => []
+    },
     safepoints: object.safepoints(),
   }
   errdefer self.rollback_last_body(installed)

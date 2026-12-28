@@ -207,7 +207,11 @@ pub fn UnlinkedCodeObject::verify(
     self.code.length(),
     offset => read_u32_le(self.code, offset),
     relocations=self.relocations,
-    sources=self.sources,
+    // Compact tables are immutable and checked when attached.
+    sources=match self.sources {
+      Full(sites) => sites
+      Compact(_, _, _) => []
+    },
     traps=self.traps,
     safepoints=self.safepoints,
     unwind=self.unwind,
@@ -377,7 +381,7 @@ pub fn build(
     code: code.copy(),
     inline_data: inline_data.copy(),
     relocations: relocations.copy(),
-    sources: sources.copy(),
+    sources: Full(sources.copy()),
     traps: traps.copy(),
     safepoints: safepoints.map(site => {
       SafepointSite(

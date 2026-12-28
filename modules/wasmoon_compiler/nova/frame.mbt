@@ -128,9 +128,6 @@ fn Asm::finish(
   let safepoints : Array[@obj.SafepointSite] = self.polls.map(off => {
     SafepointSite(delta + off, Cancellation, [])
   })
-  let sources : Array[@obj.SourceSite] = self.sources.map(s => {
-    SourceSite(s.offset + delta, s.source, length=s.length)
-  })
   let object = @obj.build(
     if self.arm {
       AArch64
@@ -142,9 +139,8 @@ fn Asm::finish(
     traps~,
     safepoints~,
     unwind~,
-    sources~,
   )
-  (object, total)
+  (object.with_compact_sources(self.symbol, delta, self.sources[:]), total)
 }
 
 ///|

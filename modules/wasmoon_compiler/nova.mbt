@@ -10,6 +10,7 @@ priv struct NovaPromotionFrontend {
 /// Share the module snapshot across compilations. Build the optimizing
 /// frontend only when the first function is promoted.
 struct NovaCompiler {
+  owner : Ref[Unit]
   validated : @validator.ValidatedModule
   is_lazy : Bool
   decoded_mask : FixedArray[Bool]
@@ -21,7 +22,7 @@ struct NovaCompiler {
   actual_memory_max : Int32?
   subtype_reason : String?
   closed_table : Bool
-  has_source : Bool
+  source_digest : @lazy.Lazy[@artifact.Digest]?
   formbt : Bool
   sources : Array[Array[@types.InstructionSource]]
   osr : Map[(Int32, Int32), @types.FuncType]
@@ -135,10 +136,10 @@ pub fn NovaCompiler::prepare(
     signature=wasm_function_signature,
     canonical=nan_canonicalization,
   )
-  // WAT and rewritten modules have no source binary to hash.
+  // In-memory installation needs the ABI and policy, but no binary identity.
   let (subtype_reason, effective_closed_table, module_identity, policy) = nova_manifest_inputs(
     mod_,
-    source_module.unwrap_or(b""),
+    b"",
     actual_memory_max~,
     force_subtype_indirect_check~,
     enable_cancellation~,
@@ -154,6 +155,7 @@ pub fn NovaCompiler::prepare(
     policy~,
   )
   {
+    owner: Ref(()),
     validated,
     is_lazy,
     decoded_mask,
@@ -165,7 +167,9 @@ pub fn NovaCompiler::prepare(
     actual_memory_max,
     subtype_reason,
     closed_table: effective_closed_table,
-    has_source: source_module is Some(_),
+    source_digest: source_module.map(bytes => {
+      Lazy(() => { bytes: @sha256.sha256(bytes), })
+    }),
     formbt,
     sources,
     frontend: None,
@@ -176,70 +180,6 @@ pub fn NovaCompiler::prepare(
 ///|
 pub fn NovaCompiler::uses_subtype_indirect_check(self : NovaCompiler) -> Bool {
   self.subtype_reason is Some(_)
-}
-
-///|
-fn NovaCompiler::collect_function_effects(
-  self : NovaCompiler,
-) -> @wasm_frontend.FunctionEffectSummary? {
-  guard @wasm_frontend.FunctionEffectCollector::new(
-      num_imports=self.imports.length(),
-      local_count=self.validated.local_function_count(),
-    )
-    is Some(collector) else {
-    return None
-  }
-  let frame_is_try_table : Array[Bool] = []
-  let completed = self.validated.scan_prevalidated_bodies(fn(
-    body_index,
-    stream,
-  ) {
-    collector.begin_body()
-    frame_is_try_table.clear()
-    let mut try_table_depth = 0
-    let ok = stream(
-      fn(control_op) {
-        match control_op {
-          Block(_) | Loop(_) | If(_) => {
-            if try_table_depth == 0 &&
-              !collector.visit_control(body_index, is_try_table=false) {
-              return false
-            }
-            frame_is_try_table.push(false)
-          }
-          TryTable(_, _) => {
-            if try_table_depth == 0 &&
-              !collector.visit_control(body_index, is_try_table=true) {
-              return false
-            }
-            try_table_depth += 1
-            frame_is_try_table.push(true)
-          }
-          Else => ()
-          End =>
-            if frame_is_try_table.pop() is Some(true) {
-              try_table_depth -= 1
-            }
-        }
-        true
-      },
-      fn(instr) {
-        if try_table_depth > 0 {
-          return true
-        }
-        collector.visit_instruction(body_index, instr)
-      },
-    )
-    if ok {
-      collector.finish_body(body_index)
-    }
-    ok
-  })
-  if completed {
-    Some(collector.finish())
-  } else {
-    None
-  }
 }
 
 ///|
@@ -274,29 +214,33 @@ pub struct CompiledNovaBody {
   entry_offset : Int32
   frame_size : Int32
   object : @code_object.UnlinkedCodeObject
+  priv owner : Ref[Unit]
   priv promoted : (@artifact.CompatibilityManifest, @artifact.FunctionCode)?
 }
 
 ///|
+/// Export with the compiler that produced this body. Its manifest and
+/// dependency identities must describe the same module as the machine code.
 pub fn CompiledNovaBody::to_artifact(
   self : CompiledNovaBody,
   compiler : NovaCompiler,
 ) -> @artifact.Artifact raise JITCompileError {
-  match self.promoted {
-    Some((manifest, code)) => compiler.entry_from_code(manifest, code)
-    None => {
-      let code = artifact_function_from_code_object(
-        self.object,
-        frame_size=self.frame_size,
-        function_index=self.function_index,
-        signature=compiler.context.signatures[self.function_index],
-      )
-      compiler.entry_from_code(compiler.entry_manifest(), {
-        ..code,
-        entry_offset: self.entry_offset,
-      })
-    }
+  guard physical_equal(self.owner, compiler.owner) else {
+    raise LoweringFailed(
+      self.function_index,
+      "Nova body belongs to another compiler",
+    )
   }
+  let (manifest, code) = self.promoted.unwrap_or_else(() => {
+    let code = artifact_function_from_code_object(
+      self.object,
+      frame_size=self.frame_size,
+      function_index=self.function_index,
+      signature=compiler.context.signatures[self.function_index],
+    )
+    (compiler.entry_manifest(), { ..code, entry_offset: self.entry_offset, })
+  })
+  compiler.entry_from_code(compiler.with_source_digest(manifest), code)
 }
 
 ///|
@@ -370,7 +314,25 @@ pub fn NovaCompiler::compile_function(
 }
 
 ///|
-pub fn NovaCompiler::entry_image(self : NovaCompiler) -> @artifact.Artifact {
+fn NovaCompiler::with_source_digest(
+  self : NovaCompiler,
+  manifest : @artifact.CompatibilityManifest,
+) -> @artifact.CompatibilityManifest {
+  guard self.source_digest is Some(digest) else { return manifest }
+  {
+    ..manifest,
+    module_identity: {
+      ..manifest.module_identity,
+      source_digest: digest.force(),
+    },
+  }
+}
+
+///|
+/// Entry stubs for in-memory binding only. This image has no binary identity.
+pub fn NovaCompiler::runtime_entry_image(
+  self : NovaCompiler,
+) -> @artifact.Artifact {
   { manifest: self.manifest, imports: self.imports, functions: [], }
 }
 
@@ -463,12 +425,20 @@ pub fn build_nova_promotion_lookup_manifest_from_declarations(
 }
 
 ///|
+pub fn NovaCompiler::entry_image(self : NovaCompiler) -> @artifact.Artifact {
+  {
+    ..self.runtime_entry_image(),
+    manifest: self.with_source_digest(self.manifest),
+  }
+}
+
+///|
 /// Only an unchanged binary identifies reusable, ordinary MilkIR entries.
 pub fn NovaCompiler::promotion_manifest(
   self : NovaCompiler,
 ) -> @artifact.CompatibilityManifest? {
-  guard self.has_source else { return None }
-  Some(self.entry_manifest())
+  guard self.source_digest is Some(_) else { return None }
+  Some(self.with_source_digest(self.entry_manifest()))
 }
 
 ///|
@@ -508,6 +478,7 @@ pub fn NovaCompiler::compile_single_body(
       entry_offset: 0,
       frame_size,
       object,
+      owner: self.owner,
       promoted: None,
     }
   }
@@ -575,6 +546,7 @@ pub fn NovaCompiler::compile_single_body(
     entry_offset: code.entry_offset,
     frame_size: code.frame_size,
     object,
+    owner: self.owner,
     promoted: Some((image.manifest, code)),
   }
 }

@@ -214,7 +214,7 @@ pub fn Context::compile_function(
   }
   let code = self.module_.codes[index - self.imports]
   let (plan, sig) = self.plan(index)
-  let out = Asm::new(self.arm, mutable_callee~)
+  let out = Asm::new(self.arm, mutable_callee~, symbol="wasm.func.\{index}")
   let cache = CacheState::new(
     out,
     sig.params,
@@ -245,7 +245,6 @@ pub fn Context::compile_function(
     osr_signatures: {},
   }
   c.enter(code.body, [], sig.results)
-  let symbol = "wasm.func.\{index}"
   while !c.frames.is_empty() {
     let frame = c.frames[c.frames.length() - 1]
     if frame.cursor == frame.body.length() {
@@ -266,18 +265,28 @@ pub fn Context::compile_function(
       }
       continue
     }
-    let byte_offset = sources
-      .get(c.ordinal - 1)
-      .map(s => s.byte_offset.to_int64())
-    let source = @native.SourceLocation(symbol, c.ordinal, 1, byte_offset~)
-    out.source = Some(source)
+    out.ordinal = c.ordinal
+    out.byte_offset = if c.ordinal <= sources.length() {
+      let offset = sources[c.ordinal - 1].byte_offset
+      guard offset >= 0 else {
+        raise CompileError("invalid instruction source offset")
+      }
+      offset
+    } else {
+      -1
+    }
     let start = out.pc()
     c.emit(op) catch {
       ExperimentalInstruction(_, _) as e => raise e
       e => raise CompileError("instruction \{c.ordinal}: \{e}")
     }
     if out.pc() > start {
-      out.sources.push(SourceSite(start, source, length=out.pc() - start))
+      out.sources.push({
+        offset: start,
+        length: out.pc() - start,
+        byte_offset: out.byte_offset,
+        line: out.ordinal,
+      })
     }
   }
   if c.live {

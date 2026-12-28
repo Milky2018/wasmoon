@@ -1,4 +1,5 @@
 import {
+  "Milky2018/wasm_core/function_effects",
   "Milky2018/wasm_core/types",
   "Milky2018/wasm_core/parser",
   "moonbitlang/core/hashset",

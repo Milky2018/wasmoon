@@ -267,6 +267,7 @@ pub fn NovaCompiler::entry_from_code(Self, @artifact.CompatibilityManifest, @art
 pub fn NovaCompiler::entry_image(Self) -> @artifact.Artifact
 pub fn NovaCompiler::prepare(@validator.ValidatedModule, NativeTarget, source_module? : Bytes?, instruction_sources? : Array[Array[@types.InstructionSource]], enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool, actual_memory_max? : Int32?, force_subtype_indirect_check? : Bool?, closed_table? : Bool) -> Self raise JITCompileError
 pub fn NovaCompiler::promotion_manifest(Self) -> @artifact.CompatibilityManifest?
+pub fn NovaCompiler::runtime_entry_image(Self) -> @artifact.Artifact
 pub fn NovaCompiler::uses_subtype_indirect_check(Self) -> Bool
 
 pub(all) struct ScalarCache {

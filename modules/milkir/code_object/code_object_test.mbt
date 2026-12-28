@@ -300,6 +300,41 @@ test "code object rejects an inconsistent frame pointer" {
 }
 
 ///|
+test "compact source ranges validate the prologue shift and own their storage" {
+  let object = @code_object.build(AArch64, Array::make(16, b'\x00'))
+  let first : @code_object.CompactSourceSite = {
+    offset: 0,
+    length: 4,
+    line: 1,
+    byte_offset: 42,
+  }
+  let second = { ..first, offset: 8, line: 2, byte_offset: -1, }
+  let sites = [first, second]
+  let mapped = object.with_compact_sources("input", 4, sites[:])
+  sites[0] = second
+  let map = mapped.source_map()
+  assert_eq(map.lookup(4).unwrap().source.byte_offset, Some(42L))
+  assert_true(map.lookup(8) is None)
+  assert_true(map.lookup(15).unwrap().source.byte_offset is None)
+  assert_true(map.lookup(16) is None)
+  for
+    invalid in [
+      { ..second, offset: 0, },
+      { ..second, offset: 5, },
+      { ..second, offset: 0x7fffffff, },
+      { ..second, length: 5, },
+      { ..second, byte_offset: -2, },
+    ] {
+    try object.with_compact_sources("input", 4, [first, invalid]) catch {
+      InvalidSourceSite(index=1, ..) => ()
+      error => fail(error.to_string())
+    } noraise {
+      _ => fail("invalid compact range accepted")
+    }
+  }
+}
+
+///|
 test "source provenance rejects overlapping overflowing and negative ranges" {
   let source = @native.SourceLocation("input.wasm", 0, 0, byte_offset=Some(42L))
   let code = [

@@ -24,6 +24,7 @@ import {
   "Milky2018/wasmoon_compiler/perf",
   "Milky2018/sha256",
   "moonbitlang/core/encoding/hex",
+  "moonbitlang/core/lazy",
 }
 
 #cfg(target="native")
