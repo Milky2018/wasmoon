@@ -42,6 +42,8 @@ pub fn build_jit_function_names(@types.Module) -> Array[String]
 
 pub fn build_jit_lookup_manifest_from_declarations(@types.Module, Bytes, actual_memory_max? : Int32?, local_compile_mask? : Array[Bool]?, compile_roots? : Array[Int32]?, force_subtype_indirect_check? : Bool?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool, closed_table? : Bool, identity_namespace? : String) -> @artifact.CompatibilityManifest raise JitPipelineError
 
+pub fn build_nova_promotion_lookup_manifest_from_declarations(@types.Module, Bytes, actual_memory_max? : Int32?, force_subtype_indirect_check? : Bool?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool, closed_table? : Bool) -> @artifact.CompatibilityManifest raise JitPipelineError
+
 pub fn codegen_revision(Bytes) -> String
 
 pub fn compile_module(Bytes, features? : @validator.WasmFeatures, target? : NativeTarget, diagnostics? : JitDiagnosticsObserver?, on_progress? : (CompileProgress) -> Unit?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool) -> @artifact.Artifact raise JITCompileError
@@ -257,6 +259,7 @@ pub fn NativeTarget::not_equal(Self, Self) -> Bool
 pub fn NativeTarget::to_repr(Self) -> @debug.Repr
 
 type NovaCompiler
+pub fn NovaCompiler::cached_module_summary(Self) -> @artifact.ModuleCacheSummary?
 pub fn NovaCompiler::compile_entry(Self, Int32, budget? : Int32?, optimize? : Bool, osr_ordinal? : Int32, mutable_callee? : ((Int32) -> Bool)?) -> @artifact.Artifact raise JITCompileError
 pub fn NovaCompiler::compile_function(Self, Int32, budget? : Int32?, mutable_callee? : ((Int32) -> Bool)?) -> @artifact.FunctionCode raise JITCompileError
 pub fn NovaCompiler::compile_single_body(Self, Int32, budget? : Int32?, optimize? : Bool, osr_ordinal? : Int32, mutable_callee? : ((Int32) -> Bool)?) -> CompiledNovaBody raise JITCompileError

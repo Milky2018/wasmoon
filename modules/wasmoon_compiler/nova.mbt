@@ -385,6 +385,72 @@ pub fn NovaCompiler::entry_image(self : NovaCompiler) -> @artifact.Artifact {
 }
 
 ///|
+pub fn NovaCompiler::cached_module_summary(
+  self : NovaCompiler,
+) -> @artifact.ModuleCacheSummary? {
+  guard self.validated.cached_compilation_summary() is Some((units, depth)) else {
+    return None
+  }
+  Some(
+    ModuleCacheSummary(
+      required_wasm_features=self.validated.required_feature_bits(),
+      compilation_units=units,
+      max_compilation_depth=depth,
+      uses_continuation_gc_storage=self.validated.uses_continuation_gc_storage(),
+    ),
+  )
+}
+
+///|
+pub fn build_nova_promotion_lookup_manifest_from_declarations(
+  decl_mod : @types.Module,
+  source_module : Bytes,
+  actual_memory_max~ : Int32? = None,
+  force_subtype_indirect_check~ : Bool? = Some(true),
+  enable_cancellation~ : Bool = false,
+  nan_canonicalization~ : Bool = false,
+  formbt~ : Bool = false,
+  closed_table~ : Bool = false,
+) -> @artifact.CompatibilityManifest raise JitPipelineError {
+  let target = host_native_target()
+  let os = cross_compilation_abi()
+  let subtype_reason = match force_subtype_indirect_check {
+    Some(true) => Some("tiered")
+    Some(false) => None
+    None => module_indirect_subtype_check_reason(decl_mod)
+  }
+  let effective_closed_table = closed_table && !decl_mod.tables.is_empty()
+  let semantic_features = if actual_memory_max is None &&
+    subtype_reason is Some(_) &&
+    !effective_closed_table {
+    nova_semantic_feature_bytes(formbt~)
+  } else {
+    jit_semantic_feature_bytes(
+      actual_memory_max,
+      subtype_reason is Some(_),
+      AllFunctions,
+      formbt~,
+      closed_table=effective_closed_table,
+    )
+  }
+  let base_policy = jit_artifact_policy(
+    enable_cancellation,
+    nan_canonicalization~,
+  )
+  let policy = { ..base_policy, call_binding: StableEntry, }
+  build_artifact_manifest(
+    target,
+    os,
+    module_identity=artifact_module_identity(
+      "nova", source_module, semantic_features,
+    ),
+    context_shape=context_shape(decl_mod),
+    policy~,
+    required_cpu_features=[],
+  )
+}
+
+///|
 /// Only an unchanged binary identifies reusable, ordinary MilkIR entries.
 pub fn NovaCompiler::promotion_manifest(
   self : NovaCompiler,

@@ -9,22 +9,25 @@ fn ComponentScope::validate_core_module(
   if @component.sniff_binary_kind(payload) != Some(CoreModule) {
     raise CoreModuleParseError("unknown binary version")
   }
-  let core_mod = @parser.parse_module(payload) catch {
+  let skeleton = @parser.parse_module_skeleton(payload) catch {
     e => raise CoreModuleParseError("parse core module: \{e}")
   }
+  let decls = skeleton.declarations()
   let seen_imports : Map[String, Int32] = Map([])
-  for imp in core_mod.imports {
+  for imp in decls.imports {
     let key = "\{imp.mod_name}:\{imp.name}"
     if seen_imports.get(key) is Some(_) {
       raise CoreModuleError("duplicate import name `\{key}`")
     }
     seen_imports.set(key, 1)
   }
-  @core_validator.validate_module_with_context(
-    core_mod,
+  let validated = @core_validator.ValidatedModule::from_skeleton(
+    skeleton,
     features=self.cfg.features,
+    with_context=true,
   ) catch {
-    error => {
+    Parse(e) => raise CoreModuleParseError("parse core module: \{e}")
+    Validate(error) => {
       let detail = match error {
         WithContext(ctx) => ctx.format().trim_end().to_owned()
         _ => error.to_string()
@@ -34,6 +37,7 @@ fn ComponentScope::validate_core_module(
       )
     }
   }
+  let core_mod = validated.header_snapshot()
   let exports : Map[String, Int32] = Map([])
   let export_types : Map[String, CoreExternType] = Map([])
   let module_subtypes = module_subtypes_table(core_mod)

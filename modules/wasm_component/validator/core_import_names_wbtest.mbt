@@ -38,3 +38,37 @@ test "core module type names reject malformed UTF-8" {
   }
   assert_true(rejected)
 }
+
+///|
+test "embedded core module validation drops Section-10 AST bodies while retaining header declarations" {
+  // Minimal core module: (module (func (export "answer") (result i32) i32.const 42))
+  let core_bytes = Bytes::from_array([
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, // magic + v1
+     0x01, 0x05, 0x01, 0x60, 0x00, 0x01, 0x7f, // type 0: () -> i32
+     0x03, 0x02, 0x01, 0x00, // func 0 -> type 0
+     0x07, 0x0a, 0x01, 0x06, 0x61, 0x6e, 0x73, 0x77, 0x65, 0x72, 0x00, 0x00, // export "answer"
+     0x0a, 0x06, 0x01, 0x04, 0x00, 0x41, 0x2a, 0x0b, // code: i32.const 42; end
+  ])
+  let comp_buf : Array[Byte] = [
+    0x00,
+    0x61,
+    0x73,
+    0x6d,
+    0x0d,
+    0x00,
+    0x01,
+    0x00,
+    0x01,
+    core_bytes.length().to_byte(),
+  ]
+  for i in 0..<core_bytes.length() {
+    comp_buf.push(core_bytes[i])
+  }
+  let component = @component.parse_component(Bytes::from_array(comp_buf))
+  let scope = ComponentScope::root(ComponentValidationConfig::default())
+  ignore(validate_component_with_scope(component, scope))
+  let header = scope.core.modules[0].definition.unwrap()
+  inspect(header.funcs.length(), content="1")
+  inspect(header.exports.length(), content="1")
+  inspect(header.codes.length(), content="0")
+}

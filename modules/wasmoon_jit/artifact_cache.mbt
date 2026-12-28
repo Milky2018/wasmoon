@@ -259,6 +259,81 @@ pub struct CachedValidatedJIT {
 }
 
 ///|
+pub struct CachedValidatedTiered {
+  path : String
+  validated : @validator.ValidatedModule
+  image : @artifact.Artifact
+  summary : @artifact.ModuleCacheSummary
+}
+
+///|
+/// Probe a trusted `.cwasm.tiered` cache artifact from a pre-parsed
+/// `@parser.ModuleSkeleton` without decoding Section-10 function bodies or the
+/// `"name"` custom section. Returns `Some` only on a verified `.cwasm.tiered`
+/// hit with a persisted `ModuleCacheSummary` that satisfies `features`.
+pub fn try_load_skeleton_tiered_cache(
+  skeleton : @parser.ModuleSkeleton,
+  cache_dir : String,
+  features~ : @validator.WasmFeatures = WasmFeatures(),
+  actual_memory_max~ : Int32? = None,
+  force_subtype_indirect_check~ : Bool? = Some(true),
+  enable_cancellation~ : Bool = false,
+  nan_canonicalization~ : Bool = false,
+  formbt~ : Bool = false,
+  closed_table~ : Bool = false,
+  on_debug~ : ((String) -> Unit)? = None,
+) -> CachedValidatedTiered? raise {
+  let bytes = skeleton.bytes()
+  let decl_mod = skeleton.declarations()
+  let manifest = @compiler.build_nova_promotion_lookup_manifest_from_declarations(
+    decl_mod,
+    bytes,
+    actual_memory_max~,
+    force_subtype_indirect_check~,
+    enable_cancellation~,
+    nan_canonicalization~,
+    formbt~,
+    closed_table~,
+  ) catch {
+    err => raise JITCompileError::ManifestFailed(err.to_string())
+  }
+  let path = jit_cache_file(cache_dir, manifest) + ".tiered"
+  let compatibility = {
+    ..jit_artifact_compatibility(manifest),
+    available_cpu_features: host_cpu_features(),
+  }
+  let loaded = try {
+    match @artifact_loader.load_artifact_file(path, compatibility) {
+      Some(artifact) => {
+        artifact.verify_cold_diagnostics()
+        artifact
+      }
+      None => return None
+    }
+  } catch {
+    _ => return None
+  }
+  let summary = loaded.layout.module_summary
+  guard summary.compilation_units > 0L else { return None }
+  guard (summary.required_wasm_features & (features.to_bits() ^ -1)) == 0 else {
+    return None
+  }
+  let validated = @validator.ValidatedModule::from_trusted_cache_skeleton(
+    skeleton,
+    features~,
+    required_feature_bits=summary.required_wasm_features,
+    compilation_summary=Some(
+      (summary.compilation_units, summary.max_compilation_depth),
+    ),
+    uses_continuation_gc_storage=Some(summary.uses_continuation_gc_storage),
+  )
+  if on_debug is Some(log) {
+    log("Tiered: skeleton cache summary hit \{path}")
+  }
+  Some({ path, validated, image: loaded.artifact(), summary, })
+}
+
+///|
 /// Probe a trusted `.cwasm` cache directory from a pre-parsed
 /// `@parser.ModuleSkeleton` without decoding Section-10 function bodies or the
 /// `"name"` custom section. Returns `Some` only on a verified `.cwasm` hit

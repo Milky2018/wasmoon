@@ -48,8 +48,9 @@ fn validate_leaf_instr(
       }
       stack.pop(ctx.locals[idx])
       // Mark local as initialized
-      if idx < ctx.local_init.length() {
+      if idx < ctx.local_init.length() && !ctx.local_init[idx] {
         ctx.local_init[idx] = true
+        ctx.local_init_undo.push(idx)
       }
     }
     LocalTee(idx) => {
@@ -59,8 +60,9 @@ fn validate_leaf_instr(
       stack.pop(ctx.locals[idx])
       stack.push(ctx.locals[idx])
       // Mark local as initialized
-      if idx < ctx.local_init.length() {
+      if idx < ctx.local_init.length() && !ctx.local_init[idx] {
         ctx.local_init[idx] = true
+        ctx.local_init_undo.push(idx)
       }
     }
 
@@ -648,39 +650,20 @@ fn validate_leaf_instr(
     }
     BrOnNull(label_idx) => {
       // br_on_null: pop branch args + ref; on fallthrough push args back + non-null ref
-      if label_idx < 0 || label_idx > ctx.labels.length() {
-        raise InvalidLabelIndex(label_idx)
-      }
-      let branch_types = if label_idx == ctx.labels.length() {
-        ctx.returns
-      } else {
-        let label = ctx.labels[ctx.labels.length() - 1 - label_idx]
-        ReadOnlyArray::from_array(get_label_types(ctx, label))
-      }
+      let branch_types = ctx.resolve_label_types(label_idx)
       let nullable_ref = stack.pop_ref_any()
-      for i = branch_types.length() - 1; i >= 0; i = i - 1 {
-        stack.pop(branch_types[i])
-      }
-      for ty in branch_types[:] {
-        stack.push(ty)
-      }
+      branch_types.pop_all(ctx, stack)
+      branch_types.push_all(ctx, stack)
       stack.push(to_non_nullable_ref_type(nullable_ref))
     }
     BrOnNonNull(label_idx) => {
       // br_on_non_null: pop branch prefix + ref; on fallthrough push only prefix back
-      if label_idx < 0 || label_idx > ctx.labels.length() {
-        raise InvalidLabelIndex(label_idx)
-      }
-      let branch_types = if label_idx == ctx.labels.length() {
-        ctx.returns
-      } else {
-        let label = ctx.labels[ctx.labels.length() - 1 - label_idx]
-        ReadOnlyArray::from_array(get_label_types(ctx, label))
-      }
-      if branch_types.length() == 0 {
+      let branch_types = ctx.resolve_label_types(label_idx)
+      let branch_len = branch_types.length(ctx)
+      if branch_len == 0 {
         raise TypeMismatch("br_on_non_null target must carry a reference value")
       }
-      let branch_ref = branch_types[branch_types.length() - 1]
+      let branch_ref = branch_types.at(ctx, branch_len - 1)
       let expected_nullable_ref = to_nullable_ref_type(branch_ref)
       let actual_ref = stack.pop_ref_any()
       if !is_type_subtype(actual_ref, expected_nullable_ref) {
@@ -688,12 +671,8 @@ fn validate_leaf_instr(
           "br_on_non_null operand type \{actual_ref} not subtype of \{expected_nullable_ref}",
         )
       }
-      for i = branch_types.length() - 2; i >= 0; i = i - 1 {
-        stack.pop(branch_types[i])
-      }
-      for i in 0..<(branch_types.length() - 1) {
-        stack.push(branch_types[i])
-      }
+      branch_types.pop_prefix(ctx, stack)
+      branch_types.push_prefix(ctx, stack)
     }
 
     // Control flow
@@ -914,76 +893,31 @@ fn validate_leaf_instr(
 
     // Branch instructions with proper label validation
     Br(label_idx) => {
-      if label_idx < 0 || label_idx > ctx.labels.length() {
-        raise InvalidLabelIndex(label_idx)
-      }
-      // label_idx == labels.length() targets the implicit function label.
-      // This is how `br 0` at function top-level behaves (acts like return).
-      let branch_types = if label_idx == ctx.labels.length() {
-        ctx.returns
-      } else {
-        // Get label from stack (index 0 is innermost)
-        let label = ctx.labels[ctx.labels.length() - 1 - label_idx]
-        ReadOnlyArray::from_array(get_label_types(ctx, label))
-      }
-      // Pop values that will be passed to target
-      for i = branch_types.length() - 1; i >= 0; i = i - 1 {
-        stack.pop(branch_types[i])
-      }
+      let branch_types = ctx.resolve_label_types(label_idx)
+      branch_types.pop_all(ctx, stack)
       stack.set_polymorphic()
     }
     BrIf(label_idx) => {
       stack.pop(I32) // condition
-      if label_idx < 0 || label_idx > ctx.labels.length() {
-        raise InvalidLabelIndex(label_idx)
-      }
-      let branch_types = if label_idx == ctx.labels.length() {
-        ctx.returns
-      } else {
-        let label = ctx.labels[ctx.labels.length() - 1 - label_idx]
-        ReadOnlyArray::from_array(get_label_types(ctx, label))
-      }
-      // Pop and push values (conditional branch)
-      for i = branch_types.length() - 1; i >= 0; i = i - 1 {
-        stack.pop(branch_types[i])
-      }
-      for ty in branch_types[:] {
-        stack.push(ty)
-      }
+      let branch_types = ctx.resolve_label_types(label_idx)
+      branch_types.pop_all(ctx, stack)
+      branch_types.push_all(ctx, stack)
     }
     BrTable(labels, default_label) => {
       stack.pop(I32) // index
-      // Validate default label
-      if default_label < 0 || default_label > ctx.labels.length() {
-        raise InvalidLabelIndex(default_label)
-      }
-      let default_types = if default_label == ctx.labels.length() {
-        ctx.returns
-      } else {
-        let default_info = ctx.labels[ctx.labels.length() - 1 - default_label]
-        ReadOnlyArray::from_array(get_label_types(ctx, default_info))
-      }
+      let default_types = ctx.resolve_label_types(default_label)
+      let default_len = default_types.length(ctx)
       // Validate all labels have same arity as default
       for label_idx in labels {
-        if label_idx < 0 || label_idx > ctx.labels.length() {
-          raise InvalidLabelIndex(label_idx)
-        }
-        let label_types = if label_idx == ctx.labels.length() {
-          ctx.returns
-        } else {
-          let label_info = ctx.labels[ctx.labels.length() - 1 - label_idx]
-          ReadOnlyArray::from_array(get_label_types(ctx, label_info))
-        }
-        if label_types.length() != default_types.length() {
+        let label_types = ctx.resolve_label_types(label_idx)
+        let label_len = label_types.length(ctx)
+        if label_len != default_len {
           raise TypeMismatch(
-            "br_table labels must have same arity: expected \{default_types.length()}, got \{label_types.length()}",
+            "br_table labels must have same arity: expected \{default_len}, got \{label_len}",
           )
         }
       }
-      // Pop values
-      for i = default_types.length() - 1; i >= 0; i = i - 1 {
-        stack.pop(default_types[i])
-      }
+      default_types.pop_all(ctx, stack)
       stack.set_polymorphic()
     }
     Return => {
@@ -1249,20 +1183,13 @@ fn validate_leaf_instr(
         )
       }
       // Check that target_type is compatible with branch label
-      if label_idx < 0 || label_idx > ctx.labels.length() {
-        raise InvalidLabelIndex(label_idx)
-      }
-      let branch_types = if label_idx == ctx.labels.length() {
-        ctx.returns
-      } else {
-        let label = ctx.labels[ctx.labels.length() - 1 - label_idx]
-        ReadOnlyArray::from_array(get_label_types(ctx, label))
-      }
+      let branch_types = ctx.resolve_label_types(label_idx)
+      let branch_len = branch_types.length(ctx)
       let diff_type = compute_br_on_cast_fail_diff_type(
         source_type, target_type,
       )
-      if branch_types.length() >= 1 {
-        let expected = branch_types[branch_types.length() - 1]
+      if branch_len >= 1 {
+        let expected = branch_types.at(ctx, branch_len - 1)
         if !ctx.subtyping_ctx.value_type_subtype(target_type, expected) {
           raise TypeMismatch(
             "br_on_cast: branch target type \{target_type} not subtype of label type \{expected}",
@@ -1271,17 +1198,9 @@ fn validate_leaf_instr(
       }
       // Pop source and any prefix values passed to the branch label.
       stack.pop(source_type)
-      if branch_types.length() > 1 {
-        for i = branch_types.length() - 2; i >= 0; i = i - 1 {
-          stack.pop(branch_types[i])
-        }
-      }
+      branch_types.pop_prefix(ctx, stack)
       // Fallthrough keeps the same prefix values and refines the cast value to diff.
-      if branch_types.length() > 1 {
-        for i in 0..<(branch_types.length() - 1) {
-          stack.push(branch_types[i])
-        }
-      }
+      branch_types.push_prefix(ctx, stack)
       stack.push(diff_type)
     }
     BrOnCastFail(label_idx, source_type, target_type) => {
@@ -1295,20 +1214,13 @@ fn validate_leaf_instr(
       // Check that diff_type is compatible with branch label
       // Diff type: if source is nullable and target is non-nullable, diff is nullable
       // The diff type represents values that fail the cast
-      if label_idx < 0 || label_idx > ctx.labels.length() {
-        raise InvalidLabelIndex(label_idx)
-      }
-      let branch_types = if label_idx == ctx.labels.length() {
-        ctx.returns
-      } else {
-        let label = ctx.labels[ctx.labels.length() - 1 - label_idx]
-        ReadOnlyArray::from_array(get_label_types(ctx, label))
-      }
+      let branch_types = ctx.resolve_label_types(label_idx)
+      let branch_len = branch_types.length(ctx)
       let diff_type = compute_br_on_cast_fail_diff_type(
         source_type, target_type,
       )
-      if branch_types.length() >= 1 {
-        let expected = branch_types[branch_types.length() - 1]
+      if branch_len >= 1 {
+        let expected = branch_types.at(ctx, branch_len - 1)
         if !ctx.subtyping_ctx.value_type_subtype(diff_type, expected) {
           raise TypeMismatch(
             "br_on_cast_fail: diff type \{diff_type} not subtype of label type \{expected}",
@@ -1317,17 +1229,9 @@ fn validate_leaf_instr(
       }
       // Pop source and branch-prefix values.
       stack.pop(source_type)
-      if branch_types.length() > 1 {
-        for i = branch_types.length() - 2; i >= 0; i = i - 1 {
-          stack.pop(branch_types[i])
-        }
-      }
+      branch_types.pop_prefix(ctx, stack)
       // Fallthrough keeps prefix values and refines to target type.
-      if branch_types.length() > 1 {
-        for i in 0..<(branch_types.length() - 1) {
-          stack.push(branch_types[i])
-        }
-      }
+      branch_types.push_prefix(ctx, stack)
       stack.push(target_type)
     }
 
@@ -1464,75 +1368,5 @@ fn to_nullable_ref_type(
     | NullExnRef
     | NullExternRef => ty
     _ => raise TypeMismatch("Expected reference type, got \{ty}")
-  }
-}
-
-///|
-fn get_block_results(
-  ctx : ValidationContext,
-  bt : @types.BlockType,
-) -> ReadOnlyArray[@types.ValueType] raise ValidationError {
-  match bt {
-    Empty => []
-    Value(t) => {
-      validate_value_type(t, ctx.types, stack_switching=ctx.stack_switching)
-      [t]
-    }
-    MultiValue(types) => {
-      for t in types {
-        validate_value_type(t, ctx.types, stack_switching=ctx.stack_switching)
-      }
-      types
-    }
-    InlineType(_, results) => {
-      for t in results {
-        validate_value_type(t, ctx.types, stack_switching=ctx.stack_switching)
-      }
-      results
-    }
-    TypeIndex(idx) =>
-      if idx < ctx.types.length() {
-        ctx.get_func_type(idx).results
-      } else {
-        raise InvalidTypeIndex(idx)
-      }
-  }
-}
-
-///|
-fn get_block_params(
-  ctx : ValidationContext,
-  bt : @types.BlockType,
-) -> ReadOnlyArray[@types.ValueType] raise ValidationError {
-  match bt {
-    Empty => []
-    Value(_) => [] // Single value blocks have no params
-    MultiValue(_) => [] // MultiValue blocks have no params (result-only)
-    InlineType(params, _) => {
-      for t in params {
-        validate_value_type(t, ctx.types, stack_switching=ctx.stack_switching)
-      }
-      params
-    }
-    TypeIndex(idx) =>
-      if idx < ctx.types.length() {
-        ctx.get_func_type(idx).params
-      } else {
-        raise InvalidTypeIndex(idx)
-      }
-  }
-}
-
-///|
-/// Get the types that a branch to this label should carry
-/// For block/if: uses results (br jumps to end)
-/// For loop: uses params (br jumps to start)
-fn get_label_types(
-  ctx : ValidationContext,
-  label : LabelInfo,
-) -> ReadOnlyArray[@types.ValueType] raise ValidationError {
-  match label.kind {
-    BlockLabel => get_block_results(ctx, label.block_type)
-    LoopLabel => get_block_params(ctx, label.block_type)
   }
 }

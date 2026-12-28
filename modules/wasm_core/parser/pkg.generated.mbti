@@ -33,6 +33,7 @@ pub fn ModuleSkeleton::local_function_count(Self) -> Int32
 pub fn ModuleSkeleton::lookup_function_name(Self, Int32) -> String?
 pub fn ModuleSkeleton::measure_function_name_units(Self) -> Int64 raise ParserError
 pub fn ModuleSkeleton::scan_all_function_bodies(Self, (Int32, ArrayView[@types.ValueType], ((ScannedControlOp) -> Unit raise, (@types.Instruction) -> Unit raise) -> Unit raise) -> Unit raise) -> Unit raise
+pub fn ModuleSkeleton::scan_all_function_bodies_fast(Self, (Int32, ArrayView[@types.ValueType], ((ScannedFastControlOp) -> Unit raise, (ScannedFastLeaf) -> Unit raise) -> Unit raise) -> Unit raise) -> Unit raise
 pub fn ModuleSkeleton::scan_prevalidated_function_bodies(Self, (Int32, ((ScannedControlOp) -> Bool, (@types.Instruction) -> Bool) -> Bool) -> Bool) -> Bool
 
 #derive(@debug.Debug)
@@ -48,6 +49,12 @@ pub fn Parser::Parser(Bytes) -> Self
 pub fn Parser::to_repr(Self) -> @debug.Repr
 pub impl @debug.Debug for Parser
 
+pub(all) enum ScannedBlockType {
+  Empty
+  Value(@types.ValueType)
+  TypeIndex(Int32)
+}
+
 pub(all) enum ScannedControlOp {
   Block(@types.BlockType)
   Loop(@types.BlockType)
@@ -56,6 +63,24 @@ pub(all) enum ScannedControlOp {
   Else
   End
 }
+
+pub(all) enum ScannedFastControlOp {
+  Block(ScannedBlockType)
+  Loop(ScannedBlockType)
+  If(ScannedBlockType)
+  TryTable(ScannedBlockType, Array[@types.CatchHandler])
+  Else
+  End
+}
+
+pub(all) enum ScannedFastLeaf {
+  Simple(Int32, Int32, Int32)
+  Const64(Int32, Int64)
+  Mem(Int32, Int32, Int32, Int64)
+  RefOp(Int32, @types.ValueType)
+  Fallback(@types.Instruction)
+}
+pub fn ScannedFastLeaf::to_instruction(Self) -> @types.Instruction
 
 // Type aliases
 

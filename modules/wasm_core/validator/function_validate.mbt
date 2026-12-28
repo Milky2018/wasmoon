@@ -1,10 +1,11 @@
 ///|
-fn init_function_validation_context(
+fn reset_function_validation_context(
   ctx : ValidationContext,
   func_type : @types.FuncType,
   declared_locals : ArrayView[@types.ValueType],
   func_idx : Int32?,
-) -> ValidationContext raise ValidationError {
+) -> Unit raise ValidationError {
+  let mut has_uninit_local = false
   for i, local_type in declared_locals {
     ctx.features.check_type(local_type, used=Some(ctx.used_features)) catch {
       DisabledFeature(name, _) if func_idx is Some(index) =>
@@ -21,19 +22,56 @@ fn init_function_validation_context(
       ctx.types,
       stack_switching=ctx.stack_switching,
     )
+    if is_non_nullable_ref(local_type) {
+      has_uninit_local = true
+    }
   }
-  let local_count = func_type.params.length() + declared_locals.length()
-  let locals : Array[@types.ValueType] = Array(capacity=local_count)
-  let local_init : Array[Bool] = Array(capacity=local_count)
+  ctx.locals.clear()
   for param in func_type.params[:] {
-    locals.push(param)
-    local_init.push(true)
+    ctx.locals.push(param)
   }
   for local_type in declared_locals {
-    locals.push(local_type)
-    local_init.push(!is_non_nullable_ref(local_type))
+    ctx.locals.push(local_type)
   }
-  { ..ctx, locals, labels: [], returns: func_type.results, local_init, }
+  ctx.local_init.clear()
+  ctx.local_init_undo.clear()
+  if has_uninit_local {
+    for _ in func_type.params[:] {
+      ctx.local_init.push(true)
+    }
+    for local_type in declared_locals {
+      ctx.local_init.push(!is_non_nullable_ref(local_type))
+    }
+  }
+  ctx.labels.clear()
+  ctx.returns = func_type.results
+}
+
+///|
+fn init_function_validation_context(
+  ctx : ValidationContext,
+  func_type : @types.FuncType,
+  declared_locals : ArrayView[@types.ValueType],
+  func_idx : Int32?,
+) -> ValidationContext raise ValidationError {
+  let local_count = func_type.params.length() + declared_locals.length()
+  let child : ValidationContext = {
+    ..ctx,
+    locals: Array(capacity=local_count),
+    labels: [],
+    returns: func_type.results,
+    local_init: [],
+    local_init_undo: [],
+  }
+  reset_function_validation_context(child, func_type, declared_locals, func_idx)
+  child
+}
+
+///|
+#valtype
+priv struct BlockSignature {
+  params : LabelTypes
+  results : LabelTypes
 }
 
 ///|
@@ -41,27 +79,143 @@ fn validate_block_signature(
   ctx : ValidationContext,
   current : OperandStack,
   bt : @types.BlockType,
-) -> (ReadOnlyArray[@types.ValueType], ReadOnlyArray[@types.ValueType]) raise ValidationError {
-  let results = ReadOnlyArray::from_array(get_block_results(ctx, bt))
-  let params = ReadOnlyArray::from_array(get_block_params(ctx, bt))
-  if results.length() > 1 || !params.is_empty() {
-    require_feature(
-      ctx.features.multi_value,
-      "multi-value",
-      used=Some(ctx.used_features),
-      bit=FEATURE_BIT_MULTI_VALUE,
-    )
+) -> BlockSignature raise ValidationError {
+  match bt {
+    Empty => { params: Zero, results: Zero, }
+    Value(t) => {
+      validate_value_type(t, ctx.types, stack_switching=ctx.stack_switching)
+      ctx.features.check_type(t, used=Some(ctx.used_features))
+      { params: Zero, results: One(t), }
+    }
+    TypeIndex(idx) => {
+      let ft = ctx.get_func_type(idx)
+      if ft.results.length() > 1 || !ft.params.is_empty() {
+        require_feature(
+          ctx.features.multi_value,
+          "multi-value",
+          used=Some(ctx.used_features),
+          bit=FEATURE_BIT_MULTI_VALUE,
+        )
+      }
+      for t in ft.results[:] {
+        ctx.features.check_type(t, used=Some(ctx.used_features))
+      }
+      for t in ft.params[:] {
+        ctx.features.check_type(t, used=Some(ctx.used_features))
+      }
+      for i = ft.params.length() - 1; i >= 0; i = i - 1 {
+        current.pop(ft.params[i])
+      }
+      let params = if ft.params.is_empty() { Zero } else { FuncParams(idx) }
+      let results = match ft.results.length() {
+        0 => Zero
+        1 => One(ft.results[0])
+        _ => FuncResults(idx)
+      }
+      { params, results, }
+    }
+    MultiValue(results) => {
+      for t in results {
+        validate_value_type(t, ctx.types, stack_switching=ctx.stack_switching)
+      }
+      if results.length() > 1 {
+        require_feature(
+          ctx.features.multi_value,
+          "multi-value",
+          used=Some(ctx.used_features),
+          bit=FEATURE_BIT_MULTI_VALUE,
+        )
+      }
+      for t in results[:] {
+        ctx.features.check_type(t, used=Some(ctx.used_features))
+      }
+      let res_sig = match results.length() {
+        0 => Zero
+        1 => One(results[0])
+        _ => AstBlock(bt, true)
+      }
+      { params: Zero, results: res_sig, }
+    }
+    InlineType(params, results) => {
+      for t in results {
+        validate_value_type(t, ctx.types, stack_switching=ctx.stack_switching)
+      }
+      for t in params {
+        validate_value_type(t, ctx.types, stack_switching=ctx.stack_switching)
+      }
+      if results.length() > 1 || !params.is_empty() {
+        require_feature(
+          ctx.features.multi_value,
+          "multi-value",
+          used=Some(ctx.used_features),
+          bit=FEATURE_BIT_MULTI_VALUE,
+        )
+      }
+      for t in results[:] {
+        ctx.features.check_type(t, used=Some(ctx.used_features))
+      }
+      for t in params[:] {
+        ctx.features.check_type(t, used=Some(ctx.used_features))
+      }
+      for i = params.length() - 1; i >= 0; i = i - 1 {
+        current.pop(params[i])
+      }
+      let param_sig = match params.length() {
+        0 => Zero
+        1 => One(params[0])
+        _ => AstBlock(bt, false)
+      }
+      let res_sig = match results.length() {
+        0 => Zero
+        1 => One(results[0])
+        _ => AstBlock(bt, true)
+      }
+      { params: param_sig, results: res_sig, }
+    }
   }
-  for t in results[:] {
-    ctx.features.check_type(t, used=Some(ctx.used_features))
+}
+
+///|
+fn validate_scanned_block_signature(
+  ctx : ValidationContext,
+  current : OperandStack,
+  bt : @parser.ScannedBlockType,
+) -> BlockSignature raise ValidationError {
+  match bt {
+    Empty => { params: Zero, results: Zero, }
+    Value(t) => {
+      validate_value_type(t, ctx.types, stack_switching=ctx.stack_switching)
+      ctx.features.check_type(t, used=Some(ctx.used_features))
+      { params: Zero, results: One(t), }
+    }
+    TypeIndex(idx) => {
+      let ft = ctx.get_func_type(idx)
+      if ft.results.length() > 1 || !ft.params.is_empty() {
+        require_feature(
+          ctx.features.multi_value,
+          "multi-value",
+          used=Some(ctx.used_features),
+          bit=FEATURE_BIT_MULTI_VALUE,
+        )
+      }
+      for t in ft.results[:] {
+        ctx.features.check_type(t, used=Some(ctx.used_features))
+      }
+      for t in ft.params[:] {
+        ctx.features.check_type(t, used=Some(ctx.used_features))
+      }
+      for i = ft.params.length() - 1; i >= 0; i = i - 1 {
+        current.pop(ft.params[i])
+      }
+      let params = if ft.params.is_empty() { Zero } else { FuncParams(idx) }
+      let results = match ft.results.length() {
+        0 => Zero
+        1 => One(ft.results[0])
+        _ => FuncResults(idx)
+      }
+      { params, results, }
+    }
   }
-  for t in params[:] {
-    ctx.features.check_type(t, used=Some(ctx.used_features))
-  }
-  for i = params.length() - 1; i >= 0; i = i - 1 {
-    current.pop(params[i])
-  }
-  (params, results)
 }
 
 ///|
@@ -146,54 +300,51 @@ fn validate_expr(
                 continue
               }
             }
-            let (params, results) = validate_block_signature(ctx, current, bt)
+            let sig = validate_block_signature(ctx, current, bt)
             // Catch targets refer to the enclosing labels, before entering the try.
             if instr is TryTable(_, handlers, _) {
               validate_catch_handlers(ctx, handlers)
             }
-            let saved_init = ctx.local_init.copy()
-            ctx.labels.push({ kind, block_type: bt, })
+            let saved_mark = ctx.local_init_undo.length()
+            ctx.labels.push(
+              match kind {
+                BlockLabel => sig.results
+                LoopLabel => sig.params
+              },
+            )
             if index + 1 < sequence.length() {
               tasks.push(Sequence(sequence[index + 1:], current))
             }
-            tasks.push(ExitControl(current, results[:]))
+            tasks.push(ExitControl(current, sig.results))
             if alternative is Some(other) {
               let other_stack = OperandStack(ctx.subtyping_ctx)
-              for param in params[:] {
-                other_stack.push(param)
-              }
+              sig.params.push_all(ctx, other_stack)
               tasks.push(
                 FinishBranch(
                   other_stack,
-                  results[:],
-                  saved_init,
+                  sig.results,
+                  saved_mark,
                   "if-else exit",
                 ),
               )
               tasks.push(Sequence(other[:], other_stack))
             }
             let inner = OperandStack(ctx.subtyping_ctx)
-            for param in params[:] {
-              inner.push(param)
-            }
-            tasks.push(FinishBranch(inner, results[:], saved_init, exit_name))
+            sig.params.push_all(ctx, inner)
+            tasks.push(FinishBranch(inner, sig.results, saved_mark, exit_name))
             tasks.push(Sequence(body[:], inner))
             break
           }
         }
-        FinishBranch(inner, results, saved_init, exit_name) => {
-          inner.check_height(results.length(), exit_name)
-          for i = results.length() - 1; i >= 0; i = i - 1 {
-            inner.pop(results[i])
-          }
+        FinishBranch(inner, results, saved_mark, exit_name) => {
+          inner.check_height(results.length(ctx), exit_name)
+          results.pop_all(ctx, inner)
           // Each branch starts with the enclosing definite-initialization state.
-          ctx.local_init.mut_view().blit_from_array(saved_init[:])
+          ctx.rewind_local_init(saved_mark)
         }
         ExitControl(outer, results) => {
-          ctx.labels.pop() |> ignore
-          for result in results {
-            outer.push(result)
-          }
+          ctx.labels.truncate(ctx.labels.length() - 1)
+          results.push_all(ctx, outer)
         }
       }
     }
@@ -222,8 +373,8 @@ fn validate_expr(
 ///|
 priv enum ValidationTask {
   Sequence(ArrayView[@types.Instruction], OperandStack)
-  FinishBranch(OperandStack, ArrayView[@types.ValueType], Array[Bool], String)
-  ExitControl(OperandStack, ArrayView[@types.ValueType])
+  FinishBranch(OperandStack, LabelTypes, Int32, String)
+  ExitControl(OperandStack, LabelTypes)
 }
 
 ///|
@@ -241,22 +392,14 @@ fn validate_catch_handlers(
     if tag is Some(index) && (index < 0 || index >= ctx.tags.length()) {
       raise UnknownTag(index)
     }
-    if label < 0 || label > ctx.labels.length() {
-      raise InvalidLabelIndex(label)
-    }
-    let expected = if label == ctx.labels.length() {
-      ctx.returns
-    } else {
-      ReadOnlyArray::from_array(
-        get_label_types(ctx, ctx.labels[ctx.labels.length() - 1 - label]),
-      )
-    }
+    let expected = ctx.resolve_label_types(label)
+    let expected_len = expected.length(ctx)
     let params = match tag {
       Some(index) => ctx.exception_tag_type(index).params
       None => []
     }
     let arity = params.length() + (if carries_ref { 1 } else { 0 })
-    if arity != expected.length() {
+    if arity != expected_len {
       let supplied = match handler {
         Catch(_, _) => "tag has \{params.length()} params"
         CatchRef(_, _) => "tag has \{params.length()} params + exnref"
@@ -264,46 +407,79 @@ fn validate_catch_handlers(
         CatchAllRef(_) => "provides 1 value (exnref)"
       }
       raise TypeMismatch(
-        "\{name} handler arity mismatch: \{supplied}, label expects \{expected.length()}",
+        "\{name} handler arity mismatch: \{supplied}, label expects \{expected_len}",
       )
     }
     for i, param in params[:] {
-      if !ctx.subtyping_ctx.value_type_subtype(param, expected[i]) {
+      let expected_ty = expected.at(ctx, i)
+      if !ctx.subtyping_ctx.value_type_subtype(param, expected_ty) {
         raise TypeMismatch(
-          "\{name} handler type mismatch: tag param \{i} has type \{param}, label expects \{expected[i]}",
+          "\{name} handler type mismatch: tag param \{i} has type \{param}, label expects \{expected_ty}",
         )
       }
     }
-    if carries_ref &&
-      !ctx.subtyping_ctx.value_type_subtype(ExnRef, expected[params.length()]) {
-      raise TypeMismatch(
-        "\{name} handler type mismatch: exception reference cannot enter label type \{expected[params.length()]}",
-      )
+    if carries_ref {
+      let expected_ty = expected.at(ctx, params.length())
+      if !ctx.subtyping_ctx.value_type_subtype(ExnRef, expected_ty) {
+        raise TypeMismatch(
+          "\{name} handler type mismatch: exception reference cannot enter label type \{expected_ty}",
+        )
+      }
     }
   }
 }
 
 ///|
-priv struct StreamControlFrame {
-  outer_stack : OperandStack
-  params : ReadOnlyArray[@types.ValueType]
-  results : ReadOnlyArray[@types.ValueType]
-  saved_init : Array[Bool]
+#valtype
+priv struct FlatStreamFrame {
+  outer_base : Int32
+  inner_base : Int32
+  outer_polymorphic : Bool
+  params : LabelTypes
+  results : LabelTypes
+  init_undo_mark : Int32
+  exit_kind : Int32
   is_if : Bool
-  mut seen_else : Bool
-  mut exit_name : String
+  seen_else : Bool
+}
+
+///|
+fn exit_kind_name(kind : Int32) -> String {
+  match kind {
+    0 => "block exit"
+    1 => "loop exit"
+    2 => "try_table exit"
+    3 => "if-then exit"
+    _ => "if-else exit"
+  }
+}
+
+///|
+fn ctrl_op_name(tag : Int32) -> String {
+  match tag {
+    1 => "block"
+    2 => "loop"
+    3 => "if"
+    4 => "try_table"
+    5 => "else"
+    6 => "end"
+    _ => "control"
+  }
 }
 
 ///|
 /// Validate a single function body directly from a `@parser` instruction stream
-/// without allocating `@types.Instruction` AST slices.
+/// without allocating `@types.Instruction` AST slices, per-block `OperandStack`s,
+/// `local_init` copies, or `StreamControlFrame` heap objects.
 fn validate_streamed_function(
-  ctx : ValidationContext,
+  func_ctx : ValidationContext,
+  stack : OperandStack,
+  frames : Array[FlatStreamFrame],
   func_type : @types.FuncType,
   declared_locals : ArrayView[@types.ValueType],
   stream : (
-    (@parser.ScannedControlOp) -> Unit raise Error,
-    (@types.Instruction) -> Unit raise Error,
+    (@parser.ScannedFastControlOp) -> Unit raise Error,
+    (@parser.ScannedFastLeaf) -> Unit raise Error,
   ) -> Unit raise Error,
   func_idx~ : Int32? = None,
   mutated_tables : FixedArray[Bool],
@@ -313,19 +489,24 @@ fn validate_streamed_function(
   max_depth : Ref[Int32],
 ) -> Unit raise Error {
   units.val += declared_locals.length().to_int64()
-  let func_ctx = init_function_validation_context(
-    ctx, func_type, declared_locals, func_idx,
+  reset_function_validation_context(
+    func_ctx, func_type, declared_locals, func_idx,
   )
-  let mut current = OperandStack(func_ctx.subtyping_ctx)
-  let frames : Array[StreamControlFrame] = []
+  stack.reset()
+  frames.clear()
   let mut top_instr_offset = -1
-  let mut current_instr_text : String? = None
+  let mut current_ctrl_tag = 0
+  let mut current_leaf_text = ""
 
   fn wrap_validation_error(err : ValidationError) -> ValidationError {
     match err {
       DisabledFeature(name, None) if func_idx is Some(index) => {
         let off = if top_instr_offset >= 0 { top_instr_offset } else { 0 }
-        let text = current_instr_text.unwrap_or("control")
+        let text = if !current_leaf_text.is_empty() {
+          current_leaf_text
+        } else {
+          ctrl_op_name(current_ctrl_tag)
+        }
         DisabledFeature(
           name,
           Some("func[\{index}] instruction[\{off}]: \{text}"),
@@ -341,8 +522,10 @@ fn validate_streamed_function(
             if top_instr_offset >= 0 {
               details = details.with_instr_offset(top_instr_offset)
             }
-            if current_instr_text is Some(text) {
-              details = details.with_instruction(text)
+            if !current_leaf_text.is_empty() {
+              details = details.with_instruction(current_leaf_text)
+            } else if current_ctrl_tag != 0 {
+              details = details.with_instruction(ctrl_op_name(current_ctrl_tag))
             }
             WithContext(details)
           }
@@ -351,28 +534,19 @@ fn validate_streamed_function(
     }
   }
 
-  fn check_cont_type(index : Int32) -> Unit {
-    if !uses_cont_gc.val &&
-      index >= 0 &&
-      index < cont_gc_type_mask.length() &&
-      cont_gc_type_mask[index] {
-      uses_cont_gc.val = true
-    }
-  }
-
   stream(
     fn(control_op) raise Error {
       try {
         match control_op {
           Block(bt) | Loop(bt) | If(bt) | TryTable(bt, _) => {
-            let op_name = match control_op {
-              Block(_) => "block"
-              Loop(_) => "loop"
-              If(_) => "if"
-              TryTable(_, _) => "try_table"
-              _ => "block"
+            let (ctrl_tag, is_loop, exit_kind, is_if) = match control_op {
+              Block(_) => (1, false, 0, false)
+              Loop(_) => (2, true, 1, false)
+              If(_) => (3, false, 3, true)
+              TryTable(_, _) => (4, false, 2, false)
+              _ => (1, false, 0, false)
             }
-            current_instr_text = Some(op_name)
+            current_ctrl_tag = ctrl_tag
             if frames.is_empty() {
               top_instr_offset += 1
             }
@@ -381,147 +555,91 @@ fn validate_streamed_function(
             if next_depth > max_depth.val {
               max_depth.val = next_depth
             }
-            let (kind, exit_name, is_if) = match control_op {
-              Block(_) => (BlockLabel, "block exit", false)
-              Loop(_) => (LoopLabel, "loop exit", false)
-              If(_) => {
-                current.pop(I32)
-                (BlockLabel, "if-then exit", true)
-              }
-              TryTable(_, handlers) => {
-                units.val += handlers.length().to_int64()
-                require_feature(
-                  func_ctx.features.exceptions,
-                  "exceptions",
-                  used=Some(func_ctx.used_features),
-                  bit=FEATURE_BIT_EXCEPTIONS,
-                )
-                (BlockLabel, "try_table exit", false)
-              }
-              _ => (BlockLabel, "block exit", false)
+            let outer_base = stack.base
+            let outer_polymorphic = stack.polymorphic
+            if is_if {
+              stack.pop(I32)
+            } else if control_op is TryTable(_, handlers) {
+              units.val += handlers.length().to_int64()
+              require_feature(
+                func_ctx.features.exceptions,
+                "exceptions",
+                used=Some(func_ctx.used_features),
+                bit=FEATURE_BIT_EXCEPTIONS,
+              )
             }
-            let (params, results) = validate_block_signature(
-              func_ctx, current, bt,
-            )
+            let sig = validate_scanned_block_signature(func_ctx, stack, bt)
             if control_op is TryTable(_, handlers) {
               validate_catch_handlers(func_ctx, handlers[:])
             }
-            let saved_init = func_ctx.local_init.copy()
-            func_ctx.labels.push({ kind, block_type: bt, })
+            let inner_base = stack.stack.length()
+            let init_undo_mark = func_ctx.local_init_undo.length()
+            func_ctx.labels.push(if is_loop { sig.params } else { sig.results })
             frames.push({
-              outer_stack: current,
-              params,
-              results,
-              saved_init,
+              outer_base,
+              inner_base,
+              outer_polymorphic,
+              params: sig.params,
+              results: sig.results,
+              init_undo_mark,
+              exit_kind,
               is_if,
               seen_else: false,
-              exit_name,
             })
-            let inner = OperandStack(func_ctx.subtyping_ctx)
-            for p in params[:] {
-              inner.push(p)
-            }
-            current = inner
+            stack.base = inner_base
+            stack.polymorphic = false
+            sig.params.push_all(func_ctx, stack)
           }
           Else => {
-            current_instr_text = Some("else")
-            let frame = frames[frames.length() - 1]
-            current.check_height(frame.results.length(), "if-then exit")
-            for i = frame.results.length() - 1; i >= 0; i = i - 1 {
-              current.pop(frame.results[i])
-            }
-            func_ctx.local_init.mut_view().blit_from_array(frame.saved_init[:])
-            frame.seen_else = true
-            frame.exit_name = "if-else exit"
-            let else_stack = OperandStack(func_ctx.subtyping_ctx)
-            for p in frame.params[:] {
-              else_stack.push(p)
-            }
-            current = else_stack
+            current_ctrl_tag = 5
+            let last_idx = frames.length() - 1
+            let frame = frames[last_idx]
+            stack.check_height(frame.results.length(func_ctx), "if-then exit")
+            frame.results.pop_all(func_ctx, stack)
+            stack.stack.truncate(frame.inner_base)
+            stack.polymorphic = false
+            func_ctx.rewind_local_init(frame.init_undo_mark)
+            frames[last_idx] = { ..frame, seen_else: true, exit_kind: 4, }
+            frame.params.push_all(func_ctx, stack)
           }
           End => {
-            current_instr_text = Some("end")
-            let frame = frames.pop().unwrap()
-            current.check_height(frame.results.length(), frame.exit_name)
-            for i = frame.results.length() - 1; i >= 0; i = i - 1 {
-              current.pop(frame.results[i])
-            }
+            current_ctrl_tag = 6
+            let last_idx = frames.length() - 1
+            let frame = frames[last_idx]
+            frames.truncate(last_idx)
+            let results_len = frame.results.length(func_ctx)
+            stack.check_height(results_len, exit_kind_name(frame.exit_kind))
+            frame.results.pop_all(func_ctx, stack)
+            stack.stack.truncate(frame.inner_base)
             if frame.is_if && !frame.seen_else {
-              let empty_else = OperandStack(func_ctx.subtyping_ctx)
-              for p in frame.params[:] {
-                empty_else.push(p)
-              }
-              empty_else.check_height(frame.results.length(), "if-else exit")
-              for i = frame.results.length() - 1; i >= 0; i = i - 1 {
-                empty_else.pop(frame.results[i])
-              }
+              stack.polymorphic = false
+              frame.params.push_all(func_ctx, stack)
+              stack.check_height(results_len, "if-else exit")
+              frame.results.pop_all(func_ctx, stack)
+              stack.stack.truncate(frame.inner_base)
             }
-            func_ctx.local_init.mut_view().blit_from_array(frame.saved_init[:])
-            func_ctx.labels.pop() |> ignore
-            current = frame.outer_stack
-            for r in frame.results[:] {
-              current.push(r)
-            }
+            func_ctx.rewind_local_init(frame.init_undo_mark)
+            func_ctx.labels.truncate(func_ctx.labels.length() - 1)
+            stack.base = frame.outer_base
+            stack.polymorphic = frame.outer_polymorphic
+            frame.results.push_all(func_ctx, stack)
           }
         }
       } catch {
         err => raise wrap_validation_error(err)
       }
     },
-    fn(instr) raise Error {
+    fn(leaf) raise Error {
       if frames.is_empty() {
         top_instr_offset += 1
       }
       units.val += 1L
-      match instr {
-        BrTable(labels, _) => units.val += labels.length().to_int64()
-        SelectTyped(types) => units.val += types.length().to_int64()
-        Resume(_, handlers)
-        | ResumeThrow(_, _, handlers)
-        | ResumeThrowRef(_, handlers) =>
-          units.val += handlers.length().to_int64()
-        TableSet(t)
-        | TableGrow(t)
-        | TableFill(t)
-        | TableInit(t, _)
-        | TableCopy(t, _) =>
-          if t >= 0 && t < mutated_tables.length() {
-            mutated_tables[t] = true
-          }
-        StructNew(idx)
-        | StructNewDefault(idx)
-        | StructGet(idx, _)
-        | StructGetS(idx, _)
-        | StructGetU(idx, _)
-        | StructSet(idx, _)
-        | ArrayNew(idx)
-        | ArrayNewDefault(idx)
-        | ArrayNewFixed(idx, _)
-        | ArrayNewData(idx, _)
-        | ArrayNewElem(idx, _)
-        | ArrayGet(idx)
-        | ArrayGetS(idx)
-        | ArrayGetU(idx)
-        | ArraySet(idx)
-        | ArrayFill(idx)
-        | ArrayInitData(idx, _)
-        | ArrayInitElem(idx, _) => check_cont_type(idx)
-        ArrayCopy(dst, src) => {
-          check_cont_type(dst)
-          check_cont_type(src)
-        }
-        _ => ()
-      }
-      try {
-        func_ctx.features.check_instruction(
-          instr,
-          used=Some(func_ctx.used_features),
-        )
-        validate_leaf_instr(func_ctx, current, instr)
-      } catch {
+      validate_fast_leaf(
+        func_ctx, stack, leaf, mutated_tables, cont_gc_type_mask, uses_cont_gc, units,
+      ) catch {
         err => {
           if func_idx is Some(_) {
-            current_instr_text = Some(instr.to_string())
+            current_leaf_text = leaf.to_instruction().to_string()
           }
           raise wrap_validation_error(err)
         }
@@ -529,5 +647,5 @@ fn validate_streamed_function(
     },
   )
 
-  verify_function_return_stack(current, func_type, func_idx)
+  verify_function_return_stack(stack, func_type, func_idx)
 }

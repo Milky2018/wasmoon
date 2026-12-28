@@ -71,6 +71,7 @@ priv struct LoadedRunModule {
   sources : Array[Array[@types.InstructionSource]]
   skeleton : @parser.ModuleSkeleton?
   cached_loaded : @wasmoon_jit.LoadedArtifact?
+  tiered_cached : @wasmoon_jit.CachedValidatedTiered?
   cache_probed : Bool
 }
 
@@ -146,6 +147,7 @@ async fn load_run_module_input(
       sources,
       skeleton: None,
       cached_loaded: None,
+      tiered_cached: None,
       cache_probed,
     }
   }
@@ -270,7 +272,68 @@ async fn load_run_module_input(
             sources: [],
             skeleton: Some(skeleton),
             cached_loaded: Some(hit.loaded),
+            tiered_cached: None,
             cache_probed: true,
+          }
+        }
+        if engine is Tiered {
+          let tiered_hit = @wasmoon_jit.try_load_skeleton_tiered_cache(
+            skeleton,
+            cache_dir,
+            features~,
+            actual_memory_max~,
+            force_subtype_indirect_check=if !preload && closed_store {
+              None
+            } else {
+              Some(true)
+            },
+            enable_cancellation=false,
+            nan_canonicalization~,
+            formbt~,
+            closed_table~,
+            on_debug=if (!preload && debug) || @logger.is_debug_enabled() {
+              Some(@logger.debug)
+            } else {
+              None
+            },
+          ) catch {
+            @validator.ValidationError::_ as err =>
+              raise ValidateFailed(
+                "\{ValidateModuleError(@options.validation_message(err))}",
+              )
+            _ => None
+          }
+          if tiered_hit is Some(hit) {
+            if features.stack_switching &&
+              features.gc &&
+              hit.validated.uses_continuation_gc_storage() {
+              let full_mod = hit.validated.try_snapshot() catch {
+                err =>
+                  raise ValidateFailed(
+                    "\{ValidateModuleError(@options.validation_message(err))}",
+                  )
+              }
+              @executor.validate_continuation_gc_storage(full_mod) catch {
+                e => raise ValidateFailed(e.to_string())
+              }
+            }
+            if !preload {
+              record_run_phase(run_metrics, "jit_plan_and_cache_lookup")
+              @logger.debug(
+                "Module loaded: \{decl_mod.funcs.length()} functions, \{decl_mod.imports.length()} imports (tiered skeleton cache hit)",
+              )
+              record_run_phase(run_metrics, "validate")
+            }
+            return {
+              module_: hit.validated.header_snapshot(),
+              validated: hit.validated,
+              bytes: Some(bytes),
+              sources: [],
+              skeleton: Some(skeleton),
+              cached_loaded: None,
+              tiered_cached: Some(hit),
+              cache_probed: true,
+            }
           }
         }
         if !preload {
@@ -312,6 +375,7 @@ async fn load_run_module_input(
           sources: [],
           skeleton: Some(skeleton),
           cached_loaded: None,
+          tiered_cached: None,
           cache_probed,
         }
       }
@@ -357,6 +421,7 @@ async fn run_with_options_in_cache(
   wasm_path : String,
   options : RunOptions,
   cache_dir_override~ : String? = None,
+  tier_budget~ : Int32 = @core_jit.DEFAULT_TIERED_BUDGET,
   on_cache_hit~ : ((Bool, Bool) -> Unit)? = None,
 ) -> Int32 {
   let {
@@ -580,9 +645,20 @@ async fn run_with_options_in_cache(
   let tiered_caches = if engine is Tiered {
     let has_binary = (entry is Some(_) && wasm_binary is Some(_)) ||
       inputs.any(input => input.loaded.bytes is Some(_))
-    run_cache_directory(has_binary, cache_dir_override~).map(
+    let group = run_cache_directory(has_binary, cache_dir_override~).map(
       @wasmoon_jit.TieredCaches::new,
     )
+    if group is Some(caches) {
+      if main_input.tiered_cached is Some(hit) {
+        caches.seed(hit)
+      }
+      for input in inputs {
+        if input.loaded.tiered_cached is Some(hit) {
+          caches.seed(hit)
+        }
+      }
+    }
+    group
   } else {
     None
   }
@@ -761,7 +837,7 @@ async fn run_with_options_in_cache(
           evidence,
           instance,
           engine~,
-          tier_budget=@core_jit.DEFAULT_TIERED_BUDGET,
+          tier_budget~,
           source_module=bytes,
           instruction_sources=sources,
           formbt=engine is Tiered && formbt,

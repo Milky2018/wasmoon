@@ -170,7 +170,7 @@ fn lookup_function_name_in_slice(
 ) -> String? raise ParserError {
   let reader = {
     ..Parser(data),
-    remaining_work: Ref(UNBOUNDED_PARSE_WORK),
+    remaining_work: UNBOUNDED_PARSE_WORK,
     pos: start,
   }
   let mut found : String? = None

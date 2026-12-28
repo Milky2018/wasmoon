@@ -325,96 +325,96 @@ fn Parser::read_instruction(
     0x26 => TableSet(self.read_u32())
     // Memory instructions (with alignment validation)
     0x28 => {
-      let (memidx, align, offset) = self.read_memarg()
+      let { memidx, align, offset, } = self.read_memarg_val()
       I32Load(memidx, align, offset)
     }
     0x29 => {
-      let (memidx, align, offset) = self.read_memarg()
+      let { memidx, align, offset, } = self.read_memarg_val()
       I64Load(memidx, align, offset)
     }
     0x2A => {
-      let (memidx, align, offset) = self.read_memarg()
+      let { memidx, align, offset, } = self.read_memarg_val()
       F32Load(memidx, align, offset)
     }
     0x2B => {
-      let (memidx, align, offset) = self.read_memarg()
+      let { memidx, align, offset, } = self.read_memarg_val()
       F64Load(memidx, align, offset)
     }
     0x2C => {
-      let (memidx, align, offset) = self.read_memarg()
+      let { memidx, align, offset, } = self.read_memarg_val()
       I32Load8S(memidx, align, offset)
     }
     0x2D => {
-      let (memidx, align, offset) = self.read_memarg()
+      let { memidx, align, offset, } = self.read_memarg_val()
       I32Load8U(memidx, align, offset)
     }
     0x2E => {
-      let (memidx, align, offset) = self.read_memarg()
+      let { memidx, align, offset, } = self.read_memarg_val()
       I32Load16S(memidx, align, offset)
     }
     0x2F => {
-      let (memidx, align, offset) = self.read_memarg()
+      let { memidx, align, offset, } = self.read_memarg_val()
       I32Load16U(memidx, align, offset)
     }
     0x30 => {
-      let (memidx, align, offset) = self.read_memarg()
+      let { memidx, align, offset, } = self.read_memarg_val()
       I64Load8S(memidx, align, offset)
     }
     0x31 => {
-      let (memidx, align, offset) = self.read_memarg()
+      let { memidx, align, offset, } = self.read_memarg_val()
       I64Load8U(memidx, align, offset)
     }
     0x32 => {
-      let (memidx, align, offset) = self.read_memarg()
+      let { memidx, align, offset, } = self.read_memarg_val()
       I64Load16S(memidx, align, offset)
     }
     0x33 => {
-      let (memidx, align, offset) = self.read_memarg()
+      let { memidx, align, offset, } = self.read_memarg_val()
       I64Load16U(memidx, align, offset)
     }
     0x34 => {
-      let (memidx, align, offset) = self.read_memarg()
+      let { memidx, align, offset, } = self.read_memarg_val()
       I64Load32S(memidx, align, offset)
     }
     0x35 => {
-      let (memidx, align, offset) = self.read_memarg()
+      let { memidx, align, offset, } = self.read_memarg_val()
       I64Load32U(memidx, align, offset)
     }
     // Memory store instructions (with alignment validation)
     0x36 => {
-      let (memidx, align, offset) = self.read_memarg()
+      let { memidx, align, offset, } = self.read_memarg_val()
       I32Store(memidx, align, offset)
     }
     0x37 => {
-      let (memidx, align, offset) = self.read_memarg()
+      let { memidx, align, offset, } = self.read_memarg_val()
       I64Store(memidx, align, offset)
     }
     0x38 => {
-      let (memidx, align, offset) = self.read_memarg()
+      let { memidx, align, offset, } = self.read_memarg_val()
       F32Store(memidx, align, offset)
     }
     0x39 => {
-      let (memidx, align, offset) = self.read_memarg()
+      let { memidx, align, offset, } = self.read_memarg_val()
       F64Store(memidx, align, offset)
     }
     0x3A => {
-      let (memidx, align, offset) = self.read_memarg()
+      let { memidx, align, offset, } = self.read_memarg_val()
       I32Store8(memidx, align, offset)
     }
     0x3B => {
-      let (memidx, align, offset) = self.read_memarg()
+      let { memidx, align, offset, } = self.read_memarg_val()
       I32Store16(memidx, align, offset)
     }
     0x3C => {
-      let (memidx, align, offset) = self.read_memarg()
+      let { memidx, align, offset, } = self.read_memarg_val()
       I64Store8(memidx, align, offset)
     }
     0x3D => {
-      let (memidx, align, offset) = self.read_memarg()
+      let { memidx, align, offset, } = self.read_memarg_val()
       I64Store16(memidx, align, offset)
     }
     0x3E => {
-      let (memidx, align, offset) = self.read_memarg()
+      let { memidx, align, offset, } = self.read_memarg_val()
       I64Store32(memidx, align, offset)
     }
     0x3F => {
@@ -737,7 +737,7 @@ fn Parser::read_instruction(
         }
         Atomic(subopcode, 0, 0, 0L)
       } else {
-        let (memidx, align, offset) = self.read_memarg()
+        let { memidx, align, offset, } = self.read_memarg_val()
         Atomic(subopcode, memidx, align, offset)
       }
     }
@@ -879,7 +879,7 @@ fn Parser::parse_simd_instruction(
       I8x16Shuffle(ReadOnlyArray::from_array(lanes))
     }
     0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 92 | 93 => {
-      let (memidx, align, offset) = self.read_memarg()
+      let { memidx, align, offset, } = self.read_memarg_val()
       match subopcode {
         0 => V128Load(memidx, align, offset)
         1 => V128Load8x8S(memidx, align, offset)
@@ -899,7 +899,7 @@ fn Parser::parse_simd_instruction(
       }
     }
     84 | 85 | 86 | 87 | 88 | 89 | 90 | 91 => {
-      let (memidx, align, offset) = self.read_memarg()
+      let { memidx, align, offset, } = self.read_memarg_val()
       let lane = self.read_byte()
       match subopcode {
         84 => V128Load8Lane(memidx, align, offset, lane)
