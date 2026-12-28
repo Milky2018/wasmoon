@@ -1,0 +1,36 @@
+// Generated file, DON'T EDIT IT
+package "Milky2018/wasm_core/function_effects"
+
+import {
+  "Milky2018/wasm_core/parser",
+  "Milky2018/wasm_core/types",
+}
+
+// Values
+pub fn noncollecting_instruction(@types.Instruction) -> Bool
+
+pub fn scalar_instruction(@types.Instruction) -> Bool
+
+// Errors
+
+// Types and methods
+type FunctionEffectCollector
+pub fn FunctionEffectCollector::begin_body(Self) -> Unit
+pub fn FunctionEffectCollector::finish(Self) -> FunctionEffectSummary
+pub fn FunctionEffectCollector::finish_body(Self, Int32) -> Unit
+pub fn FunctionEffectCollector::new(num_imports~ : Int32, local_count~ : Int32) -> Self?
+pub fn FunctionEffectCollector::visit_control(Self, Int32, is_try_table~ : Bool) -> Bool
+pub fn FunctionEffectCollector::visit_fast_leaf(Self, Int32, @parser.ScannedFastLeaf) -> Bool
+pub fn FunctionEffectCollector::visit_instruction(Self, Int32, @types.Instruction) -> Bool
+
+pub(all) struct FunctionEffectSummary {
+  admitted : ReadOnlyArray[Bool]
+  read_only : ReadOnlyArray[Bool]
+  reads_memory0 : ReadOnlyArray[Bool]
+  direct_local_callees : ReadOnlyArray[ReadOnlyArray[Int32]]
+  can_track_last_users : Bool
+}
+
+// Type aliases
+
+// Traits

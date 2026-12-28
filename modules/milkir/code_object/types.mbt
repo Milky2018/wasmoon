@@ -135,7 +135,7 @@ struct UnlinkedCodeObject {
   architecture : Architecture
   code : Array[Byte]
   relocations : Array[Relocation]
-  sources : Array[SourceSite]
+  sources : SourceMap
   traps : Array[TrapSite]
   safepoints : Array[SafepointSite]
   unwind : Array[UnwindDirective]
@@ -152,7 +152,15 @@ pub fn UnlinkedCodeObject::architecture(
 pub fn UnlinkedCodeObject::sources(
   self : UnlinkedCodeObject,
 ) -> Array[SourceSite] {
-  self.sources.copy()
+  self.sources.expand()
+}
+
+///|
+pub fn UnlinkedCodeObject::source_map(self : UnlinkedCodeObject) -> SourceMap {
+  match self.sources {
+    Full(sites) => Full(sites.copy())
+    Compact(_, _, _) => self.sources
+  }
 }
 
 ///|

@@ -37,6 +37,13 @@ pub fn CodeObjectVerifyError::to_string(Self) -> String
 pub impl Show for CodeObjectVerifyError
 
 // Types and methods
+pub(all) struct CompactSourceSite {
+  offset : Int32
+  length : Int32
+  byte_offset : Int32
+  line : Int32
+}
+
 #derive(Eq, @debug.Debug)
 pub(all) enum RegisterBank {
   Int
@@ -103,6 +110,13 @@ pub fn SafepointSite::equal(Self, Self) -> Bool
 pub fn SafepointSite::not_equal(Self, Self) -> Bool
 pub fn SafepointSite::to_repr(Self) -> @debug.Repr
 
+pub(all) enum SourceMap {
+  Full(Array[SourceSite])
+  Compact(String, Int32, ReadOnlyArray[CompactSourceSite])
+}
+pub fn SourceMap::lookup(Self, Int32) -> SourceSite?
+pub impl @debug.Debug for SourceMap
+
 #derive(Eq, @debug.Debug)
 pub struct SourceSite {
   offset : Int32
@@ -134,11 +148,13 @@ pub fn UnlinkedCodeObject::disassemble(Self) -> Array[(Int32, String)] raise
 pub fn UnlinkedCodeObject::format_assembly(Self) -> String raise
 pub fn UnlinkedCodeObject::relocations(Self) -> Array[Relocation]
 pub fn UnlinkedCodeObject::safepoints(Self) -> Array[SafepointSite]
+pub fn UnlinkedCodeObject::source_map(Self) -> SourceMap
 pub fn UnlinkedCodeObject::sources(Self) -> Array[SourceSite]
 pub fn UnlinkedCodeObject::to_repr(Self) -> @debug.Repr
 pub fn UnlinkedCodeObject::traps(Self) -> Array[TrapSite]
 pub fn UnlinkedCodeObject::unwind(Self) -> Array[UnwindDirective]
 pub fn UnlinkedCodeObject::verify(Self) -> Unit raise CodeObjectVerifyError
+pub fn UnlinkedCodeObject::with_compact_sources(Self, String, Int32, ArrayView[CompactSourceSite]) -> Self raise CodeObjectVerifyError
 
 #derive(Eq, @debug.Debug)
 pub struct UnwindDirective {

@@ -33,6 +33,31 @@ fn lazy_module(
 }
 
 ///|
+test "Nova baseline PCs retain their compact map across promotion and close" {
+  let jm = lazy_module(
+    "(module (func (param i32) (result i32) local.get 0 i32.const 1 i32.add))",
+    budget=Some(1),
+  )
+  errdefer jm.close()
+  let entry = jm.get_func(0).unwrap()
+  assert_eq(jm.call_with_context(entry, [3L]), [4L])
+  let range = jm.address_ranges.entries.last().unwrap()
+  guard range.sources is Some(Compact(_, base, sites)) else {
+    fail("baseline must retain compact ranges")
+  }
+  let offset = base + sites[0].offset
+  let pc = range.start + offset.to_int64()
+  let original = jm.get_func(0).unwrap().source_site(offset).unwrap()
+  assert_eq(jm.call_with_context(entry, [4L]), [5L])
+  assert_eq(jm.nova_counts(), (1, 1))
+  assert_true(jm.get_func(0).unwrap().source_ranges is Full(_))
+  let (_, previous, displacement) = jm.find_func_by_pc(pc).unwrap()
+  assert_eq(previous.source_site(displacement), Some(original))
+  jm.close()
+  assert_eq(previous.source_site(displacement), Some(original))
+}
+
+///|
 async fn warm_nova_module(
   resource_budget~ : @runtime.ResourceBudget? = None,
 ) -> JITModule {

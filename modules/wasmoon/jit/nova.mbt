@@ -87,7 +87,9 @@ pub fn JITModule::load_nova(
   if budget is Some(n) && n <= 0 {
     fail("Nova tiering budget must be positive")
   }
-  let loaded = @wasmoon_jit.verify_compiled_jit_artifact(compiler.entry_image())
+  let loaded = @wasmoon_jit.verify_compiled_jit_artifact(
+    compiler.runtime_entry_image(),
+  )
   let jm = load_with_import_resolver_using_registrar(
     loaded,
     signatures,
@@ -201,6 +203,7 @@ fn JITModule::publish_entry(
       optimize~,
       osr_ordinal=effective_ordinal,
       cache=if promote { state.cache } else { None },
+      compact_sources=true,
       code_quota~,
     )
   }
@@ -287,7 +290,7 @@ fn JITModule::record_nova_body_range_and_store(
   index : Int32,
   code_address : Int64,
   code_size : Int32,
-  sources : Array[@artifact.SourceSite],
+  sources : @wasmoon_jit.SourceMap,
   ordinary~ : Bool,
 ) -> Unit {
   self.address_ranges.append({
@@ -350,7 +353,7 @@ fn JITModule::publish_single_body(
     index,
     body.code_address,
     body.code_size,
-    body.sources,
+    body.source_map,
     ordinary~,
   )
   self.update_nova_coarse_range(
@@ -420,7 +423,7 @@ fn JITModule::publish_image(
       body.function_index(),
       start,
       body.code_size(),
-      body.sources(),
+      Full(body.sources()),
       ordinary~,
     )
   }

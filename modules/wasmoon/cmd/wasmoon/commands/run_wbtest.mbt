@@ -1641,6 +1641,18 @@ async test "cold Nova/Tiered skeleton load avoids Section-10 AST materialization
   let wasm_path = cache_dir + "/lazy_cold.wasm"
   @fs.write_binary(wasm_path, bytes)
 
+  let cold_nova = load_run_module_input(
+    wasm_path,
+    skeleton_test_run_options(engine=Nova, invoke=Some("run")),
+    preload=false,
+    func_name="run",
+    closed_store=true,
+    run_metrics=None,
+    cache_dir_override=Some(cache_dir),
+  )
+  assert_true(cold_nova.validated.has_lazy_bodies())
+  assert_true(cold_nova.validated.function_effects() is None)
+
   let cold_tiered = load_run_module_input(
     wasm_path,
     skeleton_test_run_options(engine=Tiered, invoke=Some("run")),
@@ -1653,6 +1665,7 @@ async test "cold Nova/Tiered skeleton load avoids Section-10 AST materialization
   inspect(cold_tiered.cached_loaded is None, content="true")
   inspect(cold_tiered.module_.codes.length(), content="0")
   inspect(cold_tiered.validated.has_lazy_bodies(), content="true")
+  assert_true(cold_tiered.validated.function_effects() is Some(_))
 
   let evidence = cold_tiered.validated
   let decl_mod = cold_tiered.module_

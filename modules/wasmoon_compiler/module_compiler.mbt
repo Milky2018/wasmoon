@@ -1299,14 +1299,9 @@ pub fn CompilationPlan::compile(
   } = if promotion is Some((_, nova, _)) && nova.frontend is Some(frontend) {
     frontend
   } else {
-    let lazy_promotion = match promotion {
-      Some((_, nova, _)) => nova.is_lazy
-      None => false
-    }
-    let effect_summary : @wasm_frontend.FunctionEffectSummary? = match
-      promotion {
-      Some((_, nova, _)) if nova.is_lazy => nova.collect_function_effects()
-      _ => None
+    let (lazy_promotion, effect_summary) = match promotion {
+      Some((_, nova, _)) => (nova.is_lazy, nova.validated.function_effects())
+      None => (false, None)
     }
     let ctx = @wasm_frontend.translation_context_from_module(
       mod_,

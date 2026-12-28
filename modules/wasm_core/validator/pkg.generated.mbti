@@ -2,6 +2,7 @@
 package "Milky2018/wasm_core/validator"
 
 import {
+  "Milky2018/wasm_core/function_effects",
   "Milky2018/wasm_core/parser",
   "Milky2018/wasm_core/types",
   "moonbitlang/core/debug",
@@ -121,12 +122,13 @@ pub fn ValidatedModule::declares_gc_objects(Self) -> Bool
 pub fn ValidatedModule::elems(Self) -> ReadOnlyArray[@types.Element]
 pub fn ValidatedModule::exports(Self) -> ReadOnlyArray[@types.Export]
 pub fn ValidatedModule::features(Self) -> WasmFeatures
-pub fn ValidatedModule::from_skeleton(@parser.ModuleSkeleton, features? : WasmFeatures, with_context? : Bool) -> Self raise SkeletonValidationError
+pub fn ValidatedModule::from_skeleton(@parser.ModuleSkeleton, features? : WasmFeatures, with_context? : Bool, collect_function_effects? : Bool) -> Self raise SkeletonValidationError
 pub fn ValidatedModule::from_trusted_cache_skeleton(@parser.ModuleSkeleton, features? : WasmFeatures, required_feature_bits? : Int32, compilation_summary? : (Int64, Int32)?, uses_continuation_gc_storage? : Bool?) -> Self raise ValidationError
 pub fn ValidatedModule::funcs(Self) -> ReadOnlyArray[Int32]
 pub fn ValidatedModule::function(Self, Int32) -> (@types.FunctionCode, Int32, @types.FuncType)?
 pub fn ValidatedModule::function_body_byte_length(Self, Int32) -> Int32
 pub fn ValidatedModule::function_checked(Self, Int32) -> (@types.FunctionCode, Int32, @types.FuncType) raise ValidationError
+pub fn ValidatedModule::function_effects(Self) -> @function_effects.FunctionEffectSummary?
 pub fn ValidatedModule::function_name(Self, Int32) -> String?
 pub fn ValidatedModule::function_with_sources_checked(Self, Int32, capture_sources? : Bool, retain? : Bool) -> (@types.FunctionCode, ReadOnlyArray[@types.InstructionSource], Int32, @types.FuncType) raise ValidationError
 pub fn ValidatedModule::globals(Self) -> ReadOnlyArray[@types.Global]

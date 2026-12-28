@@ -6,6 +6,7 @@ priv struct LazyValidatedBodies {
   decoded_sources : FixedArray[ReadOnlyArray[@types.InstructionSource]?]
   bodies_prevalidated : Bool
   mutated_tables : ReadOnlyArray[Bool]?
+  function_effects : @function_effects.FunctionEffectSummary?
   mut all_codes_materialized : Bool
   mut names_materialized : Bool
 }
@@ -482,6 +483,7 @@ pub fn ValidatedModule::from_trusted_cache_skeleton(
     decoded_sources: FixedArray::make(count, None),
     bodies_prevalidated: false,
     mutated_tables: None,
+    function_effects: None,
     all_codes_materialized: count == 0,
     names_materialized: false,
   }
@@ -509,10 +511,12 @@ fn measure_declaration_compilation_units(
 /// Validate an entire `@parser.ModuleSkeleton` eagerly—including every
 /// Section-10 function body via zero-AST streaming validation—while keeping
 /// per-function ASTs, `InstructionSource` arrays, and `"name"` entries lazy.
+/// Set `collect_function_effects=false` when execution cannot promote functions.
 pub fn ValidatedModule::from_skeleton(
   skeleton : @parser.ModuleSkeleton,
   features~ : WasmFeatures = WasmFeatures(),
   with_context~ : Bool = false,
+  collect_function_effects~ : Bool = true,
 ) -> ValidatedModule raise SkeletonValidationError {
   let module_ = { ..skeleton.declarations(), codes: [], func_names: Map([]), }
   let validation_ctx = validate_declarations_and_context(module_, features) catch {
@@ -527,6 +531,16 @@ pub fn ValidatedModule::from_skeleton(
   let num_imports = @types.count_func_imports(module_.imports)
   let total_tables = validation_ctx.tables.length()
   let mutated_tables = FixedArray::make(total_tables, false)
+  let effects = Ref(
+    if collect_function_effects {
+      @function_effects.FunctionEffectCollector::new(
+        num_imports~,
+        local_count=count,
+      )
+    } else {
+      None
+    },
+  )
   let has_cont_types = types_declare_continuation_gc_storage(module_.types[:])
   let cont_gc_type_mask = if has_cont_types {
     FixedArray::makei(module_.types.length(), idx => {
@@ -588,6 +602,8 @@ pub fn ValidatedModule::from_skeleton(
       stream,
       format_last_leaf,
       func_idx=if with_context { Some(func_idx) } else { None },
+      i,
+      effects,
       mutated_tables,
       cont_gc_type_mask,
       uses_cont_gc,
@@ -615,6 +631,7 @@ pub fn ValidatedModule::from_skeleton(
     decoded_sources: FixedArray::make(count, None),
     bodies_prevalidated: true,
     mutated_tables: Some(mutated_readonly),
+    function_effects: effects.val.map(collector => collector.finish()),
     all_codes_materialized: count == 0,
     names_materialized: false,
   }
@@ -821,6 +838,14 @@ pub fn ValidatedModule::mutated_tables(
     Some(deferred) => deferred.mutated_tables
     None => None
   }
+}
+
+///|
+/// Local effects collected during streaming validation, within the analysis budget.
+pub fn ValidatedModule::function_effects(
+  self : ValidatedModule,
+) -> @function_effects.FunctionEffectSummary? {
+  self.lazy_bodies.bind(bodies => bodies.function_effects)
 }
 
 ///|

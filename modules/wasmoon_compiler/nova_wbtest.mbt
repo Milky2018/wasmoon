@@ -1,4 +1,109 @@
 ///|
+test "Nova compact ranges match exported sites and exclude synthetic code on both targets" {
+  let bytes = @encoder.encode_bytes(
+    @core_wat.parse(
+      "(module (func (param i32) (result i32) local.get 0 if unreachable end i32.const 42))",
+    ),
+  )
+  let (mod_, sources) = @parser.parse_module_with_sources(bytes)
+  let input = @validator.ValidatedModule::new(mod_)
+  for target in [NativeTarget::AArch64, X64] {
+    for capture in [true, false] {
+      let compiler = NovaCompiler::prepare(
+        input,
+        target,
+        instruction_sources=if capture { sources } else { [] },
+      )
+      let body = compiler.compile_single_body(0)
+      let map = body.object.source_map()
+      assert_true(map is Compact(_, _, _))
+      let exported = body.to_artifact(compiler).functions[0]
+      assert_false(exported.sources.is_empty())
+      assert_true(exported.sources[0].offset > 0)
+      for offset in 0..<exported.code.length() {
+        let expected = exported.sources
+          .iter()
+          .find_first(site => {
+            offset >= site.offset && offset < site.offset + site.length
+          })
+        assert_eq(map.lookup(offset), expected)
+      }
+      let trap = exported.traps.last().unwrap()
+      let site = map.lookup(trap.offset).unwrap()
+      assert_eq(Some(site.source), trap.source)
+      assert_eq(site.source.line, 3)
+      assert_eq(
+        site.source.byte_offset,
+        if capture {
+          Some(sources[0][2].byte_offset.to_int64())
+        } else {
+          None
+        },
+      )
+    }
+  }
+}
+
+///|
+test "Nova defers hashing the binary until a cache or exported artifact needs it" {
+  let bytes = @encoder.encode_bytes(@core_wat.parse("(module (func nop))"))
+  let input = @validator.ValidatedModule::from_skeleton(
+    @parser.parse_module_skeleton(bytes),
+  )
+  let expected = @sha256.sha256(bytes)
+  let compiler = NovaCompiler::prepare(
+    input,
+    AArch64,
+    source_module=Some(bytes),
+  )
+  let digest = compiler.source_digest.unwrap()
+  compiler.runtime_entry_image() |> ignore
+  let baseline = compiler.compile_single_body(0)
+  let promoted = compiler.compile_single_body(0, optimize=true)
+  assert_true(digest.peek() is None)
+  let cached = compiler.promotion_manifest().unwrap()
+  assert_eq(cached.module_identity.source_digest.bytes, expected)
+  assert_true(digest.peek() is Some(_))
+  for
+    image in [
+      compiler.entry_image(),
+      baseline.to_artifact(compiler),
+      promoted.to_artifact(compiler),
+    ] {
+    assert_eq(image.manifest.module_identity, cached.module_identity)
+  }
+  assert_true(
+    NovaCompiler::prepare(input, AArch64).promotion_manifest() is None,
+  )
+}
+
+///|
+test "Nova rejects exporting a body with another compiler before hashing" {
+  fn prepare(value : Int32) -> NovaCompiler raise {
+    let bytes = @encoder.encode_bytes(
+      @core_wat.parse("(module (func (result i32) i32.const \{value}))"),
+    )
+    let input = @validator.ValidatedModule::from_skeleton(
+      @parser.parse_module_skeleton(bytes),
+    )
+    NovaCompiler::prepare(input, AArch64, source_module=Some(bytes))
+  }
+  let owner = prepare(1)
+  let other = prepare(2)
+  for optimize in [true, false] {
+    let body = owner.compile_single_body(0, optimize~)
+    try body.to_artifact(other) catch {
+      LoweringFailed(0, "Nova body belongs to another compiler") => ()
+      e => fail("unexpected diagnostic: \{e}")
+    } noraise {
+      _ => fail("exported a body under a different module identity")
+    }
+    assert_true(owner.source_digest.unwrap().peek() is None)
+    assert_true(other.source_digest.unwrap().peek() is None)
+  }
+}
+
+///|
 test "promoted callers inline a folded limb product but not a changed carry" {
   // A scalar helper larger than the raw leaf limit reduces to two stores.
   let source =
@@ -609,6 +714,29 @@ test "promoted candidate preparation rescans depth-limited wrappers and falls ba
       assert_true(loop_img.imports.is_empty())
     }
   }
+}
+
+///|
+test "Nova promotion reuses streamed effects after snapshot materialization" {
+  let bytes = @encoder.encode_bytes(
+    @core_wat.parse(
+      "(module (func (result i32) i32.const 1) (func (result i32) i32.const 2))",
+    ),
+  )
+  let input = @validator.ValidatedModule::from_skeleton(
+    @parser.parse_module_skeleton(bytes),
+  )
+  input.snapshot() |> ignore
+  let compiler = NovaCompiler::prepare(input, AArch64)
+  assert_false(compiler.is_lazy)
+  // Mark only the detached AST with a later caller. Rescanning it would
+  // keep the first function's template alive for that caller.
+  let mod_ = compiler.context.module_
+  mod_.codes[1] = { locals: [], body: [Call(0)], }
+  compiler.compile_single_body(0, optimize=true) |> ignore
+  let ctx = compiler.frontend.unwrap().translation_ctx
+  let templates = ctx.scalar_callees(mod_)
+  assert_true(ctx.take_scalar_callee(templates, 0) is Some(_))
 }
 
 ///|

@@ -3,6 +3,7 @@ package "Milky2018/wasmoon_compiler/wasm_milkir/frontend"
 
 import {
   "Milky2018/milkir",
+  "Milky2018/wasm_core/function_effects",
   "Milky2018/wasm_core/types",
   "Milky2018/wasmoon_compiler/wasm_milkir",
   "Milky2018/wasmoon_compiler/wasm_milkir/frontend/embedding",
@@ -23,7 +24,7 @@ pub fn translate_function(@embedding.EmbeddingEnvironment, @types.Module, Int32,
 
 pub fn translate_function_body(@translator.TranslationContext, String, @types.FuncType, ArrayView[@types.ValueType], ArrayView[@types.Instruction], instruction_sources? : Array[@types.InstructionSource], osr_ordinal? : Int32) -> @milkir.Function
 
-pub fn translation_context_from_module(@types.Module, @embedding.EmbeddingEnvironment, memory_max_override? : Int32?, func_base? : Int32, import_remap? : Array[Int32], analyze_whole_module_effects? : Bool, effect_summary? : @translator.FunctionEffectSummary?) -> @translator.TranslationContext
+pub fn translation_context_from_module(@types.Module, @embedding.EmbeddingEnvironment, memory_max_override? : Int32?, func_base? : Int32, import_remap? : Array[Int32], analyze_whole_module_effects? : Bool, effect_summary? : @function_effects.FunctionEffectSummary?) -> @translator.TranslationContext
 
 pub fn wasm_validation_context(@translator.TranslationContext) -> @wasm_milkir.WasmValidationContext
 
@@ -47,9 +48,9 @@ pub impl Show for LowerError
 // Type aliases
 pub using @embedding {type EmbeddingEnvironment}
 
-pub using @translator {type FunctionEffectCollector}
+pub using @function_effects {type FunctionEffectCollector}
 
-pub using @translator {type FunctionEffectSummary}
+pub using @function_effects {type FunctionEffectSummary}
 
 pub using @embedding {type MemoryDescriptorLayout}
 
