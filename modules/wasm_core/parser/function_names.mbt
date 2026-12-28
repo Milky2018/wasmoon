@@ -1,4 +1,26 @@
 ///|
+fn parse_function_name_subsection(
+  reader : Parser,
+  bytes : Bytes,
+  names : Map[Int32, String],
+) -> Unit raise ParserError {
+  let subsection = { ..reader, data: bytes, pos: 0, }
+  defer {
+    reader.remaining_work = subsection.remaining_work
+  }
+  let count = subsection.read_u32()
+  if count < 0 {
+    raise UnexpectedEndOfInput
+  }
+  for _ in 0..<count {
+    let index = subsection.read_u32()
+    let name = subsection.read_string()
+    names.set(index, name)
+  }
+  guard subsection.is_eof() else { raise SectionSizeMismatch }
+}
+
+///|
 // Decode optional debug metadata inside bounded sub-readers. Resource admission
 // shares the enclosing parser budget; malformed metadata is ignored by its caller.
 fn Parser::read_function_names(
@@ -6,23 +28,16 @@ fn Parser::read_function_names(
   payload : Bytes,
 ) -> Map[Int32, String] raise ParserError {
   let reader = { ..self, data: payload, pos: 0, }
+  defer {
+    self.remaining_work = reader.remaining_work
+  }
   let names : Map[Int32, String] = Map([])
   while !reader.is_eof() {
     let id = reader.read_byte()
     let size = reader.read_u32()
     let bytes = reader.read_bytes(size)
     if id == 1 {
-      let subsection = { ..reader, data: bytes, pos: 0, }
-      let count = subsection.read_u32()
-      if count < 0 {
-        raise UnexpectedEndOfInput
-      }
-      for _ in 0..<count {
-        let index = subsection.read_u32()
-        let name = subsection.read_string()
-        names.set(index, name)
-      }
-      guard subsection.is_eof() else { raise SectionSizeMismatch }
+      parse_function_name_subsection(reader, bytes, names)
     }
   }
   names
@@ -148,6 +163,9 @@ fn Parser::read_function_name_lengths_in_slice(
 ) -> Map[Int32, Int32] raise ParserError {
   self.pos = start
   let reader = { ..self, pos: start, }
+  defer {
+    self.remaining_work = reader.remaining_work
+  }
   let section_lengths : Map[Int32, Int32] = Map([])
   scan_function_name_slice(reader, start, len, true, fn(
     index,
@@ -170,7 +188,7 @@ fn lookup_function_name_in_slice(
 ) -> String? raise ParserError {
   let reader = {
     ..Parser(data),
-    remaining_work: Ref(UNBOUNDED_PARSE_WORK),
+    remaining_work: UNBOUNDED_PARSE_WORK,
     pos: start,
   }
   let mut found : String? = None

@@ -18,7 +18,14 @@ running its start function. It populates the complete module cache.
 `--engine nova` always skips the cache.
 
 After a complete image miss, Tiered checks one `.cwasm.tiered` file per
-unchanged binary module and verifies the image before start. On the first
+unchanged binary module (`try_load_skeleton_tiered_cache` using
+`build_nova_promotion_lookup_manifest_from_declarations`) and verifies the image
+before start. When the cached artifact carries a persisted `ModuleCacheSummary`
+whose `required_wasm_features` satisfies the active `WasmFeatures` policy,
+Tiered constructs `ValidatedModule::from_trusted_cache_skeleton` and seeds
+`TieredCaches::seed` directly, validating declarations without eagerly scanning
+Section-10 function bodies (any unpromoted body decoded later for baseline
+compilation still enforces `ParseLimits` and `validate_function`). On the first
 call to a cached MilkIR body, Tiered collects the cached bodies reachable through
 direct call relocations, stopping at targets that already have final code
 in this instance. If another instance promoted a callee while this one was
@@ -150,6 +157,9 @@ transient ASTs immediately after emission. Whenever `formbt` or specialization
 options depart from the conservative open-Store defaults, `prepare` hashes
 semantic feature bytes into `promotion_manifest` so `.cwasm.tiered` files cannot
 mix specialized and unspecialized bodies across incompatible instances.
+`NovaCompiler::cached_module_summary` exposes the validated module's
+`ModuleCacheSummary` so `TieredCache::flush` persists required Wasm feature bits
+and compilation-unit accounting alongside `.cwasm.tiered` promotions.
 
 `compile_function` rejects imports. Subtract the number of function imports
 only for [local body lookup](../modules/wasm_core/validator/validated_module.mbt).

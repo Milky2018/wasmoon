@@ -1,4 +1,12 @@
 ///|
+fn Parser::read_memarg(
+  self : Parser,
+) -> (Int32, Int32, Int64) raise ParserError {
+  let m = self.read_memarg_val()
+  (m.memidx, m.align, m.offset)
+}
+
+///|
 test "memarg decoding preserves alignment exponents for validation" {
   for exponent in [31, 32, 33, 63] {
     let parser = Parser(Bytes::from_array([exponent.to_byte(), b'\x00']))

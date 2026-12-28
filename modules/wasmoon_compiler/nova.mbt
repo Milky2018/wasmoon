@@ -135,33 +135,23 @@ pub fn NovaCompiler::prepare(
     signature=wasm_function_signature,
     canonical=nan_canonicalization,
   )
-  let subtype_reason = match force_subtype_indirect_check {
-    Some(true) => Some("tiered")
-    Some(false) => None
-    None => module_indirect_subtype_check_reason(mod_)
-  }
-  let effective_closed_table = closed_table && !mod_.tables.is_empty()
-  let semantic_features = if actual_memory_max is None &&
-    subtype_reason is Some(_) &&
-    !effective_closed_table {
-    nova_semantic_feature_bytes(formbt~)
-  } else {
-    jit_semantic_feature_bytes(
-      actual_memory_max,
-      subtype_reason is Some(_),
-      AllFunctions,
-      formbt~,
-      closed_table=effective_closed_table,
-    )
-  }
   // WAT and rewritten modules have no source binary to hash.
-  let source = source_module.unwrap_or(b"")
+  let (subtype_reason, effective_closed_table, module_identity, policy) = nova_manifest_inputs(
+    mod_,
+    source_module.unwrap_or(b""),
+    actual_memory_max~,
+    force_subtype_indirect_check~,
+    enable_cancellation~,
+    nan_canonicalization~,
+    formbt~,
+    closed_table~,
+  )
   let manifest = build_artifact_manifest(
     target,
     os,
-    module_identity=artifact_module_identity("nova", source, semantic_features),
+    module_identity~,
     context_shape=shape,
-    policy=jit_artifact_policy(enable_cancellation, nan_canonicalization~),
+    policy~,
   )
   {
     validated,
@@ -382,6 +372,94 @@ pub fn NovaCompiler::compile_function(
 ///|
 pub fn NovaCompiler::entry_image(self : NovaCompiler) -> @artifact.Artifact {
   { manifest: self.manifest, imports: self.imports, functions: [], }
+}
+
+///|
+pub fn NovaCompiler::cached_module_summary(
+  self : NovaCompiler,
+) -> @artifact.ModuleCacheSummary? {
+  guard self.validated.cached_compilation_summary() is Some((units, depth)) else {
+    return None
+  }
+  Some(
+    ModuleCacheSummary(
+      required_wasm_features=self.validated.required_feature_bits(),
+      compilation_units=units,
+      max_compilation_depth=depth,
+      uses_continuation_gc_storage=self.validated.uses_continuation_gc_storage(),
+    ),
+  )
+}
+
+///|
+fn nova_manifest_inputs(
+  mod_ : @types.Module,
+  source_module : Bytes,
+  actual_memory_max~ : Int32?,
+  force_subtype_indirect_check~ : Bool?,
+  enable_cancellation~ : Bool,
+  nan_canonicalization~ : Bool,
+  formbt~ : Bool,
+  closed_table~ : Bool,
+) -> (String?, Bool, @artifact.ModuleIdentity, @artifact.CompilationPolicy) {
+  let subtype_reason = match force_subtype_indirect_check {
+    Some(true) => Some("tiered")
+    Some(false) => None
+    None => module_indirect_subtype_check_reason(mod_)
+  }
+  let effective_closed_table = closed_table && !mod_.tables.is_empty()
+  let semantic_features = if actual_memory_max is None &&
+    subtype_reason is Some(_) &&
+    !effective_closed_table {
+    nova_semantic_feature_bytes(formbt~)
+  } else {
+    jit_semantic_feature_bytes(
+      actual_memory_max,
+      subtype_reason is Some(_),
+      AllFunctions,
+      formbt~,
+      closed_table=effective_closed_table,
+    )
+  }
+  let identity = artifact_module_identity(
+    "nova", source_module, semantic_features,
+  )
+  let policy = jit_artifact_policy(enable_cancellation, nan_canonicalization~)
+  (subtype_reason, effective_closed_table, identity, policy)
+}
+
+///|
+pub fn build_nova_promotion_lookup_manifest_from_declarations(
+  decl_mod : @types.Module,
+  source_module : Bytes,
+  actual_memory_max~ : Int32? = None,
+  force_subtype_indirect_check~ : Bool? = Some(true),
+  enable_cancellation~ : Bool = false,
+  nan_canonicalization~ : Bool = false,
+  formbt~ : Bool = false,
+  closed_table~ : Bool = false,
+) -> @artifact.CompatibilityManifest raise JitPipelineError {
+  let target = host_native_target()
+  let os = cross_compilation_abi()
+  let (_, _, module_identity, base_policy) = nova_manifest_inputs(
+    decl_mod,
+    source_module,
+    actual_memory_max~,
+    force_subtype_indirect_check~,
+    enable_cancellation~,
+    nan_canonicalization~,
+    formbt~,
+    closed_table~,
+  )
+  let policy = { ..base_policy, call_binding: StableEntry, }
+  build_artifact_manifest(
+    target,
+    os,
+    module_identity~,
+    context_shape=context_shape(decl_mod),
+    policy~,
+    required_cpu_features=[],
+  )
 }
 
 ///|

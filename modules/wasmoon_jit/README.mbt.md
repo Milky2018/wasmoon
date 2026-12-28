@@ -122,12 +122,19 @@ See [current compatibility and release evidence](https://github.com/Milky2018/wa
 
 `wasmoon run` caches binary preloads and the main module separately.
 [Tiered](../../docs/nova.md) checks the complete image first. On a miss it
-reads ordinary MilkIR promotions from a separate `.cwasm.tiered` file for the
-unchanged binary. A command shares one `TieredCaches` across instances.
+probes a separate `.cwasm.tiered` file for the unchanged binary directly from
+its `ModuleSkeleton` (`try_load_skeleton_tiered_cache`), validating declarations
+and verifying the persisted `ModuleCacheSummary` (`required_wasm_features`,
+compilation units/depth, and continuation-GC storage summary) without eagerly
+scanning Section-10 function bodies when the summary is present. A verified
+`CachedValidatedTiered` hit seeds the command's shared `TieredCaches`
+(`TieredCaches::seed`) so instances reuse the already-loaded promotion image
+without re-reading the file from disk.
 Each instance links cached callers and their direct dependencies against
 its own targets, replacing baseline callees when a cached promotion is
 available. At exit, `TieredCache::flush` atomically replaces each changed
-file once. Concurrent writers can overwrite each other's additions.
+file once, persisting `ModuleCacheSummary` alongside the merged promotions.
+Concurrent writers can overwrite each other's additions.
 Use `-D logging` to see lookup and write times and the number of cached bodies.
 
 On a module miss, the JIT engine and `ValidatedJITInput::load_or_compile` can reuse large

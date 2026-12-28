@@ -1,4 +1,537 @@
 ///|
+#inline
+fn validate_local_get(
+  ctx : ValidationContext,
+  stack : OperandStack,
+  idx : Int32,
+) -> Unit raise ValidationError {
+  if idx < 0 || idx >= ctx.locals.length() {
+    raise InvalidLocalIndex(idx)
+  }
+  if idx < ctx.local_init.length() && !ctx.local_init[idx] {
+    raise UninitializedLocal(idx)
+  }
+  stack.push(ctx.locals[idx])
+}
+
+///|
+#inline
+fn validate_local_set(
+  ctx : ValidationContext,
+  stack : OperandStack,
+  idx : Int32,
+) -> Unit raise ValidationError {
+  if idx < 0 || idx >= ctx.locals.length() {
+    raise InvalidLocalIndex(idx)
+  }
+  stack.pop(ctx.locals[idx])
+  if idx < ctx.local_init.length() && !ctx.local_init[idx] {
+    ctx.local_init[idx] = true
+    ctx.local_init_undo.push(idx)
+  }
+}
+
+///|
+#inline
+fn validate_local_tee(
+  ctx : ValidationContext,
+  stack : OperandStack,
+  idx : Int32,
+) -> Unit raise ValidationError {
+  if idx < 0 || idx >= ctx.locals.length() {
+    raise InvalidLocalIndex(idx)
+  }
+  stack.pop(ctx.locals[idx])
+  stack.push(ctx.locals[idx])
+  if idx < ctx.local_init.length() && !ctx.local_init[idx] {
+    ctx.local_init[idx] = true
+    ctx.local_init_undo.push(idx)
+  }
+}
+
+///|
+#inline
+fn validate_global_get(
+  ctx : ValidationContext,
+  stack : OperandStack,
+  idx : Int32,
+) -> Unit raise ValidationError {
+  if idx < 0 || idx >= ctx.globals.length() {
+    raise InvalidGlobalIndex(idx)
+  }
+  stack.push(ctx.globals[idx].value_type)
+}
+
+///|
+#inline
+fn validate_global_set(
+  ctx : ValidationContext,
+  stack : OperandStack,
+  idx : Int32,
+) -> Unit raise ValidationError {
+  if idx < 0 || idx >= ctx.globals.length() {
+    raise InvalidGlobalIndex(idx)
+  }
+  if !ctx.globals[idx].mutable {
+    raise TypeMismatch("cannot set immutable global")
+  }
+  stack.pop(ctx.globals[idx].value_type)
+}
+
+///|
+fn scalar_memop_name(opcode : Int32) -> String {
+  match opcode {
+    0x28 => "i32.load"
+    0x29 => "i64.load"
+    0x2A => "f32.load"
+    0x2B => "f64.load"
+    0x2C | 0x2D => "i32.load8"
+    0x2E | 0x2F => "i32.load16"
+    0x30 | 0x31 => "i64.load8"
+    0x32 | 0x33 => "i64.load16"
+    0x34 | 0x35 => "i64.load32"
+    0x36 => "i32.store"
+    0x37 => "i64.store"
+    0x38 => "f32.store"
+    0x39 => "f64.store"
+    0x3A => "i32.store8"
+    0x3B => "i32.store16"
+    0x3C => "i64.store8"
+    0x3D => "i64.store16"
+    _ => "i64.store32"
+  }
+}
+
+///|
+/// Shared scalar load/store validation across opcodes `0x28..=0x3E`.
+fn validate_scalar_memop(
+  ctx : ValidationContext,
+  stack : OperandStack,
+  opcode : Int32,
+  memidx : Int32,
+  align : Int32,
+  offset : Int64,
+) -> Unit raise ValidationError {
+  let mem = ctx.memory_type(memidx)
+  validate_mem_offset(mem, offset)
+  let addr_ty = mem.addr_type()
+  let (max_align, val_ty, is_store) = match opcode {
+    0x28 => (2, @types.ValueType::I32, false)
+    0x29 => (3, I64, false)
+    0x2A => (2, F32, false)
+    0x2B => (3, F64, false)
+    0x2C | 0x2D => (0, I32, false)
+    0x2E | 0x2F => (1, I32, false)
+    0x30 | 0x31 => (0, I64, false)
+    0x32 | 0x33 => (1, I64, false)
+    0x34 | 0x35 => (2, I64, false)
+    0x36 => (2, I32, true)
+    0x37 => (3, I64, true)
+    0x38 => (2, F32, true)
+    0x39 => (3, F64, true)
+    0x3A => (0, I32, true)
+    0x3B => (1, I32, true)
+    0x3C => (0, I64, true)
+    0x3D => (1, I64, true)
+    _ => (2, I64, true)
+  }
+  if align < 0 || align > max_align {
+    validate_memory_alignment(align, max_align, scalar_memop_name(opcode))
+  }
+  if is_store {
+    stack.pop(val_ty)
+    stack.pop(addr_ty)
+  } else {
+    stack.pop(addr_ty)
+    stack.push(val_ty)
+  }
+}
+
+///|
+#inline
+fn validate_memory_size_or_grow(
+  ctx : ValidationContext,
+  stack : OperandStack,
+  memidx : Int32,
+  is_grow : Bool,
+) -> Unit raise ValidationError {
+  if memidx < 0 || memidx >= ctx.mems.length() {
+    raise InvalidMemoryIndex(memidx)
+  }
+  let addr_type = ctx.mems[memidx].addr_type()
+  if is_grow {
+    stack.pop(addr_type)
+  }
+  stack.push(addr_type)
+}
+
+///|
+#inline
+fn validate_untyped_select(stack : OperandStack) -> Unit raise ValidationError {
+  stack.pop(I32)
+  let t2_opt = stack.pop_any_or_unknown()
+  let t1_opt = stack.pop_any_or_unknown()
+  let selected_type = match (t1_opt, t2_opt) {
+    (Known(t1), Known(t2)) => {
+      if t1 != t2 {
+        raise TypeMismatch(
+          "select operands must have same type: \{t1} vs \{t2}",
+        )
+      }
+      if is_ref_type(t1) {
+        raise TypeMismatch(
+          "type mismatch: select with reference type requires explicit type annotation",
+        )
+      }
+      t1
+    }
+    (Known(t1), Unknown) => t1
+    (Unknown, Known(t2)) => t2
+    (Unknown, Unknown) => I32
+  }
+  stack.push(selected_type)
+}
+
+///|
+#inline
+fn finish_call_signature(
+  ctx : ValidationContext,
+  stack : OperandStack,
+  func_type : @types.FuncType,
+  tail_op_name : String?,
+) -> Unit raise ValidationError {
+  let num_params = func_type.params.length()
+  for offset in 0..<num_params {
+    stack.pop(func_type.params[num_params - 1 - offset])
+  }
+  match tail_op_name {
+    None =>
+      for result in func_type.results[:] {
+        stack.push(result)
+      }
+    Some(name) => {
+      for i = 0; i < func_type.results.length(); i = i + 1 {
+        if i >= ctx.returns.length() ||
+          !ctx.subtyping_ctx.value_type_subtype(
+            func_type.results[i],
+            ctx.returns[i],
+          ) {
+          raise TypeMismatch("\{name} result type mismatch")
+        }
+      }
+      if func_type.results.length() != ctx.returns.length() {
+        raise TypeMismatch("\{name} result count mismatch")
+      }
+      stack.set_polymorphic()
+    }
+  }
+}
+
+///|
+#inline
+fn validate_call_direct(
+  ctx : ValidationContext,
+  stack : OperandStack,
+  func_idx : Int32,
+  tail_op_name : String?,
+) -> Unit raise ValidationError {
+  if func_idx < 0 || func_idx >= ctx.funcs.length() {
+    raise InvalidFunctionIndex(func_idx)
+  }
+  let func_type = ctx.get_func_type(ctx.funcs[func_idx])
+  finish_call_signature(ctx, stack, func_type, tail_op_name)
+}
+
+///|
+#inline
+fn validate_call_indirect_op(
+  ctx : ValidationContext,
+  stack : OperandStack,
+  type_idx : Int32,
+  table_idx : Int32,
+  op_name : String,
+  is_tail : Bool,
+) -> Unit raise ValidationError {
+  if table_idx < 0 || table_idx >= ctx.tables.length() {
+    raise InvalidTableIndex(table_idx)
+  }
+  let table = ctx.tables[table_idx]
+  if !ctx.subtyping_ctx.value_type_subtype(table.elem_type, FuncRef) {
+    raise TypeMismatch(
+      "\{op_name} requires funcref table, got \{table.elem_type}",
+    )
+  }
+  if type_idx < 0 || type_idx >= ctx.types.length() {
+    raise InvalidTypeIndex(type_idx)
+  }
+  stack.pop(if table.is_table64 { I64 } else { I32 })
+  let func_type = ctx.get_func_type(type_idx)
+  finish_call_signature(
+    ctx,
+    stack,
+    func_type,
+    if is_tail {
+      Some(op_name)
+    } else {
+      None
+    },
+  )
+}
+
+///|
+#inline
+fn validate_call_ref_op(
+  ctx : ValidationContext,
+  stack : OperandStack,
+  type_idx : Int32,
+  tail_op_name : String?,
+) -> Unit raise ValidationError {
+  if type_idx < 0 || type_idx >= ctx.types.length() {
+    raise InvalidTypeIndex(type_idx)
+  }
+  let func_type = ctx.get_func_type(type_idx)
+  stack.pop(RefNullFuncTyped(type_idx))
+  finish_call_signature(ctx, stack, func_type, tail_op_name)
+}
+
+///|
+#inline
+fn validate_br_op(
+  ctx : ValidationContext,
+  stack : OperandStack,
+  label_idx : Int32,
+) -> Unit raise ValidationError {
+  let branch_types = ctx.resolve_label_types(label_idx)
+  branch_types.pop_all(ctx, stack)
+  stack.set_polymorphic()
+}
+
+///|
+#inline
+fn validate_br_if_op(
+  ctx : ValidationContext,
+  stack : OperandStack,
+  label_idx : Int32,
+) -> Unit raise ValidationError {
+  stack.pop(I32)
+  let branch_types = ctx.resolve_label_types(label_idx)
+  branch_types.pop_all(ctx, stack)
+  branch_types.push_all(ctx, stack)
+}
+
+///|
+#inline
+fn validate_return_op(
+  ctx : ValidationContext,
+  stack : OperandStack,
+) -> Unit raise ValidationError {
+  for i = ctx.returns.length() - 1; i >= 0; i = i - 1 {
+    stack.pop(ctx.returns[i])
+  }
+  stack.set_polymorphic()
+}
+
+///|
+#inline
+fn validate_ref_func_op(
+  ctx : ValidationContext,
+  stack : OperandStack,
+  func_idx : Int32,
+) -> Unit raise ValidationError {
+  if func_idx < 0 || func_idx >= ctx.funcs.length() {
+    raise InvalidFunctionIndex(func_idx)
+  }
+  if !ctx.declared_funcs.contains(func_idx) {
+    raise UndeclaredFunctionReference(func_idx)
+  }
+  stack.push(RefFuncTyped(ctx.funcs[func_idx]))
+}
+
+///|
+#inline
+fn validate_ref_eq_op(stack : OperandStack) -> Unit raise ValidationError {
+  let val2 = stack.pop_any()
+  let val1 = stack.pop_any()
+  if !is_subtype_of_eqref(val1) {
+    raise TypeMismatch("ref.eq operand must be subtype of eqref, got \{val1}")
+  }
+  if !is_subtype_of_eqref(val2) {
+    raise TypeMismatch("ref.eq operand must be subtype of eqref, got \{val2}")
+  }
+  stack.push(I32)
+}
+
+///|
+#inline
+fn validate_br_on_null_op(
+  ctx : ValidationContext,
+  stack : OperandStack,
+  label_idx : Int32,
+) -> Unit raise ValidationError {
+  let branch_types = ctx.resolve_label_types(label_idx)
+  let nullable_ref = stack.pop_ref_any()
+  branch_types.pop_all(ctx, stack)
+  branch_types.push_all(ctx, stack)
+  stack.push(to_non_nullable_ref_type(nullable_ref))
+}
+
+///|
+#inline
+fn validate_br_on_non_null_op(
+  ctx : ValidationContext,
+  stack : OperandStack,
+  label_idx : Int32,
+) -> Unit raise ValidationError {
+  let branch_types = ctx.resolve_label_types(label_idx)
+  let branch_len = branch_types.length(ctx)
+  if branch_len == 0 {
+    raise TypeMismatch("br_on_non_null target must carry a reference value")
+  }
+  let branch_ref = branch_types.at(ctx, branch_len - 1)
+  let expected_nullable_ref = to_nullable_ref_type(branch_ref)
+  let actual_ref = stack.pop_ref_any()
+  if !is_type_subtype(actual_ref, expected_nullable_ref) {
+    raise TypeMismatch(
+      "br_on_non_null operand type \{actual_ref} not subtype of \{expected_nullable_ref}",
+    )
+  }
+  branch_types.pop_prefix(ctx, stack)
+  branch_types.push_prefix(ctx, stack)
+}
+
+///|
+#inline
+fn validate_struct_new_op(
+  ctx : ValidationContext,
+  stack : OperandStack,
+  type_idx : Int32,
+) -> Unit raise ValidationError {
+  let struct_type = ctx.get_struct_type(type_idx)
+  for i = struct_type.fields.length() - 1; i >= 0; i = i - 1 {
+    stack.pop(storage_type_to_value_type(struct_type.fields[i].storage_type))
+  }
+  stack.push(RefStruct(type_idx))
+}
+
+///|
+#inline
+fn validate_struct_new_default_op(
+  ctx : ValidationContext,
+  stack : OperandStack,
+  type_idx : Int32,
+) -> Unit raise ValidationError {
+  ignore(ctx.get_struct_type(type_idx))
+  stack.push(RefStruct(type_idx))
+}
+
+///|
+#inline
+fn validate_struct_get_op(
+  ctx : ValidationContext,
+  stack : OperandStack,
+  type_idx : Int32,
+  field_idx : Int32,
+) -> Unit raise ValidationError {
+  let struct_type = ctx.get_struct_type(type_idx)
+  stack.pop(RefNullStruct(type_idx))
+  stack.push(
+    storage_type_to_value_type(struct_type.fields[field_idx].storage_type),
+  )
+}
+
+///|
+#inline
+fn validate_struct_set_op(
+  ctx : ValidationContext,
+  stack : OperandStack,
+  type_idx : Int32,
+  field_idx : Int32,
+) -> Unit raise ValidationError {
+  let struct_type = ctx.get_struct_type(type_idx)
+  let field = struct_type.fields[field_idx]
+  if !field.mutable {
+    raise TypeMismatch("struct.set on immutable field")
+  }
+  stack.pop(storage_type_to_value_type(field.storage_type))
+  stack.pop(RefNullStruct(type_idx))
+}
+
+///|
+#inline
+fn validate_array_new_op(
+  ctx : ValidationContext,
+  stack : OperandStack,
+  type_idx : Int32,
+) -> Unit raise ValidationError {
+  let array_type = ctx.get_array_type(type_idx)
+  stack.pop(I32)
+  stack.pop(storage_type_to_value_type(array_type.element.storage_type))
+  stack.push(RefArray(type_idx))
+}
+
+///|
+#inline
+fn validate_array_new_default_op(
+  ctx : ValidationContext,
+  stack : OperandStack,
+  type_idx : Int32,
+) -> Unit raise ValidationError {
+  ignore(ctx.get_array_type(type_idx))
+  stack.pop(I32)
+  stack.push(RefArray(type_idx))
+}
+
+///|
+#inline
+fn validate_array_new_fixed_op(
+  ctx : ValidationContext,
+  stack : OperandStack,
+  type_idx : Int32,
+  len : Int32,
+) -> Unit raise ValidationError {
+  if len < 0 {
+    raise TypeMismatch(
+      "array.new_fixed element count exceeds supported stack size",
+    )
+  }
+  let array_type = ctx.get_array_type(type_idx)
+  let elem_type = storage_type_to_value_type(array_type.element.storage_type)
+  for _ in 0..<len {
+    stack.pop(elem_type)
+  }
+  stack.push(RefArray(type_idx))
+}
+
+///|
+#inline
+fn validate_array_get_op(
+  ctx : ValidationContext,
+  stack : OperandStack,
+  type_idx : Int32,
+) -> Unit raise ValidationError {
+  let array_type = ctx.get_array_type(type_idx)
+  stack.pop(I32)
+  stack.pop(RefNullArray(type_idx))
+  stack.push(storage_type_to_value_type(array_type.element.storage_type))
+}
+
+///|
+#inline
+fn validate_array_set_op(
+  ctx : ValidationContext,
+  stack : OperandStack,
+  type_idx : Int32,
+) -> Unit raise ValidationError {
+  let array_type = ctx.get_array_type(type_idx)
+  if !array_type.element.mutable {
+    raise TypeMismatch("array.set on immutable array")
+  }
+  stack.pop(storage_type_to_value_type(array_type.element.storage_type))
+  stack.pop(I32)
+  stack.pop(RefNullArray(type_idx))
+}
+
+///|
 /// Validate a single instruction
 fn validate_leaf_instr(
   ctx : ValidationContext,
@@ -31,58 +564,14 @@ fn validate_leaf_instr(
     F32Const(_) => stack.push(F32)
     F64Const(_) => stack.push(F64)
 
-    // Local operations
-    LocalGet(idx) => {
-      if idx < 0 || idx >= ctx.locals.length() {
-        raise InvalidLocalIndex(idx)
-      }
-      // Check if non-nullable ref local is initialized
-      if idx < ctx.local_init.length() && !ctx.local_init[idx] {
-        raise UninitializedLocal(idx)
-      }
-      stack.push(ctx.locals[idx])
-    }
-    LocalSet(idx) => {
-      if idx < 0 || idx >= ctx.locals.length() {
-        raise InvalidLocalIndex(idx)
-      }
-      stack.pop(ctx.locals[idx])
-      // Mark local as initialized
-      if idx < ctx.local_init.length() {
-        ctx.local_init[idx] = true
-      }
-    }
-    LocalTee(idx) => {
-      if idx < 0 || idx >= ctx.locals.length() {
-        raise InvalidLocalIndex(idx)
-      }
-      stack.pop(ctx.locals[idx])
-      stack.push(ctx.locals[idx])
-      // Mark local as initialized
-      if idx < ctx.local_init.length() {
-        ctx.local_init[idx] = true
-      }
-    }
+    // Local & Global operations
+    LocalGet(idx) => validate_local_get(ctx, stack, idx)
+    LocalSet(idx) => validate_local_set(ctx, stack, idx)
+    LocalTee(idx) => validate_local_tee(ctx, stack, idx)
+    GlobalGet(idx) => validate_global_get(ctx, stack, idx)
+    GlobalSet(idx) => validate_global_set(ctx, stack, idx)
 
-    // Global operations
-    GlobalGet(idx) => {
-      if idx < 0 || idx >= ctx.globals.length() {
-        raise InvalidGlobalIndex(idx)
-      }
-      stack.push(ctx.globals[idx].value_type)
-    }
-    GlobalSet(idx) => {
-      if idx < 0 || idx >= ctx.globals.length() {
-        raise InvalidGlobalIndex(idx)
-      }
-      // Global must be mutable to set
-      if !ctx.globals[idx].mutable {
-        raise TypeMismatch("cannot set immutable global")
-      }
-      stack.pop(ctx.globals[idx].value_type)
-    }
-
-    // i32 binary operations
+    // Numeric unary, binary, comparison, and conversion operations
     I32Add
     | I32Sub
     | I32Mul
@@ -97,14 +586,8 @@ fn validate_leaf_instr(
     | I32ShrS
     | I32ShrU
     | I32Rotl
-    | I32Rotr => {
-      stack.pop(I32)
-      stack.pop(I32)
-      stack.push(I32)
-    }
-
-    // i32 comparison operations
-    I32Eq
+    | I32Rotr
+    | I32Eq
     | I32Ne
     | I32LtS
     | I32LtU
@@ -113,28 +596,9 @@ fn validate_leaf_instr(
     | I32LeS
     | I32LeU
     | I32GeS
-    | I32GeU => {
-      stack.pop(I32)
-      stack.pop(I32)
-      stack.push(I32)
-    }
-
-    // i32 unary operations
-    I32Eqz => {
-      stack.pop(I32)
-      stack.push(I32)
-    }
-    I32Clz | I32Ctz | I32Popcnt => {
-      stack.pop(I32)
-      stack.push(I32)
-    }
-    // i32 sign-extension operations
-    I32Extend8S | I32Extend16S => {
-      stack.pop(I32)
-      stack.push(I32)
-    }
-
-    // i64 binary operations
+    | I32GeU => pop2_push1(stack, I32, I32)
+    I32Eqz | I32Clz | I32Ctz | I32Popcnt | I32Extend8S | I32Extend16S =>
+      pop1_push1(stack, I32, I32)
     I64Add128 | I64Sub128 => {
       stack.pop(I64)
       stack.pop(I64)
@@ -149,8 +613,6 @@ fn validate_leaf_instr(
       stack.push(I64)
       stack.push(I64)
     }
-
-    // i64 binary operations
     I64Add
     | I64Sub
     | I64Mul
@@ -165,13 +627,7 @@ fn validate_leaf_instr(
     | I64ShrS
     | I64ShrU
     | I64Rotl
-    | I64Rotr => {
-      stack.pop(I64)
-      stack.pop(I64)
-      stack.push(I64)
-    }
-
-    // i64 comparison operations
+    | I64Rotr => pop2_push1(stack, I64, I64)
     I64Eq
     | I64Ne
     | I64LtS
@@ -181,271 +637,71 @@ fn validate_leaf_instr(
     | I64LeS
     | I64LeU
     | I64GeS
-    | I64GeU => {
-      stack.pop(I64)
-      stack.pop(I64)
-      stack.push(I32)
-    }
+    | I64GeU => pop2_push1(stack, I64, I32)
+    I64Eqz | I32WrapI64 => pop1_push1(stack, I64, I32)
+    I64Clz | I64Ctz | I64Popcnt | I64Extend8S | I64Extend16S | I64Extend32S =>
+      pop1_push1(stack, I64, I64)
+    F32Add | F32Sub | F32Mul | F32Div | F32Min | F32Max | F32Copysign =>
+      pop2_push1(stack, F32, F32)
+    F32Eq | F32Ne | F32Lt | F32Gt | F32Le | F32Ge => pop2_push1(stack, F32, I32)
+    F32Abs | F32Neg | F32Ceil | F32Floor | F32Trunc | F32Nearest | F32Sqrt =>
+      pop1_push1(stack, F32, F32)
+    F64Add | F64Sub | F64Mul | F64Div | F64Min | F64Max | F64Copysign =>
+      pop2_push1(stack, F64, F64)
+    F64Eq | F64Ne | F64Lt | F64Gt | F64Le | F64Ge => pop2_push1(stack, F64, I32)
+    F64Abs | F64Neg | F64Ceil | F64Floor | F64Trunc | F64Nearest | F64Sqrt =>
+      pop1_push1(stack, F64, F64)
+    I64ExtendI32S | I64ExtendI32U => pop1_push1(stack, I32, I64)
+    I32TruncF32S
+    | I32TruncF32U
+    | I32TruncSatF32S
+    | I32TruncSatF32U
+    | I32ReinterpretF32 => pop1_push1(stack, F32, I32)
+    I32TruncF64S | I32TruncF64U | I32TruncSatF64S | I32TruncSatF64U =>
+      pop1_push1(stack, F64, I32)
+    I64TruncF32S | I64TruncF32U | I64TruncSatF32S | I64TruncSatF32U =>
+      pop1_push1(stack, F32, I64)
+    I64TruncF64S
+    | I64TruncF64U
+    | I64TruncSatF64S
+    | I64TruncSatF64U
+    | I64ReinterpretF64 => pop1_push1(stack, F64, I64)
+    F32ConvertI32S | F32ConvertI32U | F32ReinterpretI32 =>
+      pop1_push1(stack, I32, F32)
+    F32ConvertI64S | F32ConvertI64U => pop1_push1(stack, I64, F32)
+    F64ConvertI32S | F64ConvertI32U => pop1_push1(stack, I32, F64)
+    F64ConvertI64S | F64ConvertI64U | F64ReinterpretI64 =>
+      pop1_push1(stack, I64, F64)
+    F32DemoteF64 => pop1_push1(stack, F64, F32)
+    F64PromoteF32 => pop1_push1(stack, F32, F64)
 
-    // i64 unary operations
-    I64Eqz => {
-      stack.pop(I64)
-      stack.push(I32)
-    }
-    I64Clz | I64Ctz | I64Popcnt => {
-      stack.pop(I64)
-      stack.push(I64)
-    }
-    // i64 sign-extension operations
-    I64Extend8S | I64Extend16S | I64Extend32S => {
-      stack.pop(I64)
-      stack.push(I64)
-    }
-
-    // f32 binary operations
-    F32Add | F32Sub | F32Mul | F32Div | F32Min | F32Max | F32Copysign => {
-      stack.pop(F32)
-      stack.pop(F32)
-      stack.push(F32)
-    }
-
-    // f32 comparison operations
-    F32Eq | F32Ne | F32Lt | F32Gt | F32Le | F32Ge => {
-      stack.pop(F32)
-      stack.pop(F32)
-      stack.push(I32)
-    }
-
-    // f32 unary operations
-    F32Abs | F32Neg | F32Ceil | F32Floor | F32Trunc | F32Nearest | F32Sqrt => {
-      stack.pop(F32)
-      stack.push(F32)
-    }
-
-    // f64 binary operations
-    F64Add | F64Sub | F64Mul | F64Div | F64Min | F64Max | F64Copysign => {
-      stack.pop(F64)
-      stack.pop(F64)
-      stack.push(F64)
-    }
-
-    // f64 comparison operations
-    F64Eq | F64Ne | F64Lt | F64Gt | F64Le | F64Ge => {
-      stack.pop(F64)
-      stack.pop(F64)
-      stack.push(I32)
-    }
-
-    // f64 unary operations
-    F64Abs | F64Neg | F64Ceil | F64Floor | F64Trunc | F64Nearest | F64Sqrt => {
-      stack.pop(F64)
-      stack.push(F64)
-    }
-
-    // Conversion operations
-    I32WrapI64 => {
-      stack.pop(I64)
-      stack.push(I32)
-    }
-    I64ExtendI32S | I64ExtendI32U => {
-      stack.pop(I32)
-      stack.push(I64)
-    }
-    I32TruncF32S | I32TruncF32U | I32TruncSatF32S | I32TruncSatF32U => {
-      stack.pop(F32)
-      stack.push(I32)
-    }
-    I32TruncF64S | I32TruncF64U | I32TruncSatF64S | I32TruncSatF64U => {
-      stack.pop(F64)
-      stack.push(I32)
-    }
-    I64TruncF32S | I64TruncF32U | I64TruncSatF32S | I64TruncSatF32U => {
-      stack.pop(F32)
-      stack.push(I64)
-    }
-    I64TruncF64S | I64TruncF64U | I64TruncSatF64S | I64TruncSatF64U => {
-      stack.pop(F64)
-      stack.push(I64)
-    }
-    F32ConvertI32S | F32ConvertI32U => {
-      stack.pop(I32)
-      stack.push(F32)
-    }
-    F32ConvertI64S | F32ConvertI64U => {
-      stack.pop(I64)
-      stack.push(F32)
-    }
-    F64ConvertI32S | F64ConvertI32U => {
-      stack.pop(I32)
-      stack.push(F64)
-    }
-    F64ConvertI64S | F64ConvertI64U => {
-      stack.pop(I64)
-      stack.push(F64)
-    }
-    F32DemoteF64 => {
-      stack.pop(F64)
-      stack.push(F32)
-    }
-    F64PromoteF32 => {
-      stack.pop(F32)
-      stack.push(F64)
-    }
-    I32ReinterpretF32 => {
-      stack.pop(F32)
-      stack.push(I32)
-    }
-    I64ReinterpretF64 => {
-      stack.pop(F64)
-      stack.push(I64)
-    }
-    F32ReinterpretI32 => {
-      stack.pop(I32)
-      stack.push(F32)
-    }
-    F64ReinterpretI64 => {
-      stack.pop(I64)
-      stack.push(F64)
-    }
-
-    // Memory operations - validate memory index exists
-    // Natural alignment: 8-bit=0, 16-bit=1, 32-bit=2, 64-bit=3
-    I32Load(memidx, align, offset) => {
-      let mem = ctx.memory_type(memidx)
-      validate_mem_offset(mem, offset)
-      validate_memory_alignment(align, 2, "i32.load")
-      stack.pop(mem.addr_type()) // address
-      stack.push(I32)
-    }
-    I32Load8S(memidx, align, offset) | I32Load8U(memidx, align, offset) => {
-      let mem = ctx.memory_type(memidx)
-      validate_mem_offset(mem, offset)
-      validate_memory_alignment(align, 0, "i32.load8")
-      stack.pop(mem.addr_type()) // address
-      stack.push(I32)
-    }
-    I32Load16S(memidx, align, offset) | I32Load16U(memidx, align, offset) => {
-      let mem = ctx.memory_type(memidx)
-      validate_mem_offset(mem, offset)
-      validate_memory_alignment(align, 1, "i32.load16")
-      stack.pop(mem.addr_type()) // address
-      stack.push(I32)
-    }
-    I64Load(memidx, align, offset) => {
-      let mem = ctx.memory_type(memidx)
-      validate_mem_offset(mem, offset)
-      validate_memory_alignment(align, 3, "i64.load")
-      stack.pop(mem.addr_type()) // address
-      stack.push(I64)
-    }
-    I64Load8S(memidx, align, offset) | I64Load8U(memidx, align, offset) => {
-      let mem = ctx.memory_type(memidx)
-      validate_mem_offset(mem, offset)
-      validate_memory_alignment(align, 0, "i64.load8")
-      stack.pop(mem.addr_type()) // address
-      stack.push(I64)
-    }
-    I64Load16S(memidx, align, offset) | I64Load16U(memidx, align, offset) => {
-      let mem = ctx.memory_type(memidx)
-      validate_mem_offset(mem, offset)
-      validate_memory_alignment(align, 1, "i64.load16")
-      stack.pop(mem.addr_type()) // address
-      stack.push(I64)
-    }
-    I64Load32S(memidx, align, offset) | I64Load32U(memidx, align, offset) => {
-      let mem = ctx.memory_type(memidx)
-      validate_mem_offset(mem, offset)
-      validate_memory_alignment(align, 2, "i64.load32")
-      stack.pop(mem.addr_type()) // address
-      stack.push(I64)
-    }
-    F32Load(memidx, align, offset) => {
-      let mem = ctx.memory_type(memidx)
-      validate_mem_offset(mem, offset)
-      validate_memory_alignment(align, 2, "f32.load")
-      stack.pop(mem.addr_type()) // address
-      stack.push(F32)
-    }
-    F64Load(memidx, align, offset) => {
-      let mem = ctx.memory_type(memidx)
-      validate_mem_offset(mem, offset)
-      validate_memory_alignment(align, 3, "f64.load")
-      stack.pop(mem.addr_type()) // address
-      stack.push(F64)
-    }
-    I32Store(memidx, align, offset) => {
-      let mem = ctx.memory_type(memidx)
-      validate_mem_offset(mem, offset)
-      validate_memory_alignment(align, 2, "i32.store")
-      stack.pop(I32) // value
-      stack.pop(mem.addr_type()) // address
-    }
-    I32Store8(memidx, align, offset) => {
-      let mem = ctx.memory_type(memidx)
-      validate_mem_offset(mem, offset)
-      validate_memory_alignment(align, 0, "i32.store8")
-      stack.pop(I32) // value
-      stack.pop(mem.addr_type()) // address
-    }
-    I32Store16(memidx, align, offset) => {
-      let mem = ctx.memory_type(memidx)
-      validate_mem_offset(mem, offset)
-      validate_memory_alignment(align, 1, "i32.store16")
-      stack.pop(I32) // value
-      stack.pop(mem.addr_type()) // address
-    }
-    I64Store(memidx, align, offset) => {
-      let mem = ctx.memory_type(memidx)
-      validate_mem_offset(mem, offset)
-      validate_memory_alignment(align, 3, "i64.store")
-      stack.pop(I64) // value
-      stack.pop(mem.addr_type()) // address
-    }
-    I64Store8(memidx, align, offset) => {
-      let mem = ctx.memory_type(memidx)
-      validate_mem_offset(mem, offset)
-      validate_memory_alignment(align, 0, "i64.store8")
-      stack.pop(I64) // value
-      stack.pop(mem.addr_type()) // address
-    }
-    I64Store16(memidx, align, offset) => {
-      let mem = ctx.memory_type(memidx)
-      validate_mem_offset(mem, offset)
-      validate_memory_alignment(align, 1, "i64.store16")
-      stack.pop(I64) // value
-      stack.pop(mem.addr_type()) // address
-    }
-    I64Store32(memidx, align, offset) => {
-      let mem = ctx.memory_type(memidx)
-      validate_mem_offset(mem, offset)
-      validate_memory_alignment(align, 2, "i64.store32")
-      stack.pop(I64) // value
-      stack.pop(mem.addr_type()) // address
-    }
-    F32Store(memidx, align, offset) => {
-      let mem = ctx.memory_type(memidx)
-      validate_mem_offset(mem, offset)
-      validate_memory_alignment(align, 2, "f32.store")
-      stack.pop(F32) // value
-      stack.pop(mem.addr_type()) // address
-    }
-    F64Store(memidx, align, offset) => {
-      let mem = ctx.memory_type(memidx)
-      validate_mem_offset(mem, offset)
-      validate_memory_alignment(align, 3, "f64.store")
-      stack.pop(F64) // value
-      stack.pop(mem.addr_type()) // address
-    }
-    MemorySize(memidx) | MemoryGrow(memidx) => {
-      if memidx < 0 || memidx >= ctx.mems.length() {
-        raise InvalidMemoryIndex(memidx)
-      }
-      let addr_type = ctx.mems[memidx].addr_type()
-      if instr is MemoryGrow(_) {
-        stack.pop(addr_type) // delta
-      }
-      stack.push(addr_type)
-    }
+    // Memory operations - validate memory index, offset, and alignment
+    I32Load(m, a, o) => validate_scalar_memop(ctx, stack, 0x28, m, a, o)
+    I64Load(m, a, o) => validate_scalar_memop(ctx, stack, 0x29, m, a, o)
+    F32Load(m, a, o) => validate_scalar_memop(ctx, stack, 0x2A, m, a, o)
+    F64Load(m, a, o) => validate_scalar_memop(ctx, stack, 0x2B, m, a, o)
+    I32Load8S(m, a, o) | I32Load8U(m, a, o) =>
+      validate_scalar_memop(ctx, stack, 0x2C, m, a, o)
+    I32Load16S(m, a, o) | I32Load16U(m, a, o) =>
+      validate_scalar_memop(ctx, stack, 0x2E, m, a, o)
+    I64Load8S(m, a, o) | I64Load8U(m, a, o) =>
+      validate_scalar_memop(ctx, stack, 0x30, m, a, o)
+    I64Load16S(m, a, o) | I64Load16U(m, a, o) =>
+      validate_scalar_memop(ctx, stack, 0x32, m, a, o)
+    I64Load32S(m, a, o) | I64Load32U(m, a, o) =>
+      validate_scalar_memop(ctx, stack, 0x34, m, a, o)
+    I32Store(m, a, o) => validate_scalar_memop(ctx, stack, 0x36, m, a, o)
+    I64Store(m, a, o) => validate_scalar_memop(ctx, stack, 0x37, m, a, o)
+    F32Store(m, a, o) => validate_scalar_memop(ctx, stack, 0x38, m, a, o)
+    F64Store(m, a, o) => validate_scalar_memop(ctx, stack, 0x39, m, a, o)
+    I32Store8(m, a, o) => validate_scalar_memop(ctx, stack, 0x3A, m, a, o)
+    I32Store16(m, a, o) => validate_scalar_memop(ctx, stack, 0x3B, m, a, o)
+    I64Store8(m, a, o) => validate_scalar_memop(ctx, stack, 0x3C, m, a, o)
+    I64Store16(m, a, o) => validate_scalar_memop(ctx, stack, 0x3D, m, a, o)
+    I64Store32(m, a, o) => validate_scalar_memop(ctx, stack, 0x3E, m, a, o)
+    MemorySize(memidx) =>
+      validate_memory_size_or_grow(ctx, stack, memidx, false)
+    MemoryGrow(memidx) => validate_memory_size_or_grow(ctx, stack, memidx, true)
     MemoryInit(memidx, data_idx) => {
       if memidx < 0 || memidx >= ctx.mems.length() {
         raise InvalidMemoryIndex(memidx)
@@ -608,125 +864,23 @@ fn validate_leaf_instr(
       stack.push(ref_type)
     }
     RefIsNull => {
-      stack.pop_any() |> ignore // any ref type
+      stack.pop_any() |> ignore
       stack.push(I32)
     }
-    RefEqInstr => {
-      // ref.eq: compares two references for equality
-      // Both operands must be subtypes of eqref
-      let val2 = stack.pop_any()
-      let val1 = stack.pop_any()
-      // Check that both operands are subtypes of eqref
-      if !is_subtype_of_eqref(val1) {
-        raise TypeMismatch(
-          "ref.eq operand must be subtype of eqref, got \{val1}",
-        )
-      }
-      if !is_subtype_of_eqref(val2) {
-        raise TypeMismatch(
-          "ref.eq operand must be subtype of eqref, got \{val2}",
-        )
-      }
-      stack.push(I32)
-    }
-    RefFunc(func_idx) => {
-      if func_idx < 0 || func_idx >= ctx.funcs.length() {
-        raise InvalidFunctionIndex(func_idx)
-      }
-      // Check that function is declared (referenced in elem segment or global init)
-      if !ctx.declared_funcs.contains(func_idx) {
-        raise UndeclaredFunctionReference(func_idx)
-      }
-      // ref.func produces (ref $t) where $t is the function's type index
-      let type_idx = ctx.funcs[func_idx]
-      stack.push(RefFuncTyped(type_idx))
-    }
+    RefEqInstr => validate_ref_eq_op(stack)
+    RefFunc(func_idx) => validate_ref_func_op(ctx, stack, func_idx)
     RefAsNonNull => {
-      // ref.as_non_null: pops nullable ref, pushes refined non-null ref
       let nullable_ref = stack.pop_ref_any()
       stack.push(to_non_nullable_ref_type(nullable_ref))
     }
-    BrOnNull(label_idx) => {
-      // br_on_null: pop branch args + ref; on fallthrough push args back + non-null ref
-      if label_idx < 0 || label_idx > ctx.labels.length() {
-        raise InvalidLabelIndex(label_idx)
-      }
-      let branch_types = if label_idx == ctx.labels.length() {
-        ctx.returns
-      } else {
-        let label = ctx.labels[ctx.labels.length() - 1 - label_idx]
-        ReadOnlyArray::from_array(get_label_types(ctx, label))
-      }
-      let nullable_ref = stack.pop_ref_any()
-      for i = branch_types.length() - 1; i >= 0; i = i - 1 {
-        stack.pop(branch_types[i])
-      }
-      for ty in branch_types[:] {
-        stack.push(ty)
-      }
-      stack.push(to_non_nullable_ref_type(nullable_ref))
-    }
-    BrOnNonNull(label_idx) => {
-      // br_on_non_null: pop branch prefix + ref; on fallthrough push only prefix back
-      if label_idx < 0 || label_idx > ctx.labels.length() {
-        raise InvalidLabelIndex(label_idx)
-      }
-      let branch_types = if label_idx == ctx.labels.length() {
-        ctx.returns
-      } else {
-        let label = ctx.labels[ctx.labels.length() - 1 - label_idx]
-        ReadOnlyArray::from_array(get_label_types(ctx, label))
-      }
-      if branch_types.length() == 0 {
-        raise TypeMismatch("br_on_non_null target must carry a reference value")
-      }
-      let branch_ref = branch_types[branch_types.length() - 1]
-      let expected_nullable_ref = to_nullable_ref_type(branch_ref)
-      let actual_ref = stack.pop_ref_any()
-      if !is_type_subtype(actual_ref, expected_nullable_ref) {
-        raise TypeMismatch(
-          "br_on_non_null operand type \{actual_ref} not subtype of \{expected_nullable_ref}",
-        )
-      }
-      for i = branch_types.length() - 2; i >= 0; i = i - 1 {
-        stack.pop(branch_types[i])
-      }
-      for i in 0..<(branch_types.length() - 1) {
-        stack.push(branch_types[i])
-      }
-    }
+    BrOnNull(label_idx) => validate_br_on_null_op(ctx, stack, label_idx)
+    BrOnNonNull(label_idx) => validate_br_on_non_null_op(ctx, stack, label_idx)
 
     // Control flow
     Nop => ()
     Unreachable => stack.set_polymorphic()
     Drop => stack.pop_any() |> ignore
-    Select => {
-      stack.pop(I32) // condition
-      let t2_opt = stack.pop_any_or_unknown()
-      let t1_opt = stack.pop_any_or_unknown()
-      let selected_type = match (t1_opt, t2_opt) {
-        (Known(t1), Known(t2)) => {
-          if t1 != t2 {
-            raise TypeMismatch(
-              "select operands must have same type: \{t1} vs \{t2}",
-            )
-          }
-          // Untyped select (without explicit result type) only works with numeric types.
-          // For reference types, the typed form `select t*` must be used.
-          if is_ref_type(t1) {
-            raise TypeMismatch(
-              "type mismatch: select with reference type requires explicit type annotation",
-            )
-          }
-          t1
-        }
-        // In polymorphic-unreachable contexts, missing operands are unconstrained.
-        (Known(t1), Unknown) => t1
-        (Unknown, Known(t2)) => t2
-        (Unknown, Unknown) => I32
-      }
-      stack.push(selected_type)
-    }
+    Select => validate_untyped_select(stack)
     SelectTyped(types) => {
       // Select must have exactly one result type
       if types.length() != 1 {
@@ -749,250 +903,44 @@ fn validate_leaf_instr(
     }
 
     // Function calls
-    Call(func_idx) => {
-      if func_idx < 0 || func_idx >= ctx.funcs.length() {
-        raise InvalidFunctionIndex(func_idx)
-      }
-      let type_idx = ctx.funcs[func_idx]
-      let func_type = ctx.get_func_type(type_idx)
-      // Pop parameters in reverse order
-      let num_params = func_type.params.length()
-      for offset in 0..<num_params {
-        let i = num_params - 1 - offset
-        stack.pop(func_type.params[i])
-      }
-      // Push results
-      for result in func_type.results[:] {
-        stack.push(result)
-      }
-    }
-    CallIndirect(type_idx, table_idx) => {
-      if table_idx < 0 || table_idx >= ctx.tables.length() {
-        raise InvalidTableIndex(table_idx)
-      }
-      // call_indirect requires a funcref table
-      let table = ctx.tables[table_idx]
-      if !ctx.subtyping_ctx.value_type_subtype(table.elem_type, FuncRef) {
-        raise TypeMismatch(
-          "call_indirect requires funcref table, got \{table.elem_type}",
-        )
-      }
-      if type_idx < 0 || type_idx >= ctx.types.length() {
-        raise InvalidTypeIndex(type_idx)
-      }
-      // Table index uses i64 for table64
-      let idx_type = if table.is_table64 { @types.ValueType::I64 } else { I32 }
-      stack.pop(idx_type) // table index
-      let func_type = ctx.get_func_type(type_idx)
-      let num_ci_params = func_type.params.length()
-      for offset in 0..<num_ci_params {
-        let i = num_ci_params - 1 - offset
-        stack.pop(func_type.params[i])
-      }
-      for result in func_type.results[:] {
-        stack.push(result)
-      }
-    }
-    CallRef(type_idx) => {
-      if type_idx < 0 || type_idx >= ctx.types.length() {
-        raise InvalidTypeIndex(type_idx)
-      }
-      let func_type = ctx.get_func_type(type_idx)
-      // Pop the function reference (ref null $t)
-      // In unreachable context, this may be a polymorphic type
-      stack.pop(RefNullFuncTyped(type_idx))
-      // Pop parameters in reverse order
-      let num_params = func_type.params.length()
-      for offset in 0..<num_params {
-        let i = num_params - 1 - offset
-        stack.pop(func_type.params[i])
-      }
-      // Push results
-      for result in func_type.results[:] {
-        stack.push(result)
-      }
-    }
-    ReturnCall(func_idx) => {
-      if func_idx < 0 || func_idx >= ctx.funcs.length() {
-        raise InvalidFunctionIndex(func_idx)
-      }
-      let type_idx = ctx.funcs[func_idx]
-      let func_type = ctx.get_func_type(type_idx)
-      // Pop parameters in reverse order
-      let num_params = func_type.params.length()
-      for offset in 0..<num_params {
-        let i = num_params - 1 - offset
-        stack.pop(func_type.params[i])
-      }
-      // Validate results match current function's return type
-      // (For tail calls, we return the called function's results)
-      for i = 0; i < func_type.results.length(); i = i + 1 {
-        if i >= ctx.returns.length() ||
-          !ctx.subtyping_ctx.value_type_subtype(
-            func_type.results[i],
-            ctx.returns[i],
-          ) {
-          raise TypeMismatch("return_call result type mismatch")
-        }
-      }
-      if func_type.results.length() != ctx.returns.length() {
-        raise TypeMismatch("return_call result count mismatch")
-      }
-      // After return_call, the stack is unreachable
-      stack.set_polymorphic()
-    }
-    ReturnCallIndirect(type_idx, table_idx) => {
-      if table_idx < 0 || table_idx >= ctx.tables.length() {
-        raise InvalidTableIndex(table_idx)
-      }
-      // return_call_indirect requires a funcref table
-      let table = ctx.tables[table_idx]
-      if !ctx.subtyping_ctx.value_type_subtype(table.elem_type, FuncRef) {
-        raise TypeMismatch(
-          "return_call_indirect requires funcref table, got \{table.elem_type}",
-        )
-      }
-      if type_idx < 0 || type_idx >= ctx.types.length() {
-        raise InvalidTypeIndex(type_idx)
-      }
-      // Table index uses i64 for table64
-      let idx_type = if table.is_table64 { @types.ValueType::I64 } else { I32 }
-      stack.pop(idx_type) // table index
-      let func_type = ctx.get_func_type(type_idx)
-      let num_params = func_type.params.length()
-      for offset in 0..<num_params {
-        let i = num_params - 1 - offset
-        stack.pop(func_type.params[i])
-      }
-      // Validate results match current function's return type
-      for i = 0; i < func_type.results.length(); i = i + 1 {
-        if i >= ctx.returns.length() ||
-          !ctx.subtyping_ctx.value_type_subtype(
-            func_type.results[i],
-            ctx.returns[i],
-          ) {
-          raise TypeMismatch("return_call_indirect result type mismatch")
-        }
-      }
-      if func_type.results.length() != ctx.returns.length() {
-        raise TypeMismatch("return_call_indirect result count mismatch")
-      }
-      // After return_call_indirect, the stack is unreachable
-      stack.set_polymorphic()
-    }
-    ReturnCallRef(type_idx) => {
-      if type_idx < 0 || type_idx >= ctx.types.length() {
-        raise InvalidTypeIndex(type_idx)
-      }
-      let func_type = ctx.get_func_type(type_idx)
-      // Pop the function reference (ref null $t)
-      stack.pop(RefNullFuncTyped(type_idx))
-      // Pop parameters in reverse order
-      let num_params = func_type.params.length()
-      for offset in 0..<num_params {
-        let i = num_params - 1 - offset
-        stack.pop(func_type.params[i])
-      }
-      // Validate results match current function's return type
-      for i = 0; i < func_type.results.length(); i = i + 1 {
-        if i >= ctx.returns.length() ||
-          !ctx.subtyping_ctx.value_type_subtype(
-            func_type.results[i],
-            ctx.returns[i],
-          ) {
-          raise TypeMismatch("return_call_ref result type mismatch")
-        }
-      }
-      if func_type.results.length() != ctx.returns.length() {
-        raise TypeMismatch("return_call_ref result count mismatch")
-      }
-      // After return_call_ref, the stack is unreachable
-      stack.set_polymorphic()
-    }
+    Call(func_idx) => validate_call_direct(ctx, stack, func_idx, None)
+    CallIndirect(type_idx, table_idx) =>
+      validate_call_indirect_op(
+        ctx, stack, type_idx, table_idx, "call_indirect", false,
+      )
+    CallRef(type_idx) => validate_call_ref_op(ctx, stack, type_idx, None)
+    ReturnCall(func_idx) =>
+      validate_call_direct(ctx, stack, func_idx, Some("return_call"))
+    ReturnCallIndirect(type_idx, table_idx) =>
+      validate_call_indirect_op(
+        ctx, stack, type_idx, table_idx, "return_call_indirect", true,
+      )
+    ReturnCallRef(type_idx) =>
+      validate_call_ref_op(ctx, stack, type_idx, Some("return_call_ref"))
     Block(_, _) | Loop(_, _) | If(_, _, _) | TryTable(_, _, _) =>
       abort("structured control must be validated by the work stack")
 
     // Branch instructions with proper label validation
-    Br(label_idx) => {
-      if label_idx < 0 || label_idx > ctx.labels.length() {
-        raise InvalidLabelIndex(label_idx)
-      }
-      // label_idx == labels.length() targets the implicit function label.
-      // This is how `br 0` at function top-level behaves (acts like return).
-      let branch_types = if label_idx == ctx.labels.length() {
-        ctx.returns
-      } else {
-        // Get label from stack (index 0 is innermost)
-        let label = ctx.labels[ctx.labels.length() - 1 - label_idx]
-        ReadOnlyArray::from_array(get_label_types(ctx, label))
-      }
-      // Pop values that will be passed to target
-      for i = branch_types.length() - 1; i >= 0; i = i - 1 {
-        stack.pop(branch_types[i])
-      }
-      stack.set_polymorphic()
-    }
-    BrIf(label_idx) => {
-      stack.pop(I32) // condition
-      if label_idx < 0 || label_idx > ctx.labels.length() {
-        raise InvalidLabelIndex(label_idx)
-      }
-      let branch_types = if label_idx == ctx.labels.length() {
-        ctx.returns
-      } else {
-        let label = ctx.labels[ctx.labels.length() - 1 - label_idx]
-        ReadOnlyArray::from_array(get_label_types(ctx, label))
-      }
-      // Pop and push values (conditional branch)
-      for i = branch_types.length() - 1; i >= 0; i = i - 1 {
-        stack.pop(branch_types[i])
-      }
-      for ty in branch_types[:] {
-        stack.push(ty)
-      }
-    }
+    Br(label_idx) => validate_br_op(ctx, stack, label_idx)
+    BrIf(label_idx) => validate_br_if_op(ctx, stack, label_idx)
     BrTable(labels, default_label) => {
       stack.pop(I32) // index
-      // Validate default label
-      if default_label < 0 || default_label > ctx.labels.length() {
-        raise InvalidLabelIndex(default_label)
-      }
-      let default_types = if default_label == ctx.labels.length() {
-        ctx.returns
-      } else {
-        let default_info = ctx.labels[ctx.labels.length() - 1 - default_label]
-        ReadOnlyArray::from_array(get_label_types(ctx, default_info))
-      }
+      let default_types = ctx.resolve_label_types(default_label)
+      let default_len = default_types.length(ctx)
       // Validate all labels have same arity as default
       for label_idx in labels {
-        if label_idx < 0 || label_idx > ctx.labels.length() {
-          raise InvalidLabelIndex(label_idx)
-        }
-        let label_types = if label_idx == ctx.labels.length() {
-          ctx.returns
-        } else {
-          let label_info = ctx.labels[ctx.labels.length() - 1 - label_idx]
-          ReadOnlyArray::from_array(get_label_types(ctx, label_info))
-        }
-        if label_types.length() != default_types.length() {
+        let label_types = ctx.resolve_label_types(label_idx)
+        let label_len = label_types.length(ctx)
+        if label_len != default_len {
           raise TypeMismatch(
-            "br_table labels must have same arity: expected \{default_types.length()}, got \{label_types.length()}",
+            "br_table labels must have same arity: expected \{default_len}, got \{label_len}",
           )
         }
       }
-      // Pop values
-      for i = default_types.length() - 1; i >= 0; i = i - 1 {
-        stack.pop(default_types[i])
-      }
+      default_types.pop_all(ctx, stack)
       stack.set_polymorphic()
     }
-    Return => {
-      // Validate return values match function signature
-      for i = ctx.returns.length() - 1; i >= 0; i = i - 1 {
-        stack.pop(ctx.returns[i])
-      }
-      stack.set_polymorphic()
-    }
+    Return => validate_return_op(ctx, stack)
 
     // Exception handling instructions
     Throw(tag_idx) => {
@@ -1013,79 +961,21 @@ fn validate_leaf_instr(
       stack.pop(ExnRef)
       stack.set_polymorphic()
     }
-    // GC instructions - struct operations
-    StructNew(type_idx) => {
-      // Pop field values, push struct ref
-      let struct_type = ctx.get_struct_type(type_idx)
-      for i = struct_type.fields.length() - 1; i >= 0; i = i - 1 {
-        stack.pop(
-          storage_type_to_value_type(struct_type.fields[i].storage_type),
-        )
-      }
-      stack.push(RefStruct(type_idx))
-    }
-    StructNewDefault(type_idx) => {
-      // Default field values are implicit, so nothing is read from the type.
-      // The lookup stays because it *is* the rule that `type_idx` must name a
-      // struct: it raises otherwise, and that is the only reason to call it.
-      ignore(ctx.get_struct_type(type_idx))
-      stack.push(RefStruct(type_idx))
-    }
+    // GC instructions - struct & hot array operations
+    StructNew(type_idx) => validate_struct_new_op(ctx, stack, type_idx)
+    StructNewDefault(type_idx) =>
+      validate_struct_new_default_op(ctx, stack, type_idx)
     StructGet(type_idx, field_idx)
     | StructGetS(type_idx, field_idx)
-    | StructGetU(type_idx, field_idx) => {
-      // Resolve the type before popping against it, so a `type_idx` that
-      // names no struct is rejected rather than shaping the operand check.
-      let struct_type = ctx.get_struct_type(type_idx)
-      stack.pop(RefNullStruct(type_idx))
-      let field_type = struct_type.fields[field_idx].storage_type
-      stack.push(storage_type_to_value_type(field_type))
-    }
-    StructSet(type_idx, field_idx) => {
-      // Pop value, pop struct ref
-      let struct_type = ctx.get_struct_type(type_idx)
-      let field = struct_type.fields[field_idx]
-      // Check that the field is mutable
-      if !field.mutable {
-        raise TypeMismatch("struct.set on immutable field")
-      }
-      stack.pop(storage_type_to_value_type(field.storage_type))
-      stack.pop(RefNullStruct(type_idx))
-    }
-
-    // GC instructions - array operations
-    ArrayNew(type_idx) => {
-      // Pop length (i32), pop init value, push array ref. The element type is
-      // read below; looking it up first rejects a non-array `type_idx` before
-      // anything is popped against it.
-      let array_type = ctx.get_array_type(type_idx)
-      stack.pop(I32)
-      stack.pop(storage_type_to_value_type(array_type.element.storage_type))
-      stack.push(RefArray(type_idx))
-    }
-    ArrayNewDefault(type_idx) => {
-      // Pop length (i32), push array ref. Nothing is read from the type, so
-      // this lookup is here only as the rule that `type_idx` names an array.
-      ignore(ctx.get_array_type(type_idx))
-      stack.pop(I32)
-      stack.push(RefArray(type_idx))
-    }
-    ArrayNewFixed(type_idx, len) => {
-      if len < 0 {
-        raise TypeMismatch(
-          "array.new_fixed element count exceeds supported stack size",
-        )
-      }
-      // Pop len elements, push array ref
-      let array_type = ctx.get_array_type(type_idx)
-      let elem_type = storage_type_to_value_type(
-        array_type.element.storage_type,
-      )
-      for _ in 0..<len {
-        stack.pop(elem_type)
-      }
-      stack.push(RefArray(type_idx))
-    }
+    | StructGetU(type_idx, field_idx) =>
+      validate_struct_get_op(ctx, stack, type_idx, field_idx)
+    StructSet(type_idx, field_idx) =>
+      validate_struct_set_op(ctx, stack, type_idx, field_idx)
+    ArrayNew(type_idx) => validate_array_new_op(ctx, stack, type_idx)
+    ArrayNewDefault(type_idx) =>
+      validate_array_new_default_op(ctx, stack, type_idx)
+    ArrayNewFixed(type_idx, len) =>
+      validate_array_new_fixed_op(ctx, stack, type_idx, len)
     ArrayNewData(type_idx, data_idx) => {
       // Pop size (i32), pop offset (i32), push array ref
       let array_type = ctx.get_array_type(type_idx)
@@ -1120,24 +1010,9 @@ fn validate_leaf_instr(
       stack.pop(I32)
       stack.push(RefArray(type_idx))
     }
-    ArrayGet(type_idx) | ArrayGetS(type_idx) | ArrayGetU(type_idx) => {
-      // Pop index (i32), pop array ref, push element
-      let array_type = ctx.get_array_type(type_idx)
-      stack.pop(I32)
-      stack.pop(RefNullArray(type_idx))
-      stack.push(storage_type_to_value_type(array_type.element.storage_type))
-    }
-    ArraySet(type_idx) => {
-      // Pop value, pop index (i32), pop array ref
-      let array_type = ctx.get_array_type(type_idx)
-      // Check that the array element is mutable
-      if !array_type.element.mutable {
-        raise TypeMismatch("array.set on immutable array")
-      }
-      stack.pop(storage_type_to_value_type(array_type.element.storage_type))
-      stack.pop(I32)
-      stack.pop(RefNullArray(type_idx))
-    }
+    ArrayGet(type_idx) | ArrayGetS(type_idx) | ArrayGetU(type_idx) =>
+      validate_array_get_op(ctx, stack, type_idx)
+    ArraySet(type_idx) => validate_array_set_op(ctx, stack, type_idx)
     ArrayLen => {
       // Pop array ref (any array type), push i32
       // RefNullArray(-1) matches any nullable array reference
@@ -1249,20 +1124,13 @@ fn validate_leaf_instr(
         )
       }
       // Check that target_type is compatible with branch label
-      if label_idx < 0 || label_idx > ctx.labels.length() {
-        raise InvalidLabelIndex(label_idx)
-      }
-      let branch_types = if label_idx == ctx.labels.length() {
-        ctx.returns
-      } else {
-        let label = ctx.labels[ctx.labels.length() - 1 - label_idx]
-        ReadOnlyArray::from_array(get_label_types(ctx, label))
-      }
+      let branch_types = ctx.resolve_label_types(label_idx)
+      let branch_len = branch_types.length(ctx)
       let diff_type = compute_br_on_cast_fail_diff_type(
         source_type, target_type,
       )
-      if branch_types.length() >= 1 {
-        let expected = branch_types[branch_types.length() - 1]
+      if branch_len >= 1 {
+        let expected = branch_types.at(ctx, branch_len - 1)
         if !ctx.subtyping_ctx.value_type_subtype(target_type, expected) {
           raise TypeMismatch(
             "br_on_cast: branch target type \{target_type} not subtype of label type \{expected}",
@@ -1271,17 +1139,9 @@ fn validate_leaf_instr(
       }
       // Pop source and any prefix values passed to the branch label.
       stack.pop(source_type)
-      if branch_types.length() > 1 {
-        for i = branch_types.length() - 2; i >= 0; i = i - 1 {
-          stack.pop(branch_types[i])
-        }
-      }
+      branch_types.pop_prefix(ctx, stack)
       // Fallthrough keeps the same prefix values and refines the cast value to diff.
-      if branch_types.length() > 1 {
-        for i in 0..<(branch_types.length() - 1) {
-          stack.push(branch_types[i])
-        }
-      }
+      branch_types.push_prefix(ctx, stack)
       stack.push(diff_type)
     }
     BrOnCastFail(label_idx, source_type, target_type) => {
@@ -1295,20 +1155,13 @@ fn validate_leaf_instr(
       // Check that diff_type is compatible with branch label
       // Diff type: if source is nullable and target is non-nullable, diff is nullable
       // The diff type represents values that fail the cast
-      if label_idx < 0 || label_idx > ctx.labels.length() {
-        raise InvalidLabelIndex(label_idx)
-      }
-      let branch_types = if label_idx == ctx.labels.length() {
-        ctx.returns
-      } else {
-        let label = ctx.labels[ctx.labels.length() - 1 - label_idx]
-        ReadOnlyArray::from_array(get_label_types(ctx, label))
-      }
+      let branch_types = ctx.resolve_label_types(label_idx)
+      let branch_len = branch_types.length(ctx)
       let diff_type = compute_br_on_cast_fail_diff_type(
         source_type, target_type,
       )
-      if branch_types.length() >= 1 {
-        let expected = branch_types[branch_types.length() - 1]
+      if branch_len >= 1 {
+        let expected = branch_types.at(ctx, branch_len - 1)
         if !ctx.subtyping_ctx.value_type_subtype(diff_type, expected) {
           raise TypeMismatch(
             "br_on_cast_fail: diff type \{diff_type} not subtype of label type \{expected}",
@@ -1317,17 +1170,9 @@ fn validate_leaf_instr(
       }
       // Pop source and branch-prefix values.
       stack.pop(source_type)
-      if branch_types.length() > 1 {
-        for i = branch_types.length() - 2; i >= 0; i = i - 1 {
-          stack.pop(branch_types[i])
-        }
-      }
+      branch_types.pop_prefix(ctx, stack)
       // Fallthrough keeps prefix values and refines to target type.
-      if branch_types.length() > 1 {
-        for i in 0..<(branch_types.length() - 1) {
-          stack.push(branch_types[i])
-        }
-      }
+      branch_types.push_prefix(ctx, stack)
       stack.push(target_type)
     }
 
@@ -1464,75 +1309,5 @@ fn to_nullable_ref_type(
     | NullExnRef
     | NullExternRef => ty
     _ => raise TypeMismatch("Expected reference type, got \{ty}")
-  }
-}
-
-///|
-fn get_block_results(
-  ctx : ValidationContext,
-  bt : @types.BlockType,
-) -> ReadOnlyArray[@types.ValueType] raise ValidationError {
-  match bt {
-    Empty => []
-    Value(t) => {
-      validate_value_type(t, ctx.types, stack_switching=ctx.stack_switching)
-      [t]
-    }
-    MultiValue(types) => {
-      for t in types {
-        validate_value_type(t, ctx.types, stack_switching=ctx.stack_switching)
-      }
-      types
-    }
-    InlineType(_, results) => {
-      for t in results {
-        validate_value_type(t, ctx.types, stack_switching=ctx.stack_switching)
-      }
-      results
-    }
-    TypeIndex(idx) =>
-      if idx < ctx.types.length() {
-        ctx.get_func_type(idx).results
-      } else {
-        raise InvalidTypeIndex(idx)
-      }
-  }
-}
-
-///|
-fn get_block_params(
-  ctx : ValidationContext,
-  bt : @types.BlockType,
-) -> ReadOnlyArray[@types.ValueType] raise ValidationError {
-  match bt {
-    Empty => []
-    Value(_) => [] // Single value blocks have no params
-    MultiValue(_) => [] // MultiValue blocks have no params (result-only)
-    InlineType(params, _) => {
-      for t in params {
-        validate_value_type(t, ctx.types, stack_switching=ctx.stack_switching)
-      }
-      params
-    }
-    TypeIndex(idx) =>
-      if idx < ctx.types.length() {
-        ctx.get_func_type(idx).params
-      } else {
-        raise InvalidTypeIndex(idx)
-      }
-  }
-}
-
-///|
-/// Get the types that a branch to this label should carry
-/// For block/if: uses results (br jumps to end)
-/// For loop: uses params (br jumps to start)
-fn get_label_types(
-  ctx : ValidationContext,
-  label : LabelInfo,
-) -> ReadOnlyArray[@types.ValueType] raise ValidationError {
-  match label.kind {
-    BlockLabel => get_block_results(ctx, label.block_type)
-    LoopLabel => get_block_params(ctx, label.block_type)
   }
 }

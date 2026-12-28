@@ -3,6 +3,7 @@
 /// Uses Option to represent polymorphic stack (after unreachable)
 priv struct OperandStack {
   stack : Array[@types.ValueType]
+  mut base : Int32
   mut polymorphic : Bool // true after unreachable instruction
   subtyping_ctx : @types.SubtypingContext
 }
@@ -11,7 +12,57 @@ priv struct OperandStack {
 fn OperandStack::OperandStack(
   subtyping_ctx : @types.SubtypingContext,
 ) -> OperandStack {
-  { stack: [], polymorphic: false, subtyping_ctx, }
+  { stack: [], base: 0, polymorphic: false, subtyping_ctx, }
+}
+
+///|
+fn OperandStack::reset(self : OperandStack) -> Unit {
+  self.stack.clear()
+  self.base = 0
+  self.polymorphic = false
+}
+
+///|
+#inline
+fn OperandStack::frame_state(self : OperandStack) -> (Int32, Bool) {
+  (self.base, self.polymorphic)
+}
+
+///|
+#inline
+fn OperandStack::enter_frame(self : OperandStack) -> Int32 {
+  let inner_base = self.stack.length()
+  self.base = inner_base
+  self.polymorphic = false
+  inner_base
+}
+
+///|
+#inline
+fn OperandStack::reset_frame(self : OperandStack, inner_base : Int32) -> Unit {
+  self.stack.truncate(inner_base)
+  self.base = inner_base
+  self.polymorphic = false
+}
+
+///|
+#inline
+fn OperandStack::truncate_frame(
+  self : OperandStack,
+  inner_base : Int32,
+) -> Unit {
+  self.stack.truncate(inner_base)
+}
+
+///|
+#inline
+fn OperandStack::exit_frame(
+  self : OperandStack,
+  outer_base : Int32,
+  outer_polymorphic : Bool,
+) -> Unit {
+  self.base = outer_base
+  self.polymorphic = outer_polymorphic
 }
 
 ///|
@@ -32,7 +83,7 @@ fn OperandStack::pop(
   expected : @types.ValueType,
 ) -> Unit raise ValidationError {
   let len = self.stack.length()
-  if len > 0 {
+  if len > self.base {
     let actual = self.stack[len - 1]
     self.stack.truncate(len - 1)
     if !is_type_subtype(actual, expected) &&
@@ -122,7 +173,7 @@ fn OperandStack::pop_any_or_unknown(
   self : OperandStack,
 ) -> PoppedValueType raise ValidationError {
   let len = self.stack.length()
-  if len > 0 {
+  if len > self.base {
     let actual = self.stack[len - 1]
     self.stack.truncate(len - 1)
     Known(actual)
@@ -139,7 +190,7 @@ fn OperandStack::pop_any_or_unknown(
 fn OperandStack::pop_ref_any(
   self : OperandStack,
 ) -> @types.ValueType raise ValidationError {
-  if self.polymorphic && self.stack.is_empty() {
+  if self.polymorphic && self.stack.length() == self.base {
     return NullRef
   }
   let actual = self.pop_any()
@@ -152,9 +203,8 @@ fn OperandStack::pop_ref_any(
 ///|
 fn OperandStack::set_polymorphic(self : OperandStack) -> Unit {
   // Entering unreachable code resets the operand stack to the
-  // current control-frame base (which is 0 for each validation stack
-  // used by validate_function / validate block bodies).
-  self.stack.clear()
+  // current control-frame base.
+  self.stack.truncate(self.base)
   self.polymorphic = true
 }
 
@@ -166,7 +216,7 @@ fn OperandStack::check_height(
   expected : Int32,
   context : String,
 ) -> Unit raise ValidationError {
-  let actual = self.stack.length()
+  let actual = self.stack.length() - self.base
   if self.polymorphic {
     if actual > expected {
       raise StackHeightMismatch(

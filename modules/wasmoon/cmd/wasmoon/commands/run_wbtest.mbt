@@ -1709,3 +1709,156 @@ async test "cold Nova/Tiered skeleton load avoids Section-10 AST materialization
     content="true",
   )
 }
+
+///|
+async test "warm .cwasm.tiered persisted ModuleCacheSummary skips Section-10 scan, enforces body feature flags, and preserves summary across incremental promotions" {
+  let cache_dir = @fs.tmpdir(prefix="wasmoon-tiered-summary-")
+  defer (@fs.remove(cache_dir, recursive=true) catch { _ => () })
+
+  // `$work1` uses sign-extension (`i32.extend8_s`) inside a loop (preventing leaf inlining)
+  // and is called multiple times by `hot1` so it promotes at `osr_ordinal == 0` into `.cwasm.tiered`
+  // on Run 1. `$work2` stays cold on Run 1 and promotes on Run 2.
+  let wat =
+    #|(module
+    #|  (func $work1 (param $n i32) (result i32)
+    #|    (local $i i32)
+    #|    (local $acc i32)
+    #|    (loop $L
+    #|      local.get $i
+    #|      i32.extend8_s
+    #|      local.get $acc
+    #|      i32.add
+    #|      local.set $acc
+    #|      local.get $i
+    #|      i32.const 1
+    #|      i32.add
+    #|      local.tee $i
+    #|      local.get $n
+    #|      i32.lt_s
+    #|      br_if $L)
+    #|    local.get $acc)
+    #|  (func $work2 (param $n i32) (result i32)
+    #|    (local $i i32)
+    #|    (local $acc i32)
+    #|    (loop $L
+    #|      local.get $acc
+    #|      i32.const 3
+    #|      i32.add
+    #|      local.set $acc
+    #|      local.get $i
+    #|      i32.const 1
+    #|      i32.add
+    #|      local.tee $i
+    #|      local.get $n
+    #|      i32.lt_s
+    #|      br_if $L)
+    #|    local.get $acc)
+    #|  (func (export "quick")
+    #|    nop)
+    #|  (func (export "hot1")
+    #|    i32.const 8
+    #|    call $work1
+    #|    drop
+    #|    i32.const 8
+    #|    call $work1
+    #|    drop
+    #|    i32.const 8
+    #|    call $work1
+    #|    drop)
+    #|  (func (export "hot2")
+    #|    i32.const 8
+    #|    call $work2
+    #|    drop
+    #|    i32.const 8
+    #|    call $work2
+    #|    drop
+    #|    i32.const 8
+    #|    call $work2
+    #|    drop))
+  let bytes = @encoder.encode_bytes(@core_wat.parse(wat))
+  let wasm_path = cache_dir + "/tiered_summary.wasm"
+  @fs.write_binary(wasm_path, bytes)
+
+  // 1. Cold tiered run promotes `hot1` / `$leaf1` and flushes `.cwasm.tiered` with ModuleCacheSummary.
+  let cold_status = run_with_options_in_cache(
+    wasm_path,
+    skeleton_test_run_options(engine=Tiered, invoke=Some("hot1")),
+    cache_dir_override=Some(cache_dir),
+    tier_budget=@core_jit.TEST_TIERED_BUDGET,
+  )
+  inspect(cold_status, content="0")
+  let entries = @fs.readdir(cache_dir)
+  inspect(entries.any(name => name.has_suffix(".cwasm.tiered")), content="true")
+
+  // 2. Warm `load_run_module_input` hits `.cwasm.tiered` summary without eager Section-10 scan.
+  let warm = load_run_module_input(
+    wasm_path,
+    skeleton_test_run_options(engine=Tiered, invoke=Some("quick")),
+    preload=false,
+    func_name="quick",
+    closed_store=true,
+    run_metrics=None,
+    cache_dir_override=Some(cache_dir),
+  )
+  inspect(warm.tiered_cached is Some(_), content="true")
+  inspect(warm.cached_loaded is None, content="true")
+  inspect(warm.module_.codes.length(), content="0")
+  inspect(warm.validated.has_lazy_bodies(), content="true")
+  // `scan_prevalidated_bodies` returns false when constructed via `from_trusted_cache_skeleton`,
+  // confirming Section-10 bodies were not eagerly scanned during warm load.
+  inspect(
+    warm.validated.scan_prevalidated_bodies((_, _) => true),
+    content="false",
+  )
+  inspect(
+    warm.validated.cached_compilation_summary() is Some((u, _)) && u > 0L,
+    content="true",
+  )
+
+  // 3. Disabling body-only `sign-extension` rejects the warm cache shortcut and surfaces
+  //    the exact contextual DisabledFeature error from `hot1`.
+  let no_sign_ext = @validator.WasmFeatures::resolve(sign_extension=false)
+  let rejected = try {
+    ignore(
+      load_run_module_input(
+        wasm_path,
+        {
+          ..skeleton_test_run_options(engine=Tiered, invoke=Some("quick")),
+          features: no_sign_ext,
+        },
+        preload=false,
+        func_name="quick",
+        closed_store=true,
+        run_metrics=None,
+        cache_dir_override=Some(cache_dir),
+      ),
+    )
+    ""
+  } catch {
+    ValidateFailed(msg) => msg
+    LoadFailed(msg) => msg
+    ReportPathIsPreload => "preload"
+  }
+  inspect(rejected.contains("sign-extension"), content="true")
+  inspect(rejected.contains("I32Extend8S"), content="true")
+
+  // 4. Incremental promotion of `hot2` / `$leaf2` on a warm `.cwasm.tiered` run succeeds and preserves
+  //    `ModuleCacheSummary` when rewriting `.cwasm.tiered`.
+  let warm_promote_status = run_with_options_in_cache(
+    wasm_path,
+    skeleton_test_run_options(engine=Tiered, invoke=Some("hot2")),
+    cache_dir_override=Some(cache_dir),
+    tier_budget=@core_jit.TEST_TIERED_BUDGET,
+  )
+  inspect(warm_promote_status, content="0")
+  let after_merge = load_run_module_input(
+    wasm_path,
+    skeleton_test_run_options(engine=Tiered, invoke=Some("quick")),
+    preload=false,
+    func_name="quick",
+    closed_store=true,
+    run_metrics=None,
+    cache_dir_override=Some(cache_dir),
+  )
+  inspect(after_merge.tiered_cached is Some(_), content="true")
+}

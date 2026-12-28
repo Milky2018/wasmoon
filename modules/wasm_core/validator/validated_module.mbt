@@ -516,7 +516,12 @@ pub fn ValidatedModule::from_skeleton(
 ) -> ValidatedModule raise SkeletonValidationError {
   let module_ = { ..skeleton.declarations(), codes: [], func_names: Map([]), }
   let validation_ctx = validate_declarations_and_context(module_, features) catch {
-    err => raise Validate(decorate_validation_error(err, with_context))
+    err => {
+      skeleton.validate_function_bodies_syntax() catch {
+        parse_err => raise Parse(parse_err)
+      }
+      raise Validate(decorate_validation_error(err, with_context))
+    }
   }
   let count = module_.funcs.length()
   let num_imports = @types.count_func_imports(module_.imports)
@@ -548,7 +553,22 @@ pub fn ValidatedModule::from_skeleton(
   let (decl_units, decl_depth) = measure_declaration_compilation_units(module_)
   let units = Ref(decl_units)
   let max_depth = Ref(decl_depth)
-  skeleton.scan_all_function_bodies(fn(i, locals, stream) raise Error {
+  let stream_ctx : ValidationContext = {
+    ..validation_ctx,
+    locals: [],
+    labels: [],
+    returns: [],
+    local_init: [],
+    local_init_undo: [],
+  }
+  let stream_stack = OperandStack(validation_ctx.subtyping_ctx)
+  let stream_frames : Array[FlatStreamFrame] = []
+  skeleton.scan_all_function_bodies_fast(fn(
+    i,
+    locals,
+    stream,
+    format_last_leaf,
+  ) raise Error {
     let func_idx = num_imports + i
     let type_idx = validation_ctx.funcs[func_idx]
     if type_idx < 0 || type_idx >= validation_ctx.types.length() {
@@ -560,10 +580,13 @@ pub fn ValidatedModule::from_skeleton(
     }
     let func_type = validation_ctx.get_func_type(type_idx)
     validate_streamed_function(
-      validation_ctx,
+      stream_ctx,
+      stream_stack,
+      stream_frames,
       func_type,
       locals,
       stream,
+      format_last_leaf,
       func_idx=if with_context { Some(func_idx) } else { None },
       mutated_tables,
       cont_gc_type_mask,

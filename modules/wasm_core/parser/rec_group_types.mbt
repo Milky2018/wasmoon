@@ -262,9 +262,13 @@ fn Parser::read_rec_group(
   // references during the real parse.
   let scan : Parser = { ..self, instruction_sources: None, types: [], }
   let composite_tags : Array[Int32] = []
+  errdefer {
+    self.remaining_work = scan.remaining_work
+  }
   for _ in 0..<n {
     composite_tags.push(skip_subtype_and_get_composite_tag(scan))
   }
+  self.remaining_work = scan.remaining_work
   for i in 0..<n {
     self.types.push(placeholder_subtype_by_composite_tag(composite_tags[i]))
   }

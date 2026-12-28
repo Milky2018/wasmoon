@@ -3,6 +3,7 @@
 pub struct TieredCaches {
   directory : String
   priv modules : Map[String, TieredCache]
+  priv preloaded : Map[String, CachedValidatedTiered]
 }
 
 ///|
@@ -27,7 +28,15 @@ pub struct TieredCaches {
 /// }
 /// ```
 pub fn TieredCaches::new(directory : String) -> TieredCaches {
-  { directory, modules: {}, }
+  { directory, modules: {}, preloaded: {}, }
+}
+
+///|
+pub fn TieredCaches::seed(
+  self : TieredCaches,
+  hit : CachedValidatedTiered,
+) -> Unit {
+  self.preloaded[hit.path] = hit
 }
 
 ///|
@@ -42,6 +51,7 @@ struct TieredCache {
   compiler : @compiler.NovaCompiler
   path : String
   manifest : @artifact.CompatibilityManifest
+  mut module_summary : @artifact.ModuleCacheSummary?
   bodies : Map[Int32, @artifact.FunctionCode]
   imports : Map[Int32, @artifact.ImportIdentity]
   dirty : Ref[Bool]
@@ -61,21 +71,37 @@ pub fn TieredCaches::open(
     compiler,
     path,
     manifest,
+    module_summary: compiler.cached_module_summary(),
     bodies: {},
     imports: {},
     dirty: Ref(false),
   }
-  let compatibility = {
-    ..jit_artifact_compatibility(manifest),
-    available_cpu_features: host_cpu_features(),
-  }
-  try {
-    if @artifact_loader.load_artifact_file(path, compatibility) is Some(loaded) {
-      loaded.verify_cold_diagnostics()
-      cache.merge(loaded.artifact())
+  if self.preloaded.get(path) is Some(hit) {
+    self.preloaded.remove(path)
+    cache.merge(hit.image)
+    if cache.module_summary is None && hit.summary.compilation_units > 0L {
+      cache.module_summary = Some(hit.summary)
     }
-  } catch {
-    _ => ()
+  } else {
+    let compatibility = {
+      ..jit_artifact_compatibility(manifest),
+      available_cpu_features: host_cpu_features(),
+    }
+    try {
+      if @artifact_loader.load_artifact_file(path, compatibility)
+        is Some(loaded) {
+        loaded.verify_cold_diagnostics()
+        cache.merge(loaded.artifact())
+        if cache.module_summary is None {
+          let disk_summary = loaded.layout.module_summary
+          if disk_summary.compilation_units > 0L {
+            cache.module_summary = Some(disk_summary)
+          }
+        }
+      }
+    } catch {
+      _ => ()
+    }
   }
   self.modules[path] = cache
   Some(cache)
@@ -157,14 +183,20 @@ pub async fn TieredCache::flush(
   self : TieredCache,
 ) -> Result[Unit, String]? noraise {
   guard self.dirty.val else { return None }
-  let result = save_jit_cache(self.path, {
-    manifest: self.manifest,
-    functions: self.bodies.values().to_array(),
-    imports: self.imports
-    .values()
-    .filter(i => !self.bodies.contains(i.function_index))
-    .to_array(),
-  })
+  let result = save_jit_cache(
+    self.path,
+    {
+      manifest: self.manifest,
+      functions: self.bodies.values().to_array(),
+      imports: self.imports
+      .values()
+      .filter(i => !self.bodies.contains(i.function_index))
+      .to_array(),
+    },
+    module_summary=self.module_summary.unwrap_or(
+      @artifact.ModuleCacheSummary::default(),
+    ),
+  )
   if result is Ok(_) {
     self.dirty.val = false
   }

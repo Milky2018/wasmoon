@@ -233,6 +233,8 @@ pub fn tag_funcref_ptr(Int64) -> Int64
 
 pub async fn try_load_skeleton_jit_cache(@parser.ModuleSkeleton, String, features? : @validator.WasmFeatures, actual_memory_max? : Int32?, local_compile_mask? : Array[Bool]?, compile_roots? : Array[Int32]?, force_subtype_indirect_check? : Bool?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool, closed_table? : Bool, on_stage? : (JITCacheStage) -> Unit, on_debug? : ((String) -> Unit)?) -> CachedValidatedJIT?
 
+pub fn try_load_skeleton_tiered_cache(@parser.ModuleSkeleton, String, features? : @validator.WasmFeatures, actual_memory_max? : Int32?, force_subtype_indirect_check? : Bool?, enable_cancellation? : Bool, nan_canonicalization? : Bool, formbt? : Bool, closed_table? : Bool, on_debug? : ((String) -> Unit)?) -> CachedValidatedTiered? raise
+
 pub fn untag_funcref_ptr(Int64) -> Int64
 
 pub fn value_to_i64(@types.Value) -> Int64
@@ -321,6 +323,13 @@ pub struct CachedValidatedJIT {
   loaded : LoadedArtifact
   cache_hit : Bool
   write_result : Result[Unit, String]?
+}
+
+pub struct CachedValidatedTiered {
+  path : String
+  validated : @validator.ValidatedModule
+  image : @artifact.Artifact
+  summary : @artifact.ModuleCacheSummary
 }
 
 type CompiledImageLease
@@ -633,6 +642,7 @@ pub struct TieredCaches {
 }
 pub fn TieredCaches::new(String) -> Self
 pub fn TieredCaches::open(Self, @wasmoon_compiler.NovaCompiler) -> TieredCache?
+pub fn TieredCaches::seed(Self, CachedValidatedTiered) -> Unit
 pub fn TieredCaches::values(Self) -> Iter[TieredCache]
 
 pub struct TrapDetails {

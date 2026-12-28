@@ -1,12 +1,18 @@
 ///|
-/// Label information for control flow validation
-priv struct LabelInfo {
-  kind : LabelKind // block or loop
-  block_type : @types.BlockType
+/// Zero-allocation representation of block parameter/result and branch label signatures.
+#valtype
+priv enum LabelTypes {
+  Zero
+  One(@types.ValueType)
+  FuncParams(Int32)
+  FuncResults(Int32)
+  Returns
+  AstBlock(@types.BlockType, Bool)
 }
 
 ///|
 /// Kind of control structure for label resolution
+#valtype
 priv enum LabelKind {
   BlockLabel // br jumps to end, uses results
   LoopLabel // br jumps to start, uses params
@@ -28,9 +34,10 @@ priv struct ValidationContext {
   elems : Array[@types.ValueType] // element segment types
   data_count : Int32 // number of data segments
   locals : Array[@types.ValueType] // current function's locals
-  labels : Array[LabelInfo] // label stack for control flow
-  returns : ReadOnlyArray[@types.ValueType] // current function's return types
+  labels : Array[LabelTypes] // label stack for control flow
+  mut returns : ReadOnlyArray[@types.ValueType] // current function's return types
   local_init : Array[Bool] // tracks which locals have been initialized (for non-nullable refs)
+  local_init_undo : Array[Int32] // undo log of false->true local_init indices
   declared_funcs : @hashset.HashSet[Int32] // functions declared in elem/global (for ref.func validation)
   subtyping_ctx : @types.SubtypingContext // for subtype checking
 }
@@ -48,6 +55,231 @@ priv struct ValidationContext {
 // Raising says the same thing where the caller can act on it. Every caller
 // already raises `ValidationError`, so nothing here needs a new channel; the
 // error simply stops being fatal.
+
+///|
+/// Get an already-validated function type at `idx`.
+fn ValidationContext::fast_func_type(
+  self : ValidationContext,
+  idx : Int32,
+) -> @types.FuncType {
+  match self.types[idx].composite {
+    Func(ft) => ft
+    _ => abort("expected validated function type")
+  }
+}
+
+///|
+fn ValidationContext::resolve_label_types(
+  self : ValidationContext,
+  label_idx : Int32,
+) -> LabelTypes raise ValidationError {
+  let len = self.labels.length()
+  if label_idx < 0 || label_idx > len {
+    raise InvalidLabelIndex(label_idx)
+  }
+  if label_idx == len {
+    Returns
+  } else {
+    self.labels[len - 1 - label_idx]
+  }
+}
+
+///|
+fn ValidationContext::rewind_local_init(
+  self : ValidationContext,
+  mark : Int32,
+) -> Unit {
+  while self.local_init_undo.length() > mark {
+    let last = self.local_init_undo.length() - 1
+    let idx = self.local_init_undo[last]
+    self.local_init_undo.truncate(last)
+    self.local_init[idx] = false
+  }
+}
+
+///|
+fn ast_block_types(
+  ctx : ValidationContext,
+  bt : @types.BlockType,
+  is_results : Bool,
+) -> ReadOnlyArray[@types.ValueType] {
+  if is_results {
+    match bt {
+      MultiValue(types) | InlineType(_, types) => types
+      TypeIndex(idx) => ctx.fast_func_type(idx).results
+      Value(t) => [t]
+      Empty => []
+    }
+  } else {
+    match bt {
+      InlineType(params, _) => params
+      TypeIndex(idx) => ctx.fast_func_type(idx).params
+      Empty | Value(_) | MultiValue(_) => []
+    }
+  }
+}
+
+///|
+fn LabelTypes::length(self : LabelTypes, ctx : ValidationContext) -> Int32 {
+  match self {
+    Zero => 0
+    One(_) => 1
+    FuncParams(idx) => ctx.fast_func_type(idx).params.length()
+    FuncResults(idx) => ctx.fast_func_type(idx).results.length()
+    Returns => ctx.returns.length()
+    AstBlock(bt, is_results) => ast_block_types(ctx, bt, is_results).length()
+  }
+}
+
+///|
+fn LabelTypes::at(
+  self : LabelTypes,
+  ctx : ValidationContext,
+  index : Int32,
+) -> @types.ValueType {
+  match self {
+    Zero => abort("LabelTypes::at on empty signature")
+    One(t) => t
+    FuncParams(idx) => ctx.fast_func_type(idx).params[index]
+    FuncResults(idx) => ctx.fast_func_type(idx).results[index]
+    Returns => ctx.returns[index]
+    AstBlock(bt, is_results) => ast_block_types(ctx, bt, is_results)[index]
+  }
+}
+
+///|
+fn LabelTypes::pop_all(
+  self : LabelTypes,
+  ctx : ValidationContext,
+  stack : OperandStack,
+) -> Unit raise ValidationError {
+  match self {
+    Zero => ()
+    One(t) => stack.pop(t)
+    FuncParams(idx) => {
+      let arr = ctx.fast_func_type(idx).params
+      for i = arr.length() - 1; i >= 0; i = i - 1 {
+        stack.pop(arr[i])
+      }
+    }
+    FuncResults(idx) => {
+      let arr = ctx.fast_func_type(idx).results
+      for i = arr.length() - 1; i >= 0; i = i - 1 {
+        stack.pop(arr[i])
+      }
+    }
+    Returns => {
+      let arr = ctx.returns
+      for i = arr.length() - 1; i >= 0; i = i - 1 {
+        stack.pop(arr[i])
+      }
+    }
+    AstBlock(bt, is_results) => {
+      let arr = ast_block_types(ctx, bt, is_results)
+      for i = arr.length() - 1; i >= 0; i = i - 1 {
+        stack.pop(arr[i])
+      }
+    }
+  }
+}
+
+///|
+fn LabelTypes::push_all(
+  self : LabelTypes,
+  ctx : ValidationContext,
+  stack : OperandStack,
+) -> Unit {
+  match self {
+    Zero => ()
+    One(t) => stack.push(t)
+    FuncParams(idx) =>
+      for t in ctx.fast_func_type(idx).params[:] {
+        stack.push(t)
+      }
+    FuncResults(idx) =>
+      for t in ctx.fast_func_type(idx).results[:] {
+        stack.push(t)
+      }
+    Returns =>
+      for t in ctx.returns[:] {
+        stack.push(t)
+      }
+    AstBlock(bt, is_results) =>
+      for t in ast_block_types(ctx, bt, is_results)[:] {
+        stack.push(t)
+      }
+  }
+}
+
+///|
+fn LabelTypes::pop_prefix(
+  self : LabelTypes,
+  ctx : ValidationContext,
+  stack : OperandStack,
+) -> Unit raise ValidationError {
+  match self {
+    Zero | One(_) => ()
+    FuncParams(idx) => {
+      let arr = ctx.fast_func_type(idx).params
+      for i = arr.length() - 2; i >= 0; i = i - 1 {
+        stack.pop(arr[i])
+      }
+    }
+    FuncResults(idx) => {
+      let arr = ctx.fast_func_type(idx).results
+      for i = arr.length() - 2; i >= 0; i = i - 1 {
+        stack.pop(arr[i])
+      }
+    }
+    Returns => {
+      let arr = ctx.returns
+      for i = arr.length() - 2; i >= 0; i = i - 1 {
+        stack.pop(arr[i])
+      }
+    }
+    AstBlock(bt, is_results) => {
+      let arr = ast_block_types(ctx, bt, is_results)
+      for i = arr.length() - 2; i >= 0; i = i - 1 {
+        stack.pop(arr[i])
+      }
+    }
+  }
+}
+
+///|
+fn LabelTypes::push_prefix(
+  self : LabelTypes,
+  ctx : ValidationContext,
+  stack : OperandStack,
+) -> Unit {
+  match self {
+    Zero | One(_) => ()
+    FuncParams(idx) => {
+      let arr = ctx.fast_func_type(idx).params
+      for i in 0..<(arr.length() - 1) {
+        stack.push(arr[i])
+      }
+    }
+    FuncResults(idx) => {
+      let arr = ctx.fast_func_type(idx).results
+      for i in 0..<(arr.length() - 1) {
+        stack.push(arr[i])
+      }
+    }
+    Returns => {
+      let arr = ctx.returns
+      for i in 0..<(arr.length() - 1) {
+        stack.push(arr[i])
+      }
+    }
+    AstBlock(bt, is_results) => {
+      let arr = ast_block_types(ctx, bt, is_results)
+      for i in 0..<(arr.length() - 1) {
+        stack.push(arr[i])
+      }
+    }
+  }
+}
 
 ///|
 /// Get the function type at `idx`, or reject the module.
@@ -400,6 +632,7 @@ fn ValidationContext::ValidationContext(
     labels: [],
     returns: [],
     local_init: [],
+    local_init_undo: [],
     declared_funcs,
     subtyping_ctx: @types.SubtypingContext::same_module(
       mod.types,

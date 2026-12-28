@@ -161,14 +161,13 @@ fn parse_sections_internal(
   guard data.length().to_int64() <= resolved.max_input_bytes else {
     raise InputLimitExceeded
   }
-  let remaining_work = Ref(resolved.max_work)
   let parser : Parser = {
     data,
     pos: 0,
     instruction_sources: None,
     has_data_count: false,
     types: [],
-    remaining_work,
+    remaining_work: resolved.max_work,
     max_depth: resolved.max_depth,
     admit_work,
   }
@@ -415,7 +414,7 @@ fn parse_sections_internal(
     code_ranges,
     has_data_count: parser.has_data_count,
     name_ranges,
-    remaining_work,
+    remaining_work: Ref(parser.remaining_work),
     max_depth: resolved.max_depth,
     admit_work,
   }
@@ -511,7 +510,7 @@ pub fn ModuleSkeleton::scan_prevalidated_function_bodies(
     instruction_sources: None,
     has_data_count: self.has_data_count,
     types: self.types_snapshot,
-    remaining_work: Ref(UNBOUNDED_PARSE_WORK),
+    remaining_work: UNBOUNDED_PARSE_WORK,
     max_depth: self.max_depth,
     admit_work: None,
   }
@@ -564,9 +563,9 @@ pub fn ModuleSkeleton::decode_function_body_with_sources(
     has_data_count: self.has_data_count,
     types: self.types_snapshot,
     remaining_work: if charge_work {
-      self.remaining_work
+      self.remaining_work.val
     } else {
-      Ref(UNBOUNDED_PARSE_WORK)
+      UNBOUNDED_PARSE_WORK
     },
     max_depth: self.max_depth,
     admit_work: if charge_work {
@@ -575,6 +574,7 @@ pub fn ModuleSkeleton::decode_function_body_with_sources(
       None
     },
   }
+  defer (if charge_work { self.remaining_work.val = parser.remaining_work })
   parse_one_function_body(parser, body_start, body_len, capture_sources)
 }
 
@@ -602,9 +602,12 @@ pub fn ModuleSkeleton::scan_all_function_bodies(
     instruction_sources: None,
     has_data_count: self.has_data_count,
     types: self.types_snapshot,
-    remaining_work: self.remaining_work,
+    remaining_work: self.remaining_work.val,
     max_depth: self.max_depth,
     admit_work: self.admit_work,
+  }
+  defer {
+    self.remaining_work.val = parser.remaining_work
   }
   let locals : Array[@types.ValueType] = []
   let if_mask : Array[Bool] = []
@@ -615,12 +618,31 @@ pub fn ModuleSkeleton::scan_all_function_bodies(
     parser.pos = body_start
     locals.clear()
     parser.read_function_locals(locals)
+    if_mask.clear()
+    let mut expr_finished = false
     on_body(i, locals[:], fn(on_control, on_leaf) raise Error {
       parser.scan_expr(if_mask, on_control, on_leaf)
+      expr_finished = true
       if parser.pos != body_end {
         raise SectionSizeMismatch
       }
-    })
+    }) catch {
+      ParserError::_ as parse_err => raise parse_err
+      err => {
+        if !expr_finished {
+          parser.drain_remaining_expr_fast(if_mask, body_end)
+        }
+        for j in (i + 1)..<count {
+          parser.drain_one_function_body_fast(
+            self.code_ranges[2 * j],
+            self.code_ranges[2 * j + 1],
+            locals,
+            if_mask,
+          )
+        }
+        raise err
+      }
+    }
   }
 }
 
@@ -693,9 +715,9 @@ pub fn ModuleSkeleton::measure_function_name_units(
     has_data_count: self.has_data_count,
     types: self.types_snapshot,
     remaining_work: if charge {
-      self.remaining_work
+      self.remaining_work.val
     } else {
-      Ref(UNBOUNDED_PARSE_WORK)
+      UNBOUNDED_PARSE_WORK
     },
     max_depth: self.max_depth,
     admit_work: if charge {
@@ -704,6 +726,7 @@ pub fn ModuleSkeleton::measure_function_name_units(
       None
     },
   }
+  defer (if charge { self.remaining_work.val = parser.remaining_work })
   let lengths : Map[Int32, Int32] = Map([])
   for (start, len) in self.name_ranges {
     let section_lengths = parser.read_function_name_lengths_in_slice(start, len) catch {
@@ -730,9 +753,11 @@ pub fn ModuleSkeleton::measure_function_name_units(
 }
 
 ///|
-/// Decode all valid function names from retained `"name"` custom sections.
-pub fn ModuleSkeleton::decode_all_function_names(
+fn ModuleSkeleton::decode_all_function_names_with_budget(
   self : ModuleSkeleton,
+  work_ref : Ref[Int64],
+  work_cb : ((Int64) -> Bool)?,
+  force_charge~ : Bool,
 ) -> Map[Int32, String] raise ParserError {
   let result : Map[Int32, String] = Map([])
   if self.name_ranges.is_empty() {
@@ -740,7 +765,7 @@ pub fn ModuleSkeleton::decode_all_function_names(
   }
   let total_funcs = @types.count_func_imports(self.module_.imports) +
     self.module_.funcs.length()
-  let charge = !self.name_work_charged
+  let charge = force_charge || !self.name_work_charged
   let parser : Parser = {
     data: self.bytes,
     pos: 0,
@@ -748,17 +773,18 @@ pub fn ModuleSkeleton::decode_all_function_names(
     has_data_count: self.has_data_count,
     types: self.types_snapshot,
     remaining_work: if charge {
-      self.remaining_work
+      work_ref.val
     } else {
-      Ref(UNBOUNDED_PARSE_WORK)
+      UNBOUNDED_PARSE_WORK
     },
     max_depth: self.max_depth,
     admit_work: if charge {
-      self.admit_work
+      work_cb
     } else {
       None
     },
   }
+  defer (if charge { work_ref.val = parser.remaining_work })
   for (start, len) in self.name_ranges {
     parser.pos = start
     let payload = parser.read_bytes(len)
@@ -776,8 +802,22 @@ pub fn ModuleSkeleton::decode_all_function_names(
       }
     }
   }
-  self.name_work_charged = true
+  if !force_charge {
+    self.name_work_charged = true
+  }
   result
+}
+
+///|
+/// Decode all valid function names from retained `"name"` custom sections.
+pub fn ModuleSkeleton::decode_all_function_names(
+  self : ModuleSkeleton,
+) -> Map[Int32, String] raise ParserError {
+  self.decode_all_function_names_with_budget(
+    self.remaining_work,
+    self.admit_work,
+    force_charge=false,
+  )
 }
 
 ///|
@@ -788,6 +828,7 @@ pub fn ModuleSkeleton::decode_all_bodies_with_sources(
   limits? : ParseLimits,
   admit_work? : (Int64) -> Bool,
 ) -> (@types.Module, Array[Array[@types.InstructionSource]]) raise ParserError {
+  let has_override_limits = limits is Some(_)
   let (work_ref, max_depth, work_cb) = match limits {
     Some(override_limits) => {
       let resolved = resolve_parse_limits(Some(override_limits))
@@ -819,7 +860,7 @@ pub fn ModuleSkeleton::decode_all_bodies_with_sources(
     instruction_sources: None,
     has_data_count: self.has_data_count,
     types: self.types_snapshot,
-    remaining_work: work_ref,
+    remaining_work: work_ref.val,
     max_depth,
     admit_work: work_cb,
   }
@@ -828,17 +869,27 @@ pub fn ModuleSkeleton::decode_all_bodies_with_sources(
   let function_sources : Array[Array[@types.InstructionSource]] = Array(
     capacity=count,
   )
-  for i in 0..<count {
-    let (code, sources) = parse_one_function_body(
-      parser,
-      self.code_ranges[2 * i],
-      self.code_ranges[2 * i + 1],
-      true,
-    )
-    codes.push(code)
-    function_sources.push(sources)
+  {
+    errdefer {
+      work_ref.val = parser.remaining_work
+    }
+    for i in 0..<count {
+      let (code, sources) = parse_one_function_body(
+        parser,
+        self.code_ranges[2 * i],
+        self.code_ranges[2 * i + 1],
+        true,
+      )
+      codes.push(code)
+      function_sources.push(sources)
+    }
+    work_ref.val = parser.remaining_work
   }
-  let func_names = self.decode_all_function_names()
+  let func_names = self.decode_all_function_names_with_budget(
+    work_ref,
+    work_cb,
+    force_charge=has_override_limits,
+  )
   let full_mod : @types.Module = {
     ..self.module_.snapshot(),
     codes,

@@ -132,29 +132,24 @@ fn ValidationContext::check_resume_handlers(
     match handler {
       OnLabel(tag_index, label) => {
         let tag = self.control_tag_type(tag_index)
-        if label < 0 || label > self.labels.length() {
-          raise InvalidLabelIndex(label)
-        }
-        let values = if label == self.labels.length() {
-          self.returns
-        } else {
-          ReadOnlyArray::from_array(
-            get_label_types(self, self.labels[self.labels.length() - 1 - label]),
-          )
-        }
-        if values.length() != tag.params.length() + 1 {
+        let values = self.resolve_label_types(label)
+        let values_len = values.length(self)
+        if values_len != tag.params.length() + 1 {
           raise TypeMismatch(
             "resume handler label arity does not match its tag",
           )
         }
         for i, parameter in tag.params {
-          if !self.subtyping_ctx.value_type_subtype(parameter, values[i]) {
+          if !self.subtyping_ctx.value_type_subtype(
+              parameter,
+              values.at(self, i),
+            ) {
             raise TypeMismatch(
               "resume handler label does not accept its tag parameters",
             )
           }
         }
-        let continuation = match values[values.length() - 1] {
+        let continuation = match values.at(self, values_len - 1) {
           RefContTyped(index) | RefNullContTyped(index) =>
             self.continuation_function_type(index)
           _ =>
