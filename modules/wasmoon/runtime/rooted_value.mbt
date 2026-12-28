@@ -128,7 +128,10 @@ fn Store::check_raw_reference(
 ///|
 pub fn RootedValue::v128(bytes : Bytes) -> RootedValue raise RuntimeError {
   guard bytes.length() == 16 else { raise TypeMismatch }
-  { declared_type: None, state: Some(Primitive(V128(bytes))), }
+  {
+    declared_type: None,
+    state: Some(Primitive(V128(@types.v128_from_bytes(bytes)))),
+  }
 }
 
 ///|

@@ -2,6 +2,7 @@ import {
   "Milky2018/wasm_core/types",
   "Milky2018/wasm_core/parser" @binary_parser,
   "moonbitlang/core/buffer",
+  "moonbitlang/core/simd",
   "moonbitlang/core/string",
   "moonbitlang/core/encoding/utf8",
 }
@@ -13,3 +14,8 @@ import {
 import {
   "moonbitlang/core/debug",
 } for "wbtest"
+
+options(
+  "allow-experimental-packages": [ "moonbitlang/core/simd" ],
+  warnings: "-alert_experimental",
+)

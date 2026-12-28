@@ -80,11 +80,13 @@ test "NaN patterns require canonical payloads or the quiet bit in every lane" {
       Array::makei(16, i => (bits >> (i % 4 * 8)).to_byte()),
     )
     inspect(
-      values_match(V128(bytes), vector_canon32) == canonical,
+      values_match(V128(@types.v128_from_bytes(bytes)), vector_canon32) ==
+      canonical,
       content="true",
     )
     inspect(
-      values_match(V128(bytes), vector_arith32) == arithmetic,
+      values_match(V128(@types.v128_from_bytes(bytes)), vector_arith32) ==
+      arithmetic,
       content="true",
     )
   }
@@ -118,11 +120,13 @@ test "NaN patterns require canonical payloads or the quiet bit in every lane" {
       Array::makei(16, i => (bits >> (i % 8 * 8)).to_int().to_byte()),
     )
     inspect(
-      values_match(V128(bytes), vector_canon64) == canonical,
+      values_match(V128(@types.v128_from_bytes(bytes)), vector_canon64) ==
+      canonical,
       content="true",
     )
     inspect(
-      values_match(V128(bytes), vector_arith64) == arithmetic,
+      values_match(V128(@types.v128_from_bytes(bytes)), vector_arith64) ==
+      arithmetic,
       content="true",
     )
   }

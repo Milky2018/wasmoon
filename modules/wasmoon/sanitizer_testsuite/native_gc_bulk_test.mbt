@@ -66,12 +66,14 @@ test "typed array initialization distinguishes zero bits and the high vector wor
   defer store.close()
   store.set_module_types(module_.types, rec_groups=module_.type_rec_groups)
   let upper = @types.Value::V128(
-    b"\x00\x00\x00\x00\x00\x00\x00\x00\x2a\x00\x00\x00\x00\x00\x00\x00",
+    @types.v128_from_bytes(
+      b"\x00\x00\x00\x00\x00\x00\x00\x00\x2a\x00\x00\x00\x00\x00\x00\x00",
+    ),
   )
   for
     (type_, value) in [
       (2, @types.Value::I32(0)),
-      (6, V128(Bytes::make(16, 0))),
+      (6, V128(@types.v128_zero())),
       (6, upper),
       (7, Null),
     ] {
@@ -106,7 +108,11 @@ test "native bulk arrays preserve every scalar width and mixed physical layouts"
     I64(-0x123456789L),
     F32(1.25),
     F64(-1.5),
-    V128(b"\x01\x23\x45\x67\x89\xab\xcd\xef\xfe\xdc\xba\x98\x76\x54\x32\x10"),
+    V128(
+      @types.v128_from_bytes(
+        b"\x01\x23\x45\x67\x89\xab\xcd\xef\xfe\xdc\xba\x98\x76\x54\x32\x10",
+      ),
+    ),
   ]
   let zeros : Array[@types.Value] = [
     I32(0),
@@ -115,7 +121,7 @@ test "native bulk arrays preserve every scalar width and mixed physical layouts"
     I64(0L),
     F32(0.0),
     F64(0.0),
-    V128(Bytes::make(16, 0)),
+    V128(@types.v128_zero()),
   ]
   for kind, value in values {
     for count in [0, 1, 7, 65] {
@@ -169,7 +175,7 @@ test "native bulk copies preserve both overlap directions including wide vectors
         3 => I64(index.to_int64())
         4 => F32(Float::from_int(index))
         5 => F64(index.to_double())
-        6 => V128(Bytes::make(16, index.to_byte()))
+        6 => V128(@types.v128_from_bytes(Bytes::make(16, index.to_byte())))
         7 => StructRef(store.alloc_struct(8, [I32(index)]))
         _ => I32(index)
       }

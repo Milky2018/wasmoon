@@ -58,7 +58,7 @@ fn check_resource_copy(
 fn value_fits_kind(value : @types.Value, type_ : @types.ValueType) -> Bool {
   match (value, type_) {
     (I32(_), I32) | (I64(_), I64) | (F32(_), F32) | (F64(_), F64) => true
-    (V128(bytes), V128) => bytes.length() == 16
+    (V128(_), V128) => true
     (Null, type_) => type_.is_nullable()
     (FuncRef(_), FuncRef | RefFunc | RefFuncTyped(_) | RefNullFuncTyped(_)) =>
       true

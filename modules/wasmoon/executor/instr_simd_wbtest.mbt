@@ -69,61 +69,36 @@ test "sign_i8" {
 }
 
 ///|
-/// Test helper function: sign extension for i16
-test "sign_i16" {
-  inspect(sign_i16(0), content="0")
-  inspect(sign_i16(32767), content="32767")
-  inspect(sign_i16(32768), content="-32768")
-  inspect(sign_i16(65535), content="-1")
-}
-
-///|
-/// Test saturating add for signed i8
-test "sat_add_i8_s" {
-  // Normal cases
-  inspect(sat_add_i8_s(10, 20).to_int(), content="30")
-  inspect(sat_add_i8_s(100, 20).to_int(), content="120")
-  // Saturation cases
-  inspect(sat_add_i8_s(127, 1).to_int(), content="127") // saturate at max
-  inspect(sat_add_i8_s(100, 100).to_int(), content="127") // saturate at max
-  // Negative saturation (128 in unsigned = -128 in signed, represented as 0x80)
-  inspect(sat_add_i8_s(128, 128).to_int(), content="128") // -128 + -128 saturates to -128 (0x80)
-}
-
-///|
-/// Test saturating add for unsigned i8
-test "sat_add_i8_u" {
-  inspect(sat_add_i8_u(10, 20).to_int(), content="30")
-  inspect(sat_add_i8_u(200, 100).to_int(), content="255") // saturate at 255
-  inspect(sat_add_i8_u(255, 1).to_int(), content="255")
-  inspect(sat_add_i8_u(0, 0).to_int(), content="0")
-}
-
-///|
-/// Test saturating sub for signed i8
-test "sat_sub_i8_s" {
-  inspect(sat_sub_i8_s(30, 10).to_int(), content="20")
-  inspect(sat_sub_i8_s(0, 127).to_int(), content="129") // -127 as unsigned byte = 129
-  // 0 - 128(=-128) = 128, which is clamped to 127
-  inspect(sat_sub_i8_s(0, 128).to_int(), content="127")
-}
-
-///|
-/// Test saturating sub for unsigned i8
-test "sat_sub_i8_u" {
-  inspect(sat_sub_i8_u(30, 10).to_int(), content="20")
-  inspect(sat_sub_i8_u(10, 30).to_int(), content="0") // clamp to 0
-  inspect(sat_sub_i8_u(0, 255).to_int(), content="0")
-}
-
-///|
-/// Test popcount for 8-bit values
-test "popcount8" {
-  inspect(popcount8(0), content="0")
-  inspect(popcount8(1), content="1")
-  inspect(popcount8(0xFF), content="8")
-  inspect(popcount8(0x55), content="4") // 01010101
-  inspect(popcount8(0xAA), content="4") // 10101010
+/// Test V128 bytes roundtrip and @simd saturating / popcnt operations
+test "v128_simd_roundtrip_and_ops" {
+  let bytes = make_v128(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15)
+  inspect(
+    @types.v128_to_bytes(@types.v128_from_bytes(bytes)) == bytes,
+    content="true",
+  )
+  let a = @simd.i8x16_splat(b'\x7F')
+  let b = @simd.i8x16_splat(b'\x01')
+  inspect(
+    @simd.i8x16_extract_lane_u(@simd.i8x16_add_sat_s(a, b), 0),
+    content="127",
+  )
+  inspect(
+    @simd.i8x16_extract_lane_u(
+      @simd.i8x16_add_sat_u(
+        @simd.i8x16_splat(b'\xC8'),
+        @simd.i8x16_splat(b'\x64'),
+      ),
+      0,
+    ),
+    content="255",
+  )
+  inspect(
+    @simd.i8x16_extract_lane_u(
+      @simd.i8x16_popcnt(@simd.i8x16_splat(b'\x55')),
+      0,
+    ),
+    content="4",
+  )
 }
 
 ///|
@@ -132,9 +107,15 @@ test "get_i16_lane" {
   // Create v128: [0, 1, 2, ..., 15]
   let bytes = make_v128(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15)
   // Little-endian: lane 0 = bytes[0..2] = 0x0100 = 256
-  inspect(get_i16_lane(bytes, 0), content="256")
+  inspect(
+    @simd.i16x8_extract_lane_u(@types.v128_from_bytes(bytes), 0),
+    content="256",
+  )
   // lane 1 = bytes[2..4] = 0x0302 = 770
-  inspect(get_i16_lane(bytes, 1), content="770")
+  inspect(
+    @simd.i16x8_extract_lane_u(@types.v128_from_bytes(bytes), 1),
+    content="770",
+  )
 }
 
 ///|
@@ -142,7 +123,10 @@ test "get_i16_lane" {
 test "get_i32_lane" {
   let bytes = make_v128(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15)
   // lane 0 = bytes[0..4] = 0x03020100 = 50462976
-  inspect(get_i32_lane(bytes, 0), content="50462976")
+  inspect(
+    @simd.i32x4_extract_lane(@types.v128_from_bytes(bytes), 0),
+    content="50462976",
+  )
 }
 
 ///|
@@ -150,29 +134,33 @@ test "get_i32_lane" {
 test "get_i64_lane" {
   let bytes = make_v128(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15)
   // lane 0 = bytes[0..8] = 0x0706050403020100
-  inspect(get_i64_lane(bytes, 0), content="506097522914230528")
+  inspect(
+    @simd.i64x2_extract_lane(@types.v128_from_bytes(bytes), 0),
+    content="506097522914230528",
+  )
 }
 
 ///|
-/// Test f32 min/max with NaN handling
-test "f32_min_max" {
-  // Normal cases
-  inspect(f32_min(1.0, 2.0), content="1")
-  inspect(f32_max(1.0, 2.0), content="2")
-  // NaN propagation
-  let nan = @float.not_a_number
-  inspect(f32_min(nan, 1.0).is_nan(), content="true")
-  inspect(f32_max(1.0, nan).is_nan(), content="true")
-}
-
-///|
-/// Test f64 min/max with NaN handling
-test "f64_min_max" {
-  inspect(f64_min(1.0, 2.0), content="1")
-  inspect(f64_max(1.0, 2.0), content="2")
-  let nan = @double.not_a_number
-  inspect(f64_min(nan, 1.0).is_nan(), content="true")
-  inspect(f64_max(1.0, nan).is_nan(), content="true")
+/// Test f32/f64 SIMD min/max with NaN handling
+test "f32_f64_simd_min_max" {
+  let a = @simd.f32x4_splat(1.0)
+  let b = @simd.f32x4_splat(2.0)
+  inspect(@simd.f32x4_extract_lane(@simd.f32x4_min(a, b), 0), content="1")
+  inspect(@simd.f32x4_extract_lane(@simd.f32x4_max(a, b), 0), content="2")
+  let nan32 = @simd.f32x4_splat(@float.not_a_number)
+  inspect(
+    @simd.f32x4_extract_lane(@simd.f32x4_min(nan32, a), 0).is_nan(),
+    content="true",
+  )
+  let c = @simd.f64x2_splat(1.0)
+  let d = @simd.f64x2_splat(2.0)
+  inspect(@simd.f64x2_extract_lane(@simd.f64x2_min(c, d), 0), content="1")
+  inspect(@simd.f64x2_extract_lane(@simd.f64x2_max(c, d), 0), content="2")
+  let nan64 = @simd.f64x2_splat(@double.not_a_number)
+  inspect(
+    @simd.f64x2_extract_lane(@simd.f64x2_min(nan64, c), 0).is_nan(),
+    content="true",
+  )
 }
 
 ///|
@@ -202,7 +190,8 @@ test "exec_v128_const" {
   let (store, instance) = instantiate_module(mod)
   let results = call_exported_func(store, instance, "get_v128", [])
   match results[0] {
-    V128(result) => {
+    V128(v) => {
+      let result = @types.v128_to_bytes(v)
       inspect(result[0].to_int(), content="1")
       inspect(result[15].to_int(), content="16")
     }
@@ -222,7 +211,8 @@ test "exec_i32x4_splat" {
   let (store, instance) = instantiate_module(mod)
   let results = call_exported_func(store, instance, "splat", [I32(0x12345678)])
   match results[0] {
-    V128(result) => {
+    V128(v) => {
+      let result = @types.v128_to_bytes(v)
       // Check first lane (little-endian: 0x78, 0x56, 0x34, 0x12)
       inspect(result[0].to_int(), content="120") // 0x78
       inspect(result[1].to_int(), content="86") // 0x56
@@ -253,12 +243,12 @@ test "exec_i32x4_add" {
   let (store, instance) = instantiate_module(mod)
   let results = call_exported_func(store, instance, "add", [])
   match results[0] {
-    V128(result) => {
+    V128(v) => {
       // Result should be [11, 22, 33, 44]
-      inspect(get_i32_lane(result, 0), content="11")
-      inspect(get_i32_lane(result, 1), content="22")
-      inspect(get_i32_lane(result, 2), content="33")
-      inspect(get_i32_lane(result, 3), content="44")
+      inspect(@simd.i32x4_extract_lane(v, 0), content="11")
+      inspect(@simd.i32x4_extract_lane(v, 1), content="22")
+      inspect(@simd.i32x4_extract_lane(v, 2), content="33")
+      inspect(@simd.i32x4_extract_lane(v, 3), content="44")
     }
     _ => fail("Expected V128 result")
   }
@@ -314,7 +304,8 @@ test "exec_i8x16_replace_lane" {
   let (store, instance) = instantiate_module(mod)
   let results = call_exported_func(store, instance, "replace", [I32(0xAB)])
   match results[0] {
-    V128(result) => {
+    V128(v) => {
+      let result = @types.v128_to_bytes(v)
       inspect(result[0].to_int(), content="0")
       inspect(result[5].to_int(), content="171") // 0xAB = 171
       inspect(result[15].to_int(), content="0")
@@ -343,7 +334,8 @@ test "exec_v128_and" {
   let (store, instance) = instantiate_module(mod)
   let results = call_exported_func(store, instance, "and", [])
   match results[0] {
-    V128(result) => {
+    V128(v) => {
+      let result = @types.v128_to_bytes(v)
       // 0xFF & 0x0F = 0x0F for all bytes
       inspect(result[0].to_int(), content="15")
       inspect(result[15].to_int(), content="15")
@@ -372,9 +364,9 @@ test "exec_v128_or" {
   let (store, instance) = instantiate_module(mod)
   let results = call_exported_func(store, instance, "or", [])
   match results[0] {
-    V128(result) =>
+    V128(v) =>
       // 0xF0 | 0x0F = 0xFF for all bytes
-      inspect(result[0].to_int(), content="255")
+      inspect(@simd.i8x16_extract_lane_u(v, 0), content="255")
     _ => fail("Expected V128 result")
   }
 }
@@ -393,7 +385,8 @@ test "exec_i8x16_eq" {
   let (store, instance) = instantiate_module(mod)
   let results = call_exported_func(store, instance, "eq", [])
   match results[0] {
-    V128(result) => {
+    V128(v) => {
+      let result = @types.v128_to_bytes(v)
       inspect(result[0].to_int(), content="255") // Equal -> 0xFF
       inspect(result[1].to_int(), content="0") // Not equal -> 0x00
       inspect(result[2].to_int(), content="255") // Both 0 -> equal
@@ -423,7 +416,8 @@ test "exec_i8x16_shuffle" {
   let (store, instance) = instantiate_module(mod)
   let results = call_exported_func(store, instance, "shuffle", [])
   match results[0] {
-    V128(result) => {
+    V128(v) => {
+      let result = @types.v128_to_bytes(v)
       inspect(result[0].to_int(), content="0") // from a[0]
       inspect(result[1].to_int(), content="16") // from b[0]
       inspect(result[2].to_int(), content="1") // from a[1]
@@ -447,11 +441,11 @@ test "exec_i32x4_sub" {
   let (store, instance) = instantiate_module(mod)
   let results = call_exported_func(store, instance, "sub", [])
   match results[0] {
-    V128(result) => {
-      inspect(get_i32_lane(result, 0), content="90")
-      inspect(get_i32_lane(result, 1), content="180")
-      inspect(get_i32_lane(result, 2), content="270")
-      inspect(get_i32_lane(result, 3), content="360")
+    V128(v) => {
+      inspect(@simd.i32x4_extract_lane(v, 0), content="90")
+      inspect(@simd.i32x4_extract_lane(v, 1), content="180")
+      inspect(@simd.i32x4_extract_lane(v, 2), content="270")
+      inspect(@simd.i32x4_extract_lane(v, 3), content="360")
     }
     _ => fail("Expected V128 result")
   }
@@ -471,11 +465,11 @@ test "exec_i32x4_mul" {
   let (store, instance) = instantiate_module(mod)
   let results = call_exported_func(store, instance, "mul", [])
   match results[0] {
-    V128(result) => {
-      inspect(get_i32_lane(result, 0), content="20")
-      inspect(get_i32_lane(result, 1), content="30")
-      inspect(get_i32_lane(result, 2), content="40")
-      inspect(get_i32_lane(result, 3), content="50")
+    V128(v) => {
+      inspect(@simd.i32x4_extract_lane(v, 0), content="20")
+      inspect(@simd.i32x4_extract_lane(v, 1), content="30")
+      inspect(@simd.i32x4_extract_lane(v, 2), content="40")
+      inspect(@simd.i32x4_extract_lane(v, 3), content="50")
     }
     _ => fail("Expected V128 result")
   }

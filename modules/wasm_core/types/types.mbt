@@ -189,7 +189,7 @@ pub(all) enum Value {
   I64(Int64)
   F32(Float)
   F64(Double)
-  V128(Bytes) // SIMD 128-bit vector (16 bytes)
+  V128(V128) // SIMD 128-bit vector
   FuncRef(Int32) // function index
   ExternRef(Int32) // external reference
   ExnRef(Int32) // exception reference (index into exception store)

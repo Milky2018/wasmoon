@@ -36,11 +36,10 @@ pub fn value_to_slot(value : @types.Value) -> GcSlot {
     I64(n) => { lo: n, hi: 0L, }
     F32(f) => { lo: f.reinterpret_as_int().to_int64(), hi: 0L, }
     F64(d) => { lo: d.reinterpret_as_int64(), hi: 0L, }
-    V128(bytes) =>
-      {
-        lo: @types.bytes_to_int64_le(bytes, 0),
-        hi: @types.bytes_to_int64_le(bytes, 8),
-      }
+    V128(v) => {
+      let (lo, hi) = @types.v128_to_int64_pair(v)
+      { lo, hi, }
+    }
     // gc_ref is 1-based: StructRef(0) -> gc_ref=1 -> encoded=2
     StructRef(idx) => { lo: (idx + 1).to_int64() << 1, hi: 0L, }
     ArrayRef(idx) => { lo: (idx + 1).to_int64() << 1, hi: 0L, }
@@ -147,6 +146,6 @@ pub fn slot_to_value(slot : GcSlot, ty : @types.ValueType) -> @types.Value {
         StructRef(decode_heap_ref(raw))
       }
     NullRef | NullFuncRef | NullExnRef | NullExternRef | RefNone => Null
-    V128 => V128(@types.int64_pair_to_v128_le(slot.lo, slot.hi))
+    V128 => V128(@types.v128_from_int64_pair(slot.lo, slot.hi))
   }
 }

@@ -49,7 +49,7 @@ test "array metadata projections preserve exact width opaque layouts and retirem
   for identity, width in [1, 2, 4, 8, 16] {
     assert_true(heap.get_ptr().define_layout(identity, [width], true))
     let initial : @types.Value = if width == 16 {
-      V128(Bytes::make(16, 0))
+      V128(@types.v128_zero())
     } else {
       I64(42L)
     }

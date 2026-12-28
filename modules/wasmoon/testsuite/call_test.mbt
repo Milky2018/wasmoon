@@ -306,7 +306,7 @@ test "call: repeated mixed ABI transfers after a control-flow join" {
   for i in 0..<9 {
     arguments.push(F64(i.to_double() + 0.5))
   }
-  arguments.push(V128(@types.int64_pair_to_v128_le(2L, 3L)))
+  arguments.push(V128(@types.v128_from_int64_pair(2L, 3L)))
   for first in [17L, 0L] {
     arguments[0] = I64(first)
     inspect(

@@ -172,7 +172,7 @@ fn check_call_values(
   for index, value in values {
     let matches = match (value, expected[index]) {
       (I32(_), I32) | (I64(_), I64) | (F32(_), F32) | (F64(_), F64) => true
-      (V128(bytes), V128) => bytes.length() == 16
+      (V128(_), V128) => true
       (ExnRef(reference), ExnRef) =>
         try {
           store.get_exn(reference) |> ignore

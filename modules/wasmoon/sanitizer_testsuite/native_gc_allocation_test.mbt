@@ -243,7 +243,9 @@ test "typed native heap packs mixed fields and arrays without changing values or
   store.set_module_types(module_.types, rec_groups=module_.type_rec_groups)
   let heap = store.native_heap().unwrap()
   let leaf = store.alloc_struct(0, [I32(42)])
-  let vector : @types.Value = V128(Bytes::make(16, b'\xa5'))
+  let vector : @types.Value = V128(
+    @types.v128_from_bytes(Bytes::make(16, b'\xa5')),
+  )
   let mixed = store.alloc_struct(1, [
     I32(255),
     I32(65534),

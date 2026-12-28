@@ -84,6 +84,16 @@ pub fn to_hex_byte(Int32) -> String
 
 pub fn to_hex_u16(Int32) -> String
 
+pub fn v128_from_bytes(Bytes) -> V128
+
+pub fn v128_from_int64_pair(Int64, Int64) -> V128
+
+pub fn v128_to_bytes(V128) -> Bytes
+
+pub fn v128_to_int64_pair(V128) -> (Int64, Int64)
+
+pub fn v128_zero() -> V128
+
 pub fn validate_instruction_sources(ArrayView[Instruction], ArrayView[InstructionSource]) -> Bool
 
 pub fn value_type_subtype_without_context(ValueType, ValueType) -> Bool
@@ -1004,7 +1014,7 @@ pub(all) enum Value {
   I64(Int64)
   F32(Float)
   F64(Double)
-  V128(Bytes)
+  V128(V128)
   FuncRef(Int32)
   ExternRef(Int32)
   ExnRef(Int32)

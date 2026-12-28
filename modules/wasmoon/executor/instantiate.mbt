@@ -105,7 +105,7 @@ pub fn eval_const_expr(
       I64Const(n) => stack.push(I64(n))
       F32Const(f) => stack.push(F32(f))
       F64Const(d) => stack.push(F64(d))
-      V128Const(bytes) => stack.push(V128(bytes))
+      V128Const(bytes) => stack.push(V128(@types.v128_from_bytes(bytes)))
       RefNull(_) => stack.push(Null)
       RefFunc(idx) => {
         let store_addr = if idx < func_addrs.length() {

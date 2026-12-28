@@ -109,7 +109,7 @@ fn StoreReferences::decode_native_exception(
           }
         AnyRef | RefAny | NullRef | RefEq | RefNullEq =>
           self.decode_exception_gc_word(raw)
-        V128 => V128(@types.int64_pair_to_v128_le(raw, words[slot + 1]))
+        V128 => V128(@types.v128_from_int64_pair(raw, words[slot + 1]))
         _ => @native_bridge.i64_to_value(raw, ty)
       }
       values.push(value)
@@ -215,9 +215,10 @@ fn StoreReferences::encode_exception_snapshot(
         let inner = self.unwrap_extern(value)
         words.push(@native_bridge.value_to_i64(inner))
       }
-      V128(bytes) => {
-        words.push(@types.bytes_to_int64_le(bytes, 0))
-        words.push(@types.bytes_to_int64_le(bytes, 8))
+      V128(v) => {
+        let (lo, hi) = @types.v128_to_int64_pair(v)
+        words.push(lo)
+        words.push(hi)
       }
       _ => words.push(@native_bridge.value_to_i64(value))
     }

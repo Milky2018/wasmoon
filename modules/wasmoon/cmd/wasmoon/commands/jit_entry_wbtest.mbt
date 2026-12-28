@@ -58,7 +58,7 @@ async test "CLI entry preserves Store function identities and abstract array res
     fail("abstract array result lost its object kind")
   }
   assert_eq(store.array_get(reference, 1), I32(7))
-  assert_eq(results[2], V128(@types.int64_pair_to_v128_le(1L, 2L)))
+  assert_eq(results[2], V128(@types.v128_from_int64_pair(1L, 2L)))
 }
 
 ///|
