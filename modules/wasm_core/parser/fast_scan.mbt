@@ -116,39 +116,11 @@ fn Parser::read_fast_leaf(
     0x42 => Const64(0x42, self.read_i64())
     0x43 => Const64(0x43, self.read_f32().reinterpret_as_int().to_int64())
     0x44 => Const64(0x44, self.read_f64().reinterpret_as_int64())
-    0xD0 => {
-      let heap_type = self.read_heap_type()
-      let nullable_ref_ty = if heap_type < 0 {
-        match heap_type {
-          -16 => @types.ValueType::FuncRef
-          -17 => ExternRef
-          -18 => AnyRef
-          -19 => RefNullEq
-          -20 => RefNullI31
-          -21 => StructRef
-          -22 => ArrayRef
-          -23 => ExnRef
-          -15 => NullRef
-          -14 => NullExternRef
-          -13 => NullFuncRef
-          -12 => NullExnRef
-          -24 => ContRef
-          -11 => NullContRef
-          _ => raise ParseError("invalid heap type")
-        }
-      } else {
-        if heap_type >= self.types.length() {
-          raise ParseError("invalid heap type")
-        }
-        match self.types[heap_type].composite {
-          Func(_) => RefNullFuncTyped(heap_type)
-          Struct(_) => RefNullStruct(heap_type)
-          Array(_) => RefNullArray(heap_type)
-          Cont(_) => RefNullContTyped(heap_type)
-        }
-      }
-      RefOp(0xD0, nullable_ref_ty)
-    }
+    0xD0 =>
+      RefOp(
+        0xD0,
+        self.resolve_heap_type_as_ref_value_type(self.read_heap_type(), true),
+      )
     0xFB => {
       let subop = self.read_u32()
       match subop {
@@ -275,25 +247,80 @@ fn Parser::read_scanned_fast_step(
 }
 
 ///|
-fn Parser::scan_expr_fast(
+fn Parser::drain_remaining_expr_fast(
   self : Parser,
   if_mask : Array[Bool],
-  on_control : (ScannedFastControlOp) -> Unit raise Error,
-  on_leaf : (ScannedFastLeaf) -> Unit raise Error,
-) -> Unit raise Error {
-  if_mask.clear()
+  body_end : Int32,
+) -> Unit raise ParserError {
   for ;; {
-    match self.read_scanned_fast_step(if_mask) {
-      Control(op) => on_control(op)
-      Leaf(leaf) => on_leaf(leaf)
-      EndExpr => break
+    if self.read_scanned_fast_step(if_mask) is EndExpr {
+      break
     }
+  }
+  if self.pos != body_end {
+    raise SectionSizeMismatch
+  }
+}
+
+///|
+fn Parser::drain_one_function_body_fast(
+  self : Parser,
+  body_start : Int32,
+  body_len : Int32,
+  locals : Array[@types.ValueType],
+  if_mask : Array[Bool],
+) -> Unit raise ParserError {
+  let body_end = body_start + body_len
+  self.pos = body_start
+  locals.clear()
+  self.read_function_locals(locals)
+  if_mask.clear()
+  self.drain_remaining_expr_fast(if_mask, body_end)
+}
+
+///|
+/// Verify syntactic well-formedness and `ParseLimits` of all Section-10
+/// function bodies without allocating ASTs. Used on cold declaration-validation
+/// error paths so binary `ParserError`s always take precedence over
+/// `ValidationError`s.
+pub fn ModuleSkeleton::validate_function_bodies_syntax(
+  self : ModuleSkeleton,
+) -> Unit raise ParserError {
+  let count = self.code_ranges.length() / 2
+  if count == 0 {
+    return
+  }
+  let parser : Parser = {
+    data: self.bytes,
+    pos: 0,
+    instruction_sources: None,
+    has_data_count: self.has_data_count,
+    types: self.types_snapshot,
+    remaining_work: self.remaining_work.val,
+    max_depth: self.max_depth,
+    admit_work: self.admit_work,
+  }
+  defer {
+    self.remaining_work.val = parser.remaining_work
+  }
+  let locals : Array[@types.ValueType] = []
+  let if_mask : Array[Bool] = []
+  for i in 0..<count {
+    parser.drain_one_function_body_fast(
+      self.code_ranges[2 * i],
+      self.code_ranges[2 * i + 1],
+      locals,
+      if_mask,
+    )
   }
 }
 
 ///|
 /// Stream all Section-10 function bodies using `#valtype` unboxed leaf
 /// instructions (`ScannedFastLeaf`), enforcing `ParseLimits` and `admit_work`.
+/// If `on_body` raises a non-`ParserError`, any remaining bytes in Section 10
+/// are still checked for syntactic well-formedness so `ParserError`s take
+/// precedence over semantic validation failures.
 pub fn ModuleSkeleton::scan_all_function_bodies_fast(
   self : ModuleSkeleton,
   on_body : (
@@ -331,12 +358,40 @@ pub fn ModuleSkeleton::scan_all_function_bodies_fast(
     parser.pos = body_start
     locals.clear()
     parser.read_function_locals(locals)
+    if_mask.clear()
+    let mut expr_finished = false
     on_body(i, locals[:], fn(on_control, on_leaf) raise Error {
-      parser.scan_expr_fast(if_mask, on_control, on_leaf)
+      if_mask.clear()
+      for ;; {
+        match parser.read_scanned_fast_step(if_mask) {
+          Control(op) => on_control(op)
+          Leaf(leaf) => on_leaf(leaf)
+          EndExpr => {
+            expr_finished = true
+            break
+          }
+        }
+      }
       if parser.pos != body_end {
         raise SectionSizeMismatch
       }
-    })
+    }) catch {
+      ParserError::_ as parse_err => raise parse_err
+      err => {
+        if !expr_finished {
+          parser.drain_remaining_expr_fast(if_mask, body_end)
+        }
+        for j in (i + 1)..<count {
+          parser.drain_one_function_body_fast(
+            self.code_ranges[2 * j],
+            self.code_ranges[2 * j + 1],
+            locals,
+            if_mask,
+          )
+        }
+        raise err
+      }
+    }
   }
 }
 

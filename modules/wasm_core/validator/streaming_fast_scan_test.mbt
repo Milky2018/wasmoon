@@ -105,9 +105,10 @@ test "streaming local_init undo rewinds block-scoped non-nullable local initiali
     @validator.ValidatedModule::from_skeleton(skel1, with_context=true)
   catch {
     Validate(WithContext(ctx)) => {
-      assert_true(ctx.format().contains("uninitialized local"))
-      assert_true(ctx.format().contains("func[0]"))
-      assert_true(ctx.format().contains("LocalGet(1)"))
+      let formatted = ctx.format()
+      inspect(formatted.contains("uninitialized local"), content="true")
+      inspect(formatted.contains("func[0]"), content="true")
+      inspect(formatted.contains("LocalGet(1)"), content="true")
     }
     Parse(err) => fail("unexpected parse error: \{err}")
     Validate(err) => fail("unexpected validate error: \{err}")
@@ -142,7 +143,7 @@ test "streaming local_init undo rewinds block-scoped non-nullable local initiali
     @validator.ValidatedModule::from_skeleton(skel2, with_context=true)
   catch {
     Validate(WithContext(ctx)) => {
-      assert_true(ctx.format().contains("LocalGet(1)"))
+      inspect(ctx.format().contains("LocalGet(1)"), content="true")
       assert_eq(ctx.format(), ast2_err)
     }
     Parse(err) => fail("unexpected parse error: \{err}")
@@ -180,7 +181,7 @@ test "streaming fast scan preserves contextual error messages and disabled featu
     Parse(err) => err.to_string()
     Validate(err) => err.to_string()
   }
-  assert_true(!ast_msg.is_empty())
+  inspect(!ast_msg.is_empty(), content="true")
   assert_eq(stream_msg, ast_msg)
 
   let sign_ext_wat =
@@ -213,6 +214,46 @@ test "streaming fast scan preserves contextual error messages and disabled featu
     Validate(err) => err.to_string()
     Parse(err) => err.to_string()
   }
-  assert_true(stream_feat.contains("I32Extend8S"))
+  inspect(stream_feat.contains("I32Extend8S"), content="true")
   assert_eq(stream_feat, ast_feat)
+}
+
+///|
+test "from_skeleton reports Section-10 Parse errors ahead of declaration and earlier-body Validate errors" {
+  // 1. Out-of-bounds function type index in Section 3 (type 99) + malformed opcode 0xFF in Section 10.
+  let bad_decl_and_malformed_body = Bytes::from_array([
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, // magic + v1
+     0x01, 0x04, 0x01, 0x60, 0x00, 0x00, // type 0: () -> ()
+     0x03, 0x02, 0x01, 0x63, // func 0 -> invalid type index 99
+     0x0a, 0x05, 0x01, 0x03, 0x00, 0xff, 0x0b, // code 0: invalid opcode 0xFF; end
+  ])
+  let skel_decl = @parser.parse_module_skeleton(bad_decl_and_malformed_body)
+  let decl_outcome = try {
+    ignore(@validator.ValidatedModule::from_skeleton(skel_decl))
+    "ok"
+  } catch {
+    Parse(_) => "parse"
+    Validate(_) => "validate"
+  }
+  inspect(decl_outcome, content="parse")
+
+  // 2. Function 0 fails type validation early (`i32.add` on empty stack) while
+  //    function 1 contains malformed bytecode (`0xFF`).
+  let bad_func0_and_malformed_func1 = Bytes::from_array([
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, // magic + v1
+     0x01, 0x04, 0x01, 0x60, 0x00, 0x00, // type 0: () -> ()
+     0x03, 0x03, 0x02, 0x00, 0x00, // 2 functions -> type 0
+     0x0a, 0x09, 0x02, // code section: 2 bodies
+     0x03, 0x00, 0x6a, 0x0b, // body 0: i32.add (stack underflow); end
+     0x03, 0x00, 0xff, 0x0b, // body 1: invalid opcode 0xFF; end
+  ])
+  let skel_bodies = @parser.parse_module_skeleton(bad_func0_and_malformed_func1)
+  let body_outcome = try {
+    ignore(@validator.ValidatedModule::from_skeleton(skel_bodies))
+    "ok"
+  } catch {
+    Parse(_) => "parse"
+    Validate(_) => "validate"
+  }
+  inspect(body_outcome, content="parse")
 }

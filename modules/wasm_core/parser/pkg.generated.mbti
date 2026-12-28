@@ -35,6 +35,7 @@ pub fn ModuleSkeleton::measure_function_name_units(Self) -> Int64 raise ParserEr
 pub fn ModuleSkeleton::scan_all_function_bodies(Self, (Int32, ArrayView[@types.ValueType], ((ScannedControlOp) -> Unit raise, (@types.Instruction) -> Unit raise) -> Unit raise) -> Unit raise) -> Unit raise
 pub fn ModuleSkeleton::scan_all_function_bodies_fast(Self, (Int32, ArrayView[@types.ValueType], ((ScannedFastControlOp) -> Unit raise, (ScannedFastLeaf) -> Unit raise) -> Unit raise) -> Unit raise) -> Unit raise
 pub fn ModuleSkeleton::scan_prevalidated_function_bodies(Self, (Int32, ((ScannedControlOp) -> Bool, (@types.Instruction) -> Bool) -> Bool) -> Bool) -> Bool
+pub fn ModuleSkeleton::validate_function_bodies_syntax(Self) -> Unit raise ParserError
 
 #derive(@debug.Debug)
 pub(all) struct ParseLimits {

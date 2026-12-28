@@ -23,6 +23,49 @@ fn OperandStack::reset(self : OperandStack) -> Unit {
 }
 
 ///|
+#inline
+fn OperandStack::frame_state(self : OperandStack) -> (Int32, Bool) {
+  (self.base, self.polymorphic)
+}
+
+///|
+#inline
+fn OperandStack::enter_frame(self : OperandStack) -> Int32 {
+  let inner_base = self.stack.length()
+  self.base = inner_base
+  self.polymorphic = false
+  inner_base
+}
+
+///|
+#inline
+fn OperandStack::reset_frame(self : OperandStack, inner_base : Int32) -> Unit {
+  self.stack.truncate(inner_base)
+  self.base = inner_base
+  self.polymorphic = false
+}
+
+///|
+#inline
+fn OperandStack::truncate_frame(
+  self : OperandStack,
+  inner_base : Int32,
+) -> Unit {
+  self.stack.truncate(inner_base)
+}
+
+///|
+#inline
+fn OperandStack::exit_frame(
+  self : OperandStack,
+  outer_base : Int32,
+  outer_polymorphic : Bool,
+) -> Unit {
+  self.base = outer_base
+  self.polymorphic = outer_polymorphic
+}
+
+///|
 fn OperandStack::push(self : OperandStack, ty : @types.ValueType) -> Unit {
   self.stack.push(ty)
 }

@@ -1839,8 +1839,8 @@ async test "warm .cwasm.tiered persisted ModuleCacheSummary skips Section-10 sca
     LoadFailed(msg) => msg
     ReportPathIsPreload => "preload"
   }
-  assert_true(rejected.contains("sign-extension"))
-  assert_true(rejected.contains("I32Extend8S"))
+  inspect(rejected.contains("sign-extension"), content="true")
+  inspect(rejected.contains("I32Extend8S"), content="true")
 
   // 4. Incremental promotion of `hot2` / `$leaf2` on a warm `.cwasm.tiered` run succeeds and preserves
   //    `ModuleCacheSummary` when rewriting `.cwasm.tiered`.

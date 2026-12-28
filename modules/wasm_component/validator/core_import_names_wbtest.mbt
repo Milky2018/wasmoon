@@ -72,3 +72,62 @@ test "embedded core module validation drops Section-10 AST bodies while retainin
   inspect(header.exports.length(), content="1")
   inspect(header.codes.length(), content="0")
 }
+
+///|
+test "embedded core module preserves parse-before-validate and duplicate-import error precedence" {
+  fn wrap_core_in_component(core_bytes : Bytes) -> @component.Component raise {
+    let buf : Array[Byte] = [
+      0x00, 0x61, 0x73, 0x6d, 0x0d, 0x00, 0x01, 0x00, 0x01,
+    ]
+    let mut size = core_bytes.length()
+    while size >= 128 {
+      buf.push(((size & 127) | 128).to_byte())
+      size = size >> 7
+    }
+    buf.push(size.to_byte())
+    for i in 0..<core_bytes.length() {
+      buf.push(core_bytes[i])
+    }
+    @component.parse_component(Bytes::from_array(buf))
+  }
+
+  // 1. Duplicate import ("m":"f" twice) + malformed Section-10 opcode (0xFF)
+  //    must surface `CoreModuleParseError`, matching `parse_module` precedence.
+  let dup_import_and_malformed_code = Bytes::from_array([
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, // magic + v1
+     0x01, 0x04, 0x01, 0x60, 0x00, 0x00, // type 0: () -> ()
+     0x02, 0x0d, 0x02, // import section: 2 imports
+     0x01, 0x6d, 0x01, 0x66, 0x00, 0x00, // (import "m" "f" (func (type 0)))
+     0x01, 0x6d, 0x01, 0x66, 0x00, 0x00, // duplicate (import "m" "f" (func (type 0)))
+     0x03, 0x02, 0x01, 0x00, // 1 defined func -> type 0
+     0x0a, 0x05, 0x01, 0x03, 0x00, 0xff, 0x0b, // malformed body: 0xFF; end
+  ])
+  let outcome1 = try {
+    validate_component(wrap_core_in_component(dup_import_and_malformed_code))
+    "ok"
+  } catch {
+    CoreModuleParseError(_) => "parse_error"
+    CoreModuleError(msg) => "validate_error:\{msg}"
+    other => "other:\{other}"
+  }
+  inspect(outcome1, content="parse_error")
+
+  // 2. Duplicate import + invalid local function type index (99) with a
+  //    well-formed Section-10 body must report duplicate import first.
+  let dup_import_and_bad_decl = Bytes::from_array([
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, // magic + v1
+     0x01, 0x04, 0x01, 0x60, 0x00, 0x00, // type 0: () -> ()
+     0x02, 0x0d, 0x02, // import section: 2 duplicate imports
+     0x01, 0x6d, 0x01, 0x66, 0x00, 0x00, 0x01, 0x6d, 0x01, 0x66, 0x00, 0x00, 0x03,
+    0x02, 0x01, 0x63, // func 0 -> invalid type 99
+     0x0a, 0x04, 0x01, 0x02, 0x00, 0x0b, // valid empty body
+  ])
+  let outcome2 = try {
+    validate_component(wrap_core_in_component(dup_import_and_bad_decl))
+    "ok"
+  } catch {
+    CoreModuleError(msg) => msg
+    other => "other:\{other}"
+  }
+  inspect(outcome2, content="duplicate import name `m:f`")
+}

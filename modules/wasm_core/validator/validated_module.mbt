@@ -516,7 +516,12 @@ pub fn ValidatedModule::from_skeleton(
 ) -> ValidatedModule raise SkeletonValidationError {
   let module_ = { ..skeleton.declarations(), codes: [], func_names: Map([]), }
   let validation_ctx = validate_declarations_and_context(module_, features) catch {
-    err => raise Validate(decorate_validation_error(err, with_context))
+    err => {
+      skeleton.validate_function_bodies_syntax() catch {
+        parse_err => raise Parse(parse_err)
+      }
+      raise Validate(decorate_validation_error(err, with_context))
+    }
   }
   let count = module_.funcs.length()
   let num_imports = @types.count_func_imports(module_.imports)

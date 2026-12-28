@@ -191,6 +191,23 @@ async fn load_run_module_input(
         Some(dir) => Some(dir)
         None => run_jit_cache_location().map(location => location.directory)
       }
+      fn verify_cached_continuation_gc_storage(
+        validated : @validator.ValidatedModule,
+      ) -> Unit raise LoadRunInputError {
+        if features.stack_switching &&
+          features.gc &&
+          validated.uses_continuation_gc_storage() {
+          let full_mod = validated.try_snapshot() catch {
+            err =>
+              raise ValidateFailed(
+                "\{ValidateModuleError(@options.validation_message(err))}",
+              )
+          }
+          @executor.validate_continuation_gc_storage(full_mod) catch {
+            e => raise ValidateFailed(e.to_string())
+          }
+        }
+      }
       if engine is (Eager | Tiered) &&
         explore_output is None &&
         wants_complete_image &&
@@ -246,19 +263,7 @@ async fn load_run_module_input(
         }
         cache_probed = true
         if cached is Some(hit) {
-          if features.stack_switching &&
-            features.gc &&
-            hit.validated.uses_continuation_gc_storage() {
-            let full_mod = hit.validated.try_snapshot() catch {
-              err =>
-                raise ValidateFailed(
-                  "\{ValidateModuleError(@options.validation_message(err))}",
-                )
-            }
-            @executor.validate_continuation_gc_storage(full_mod) catch {
-              e => raise ValidateFailed(e.to_string())
-            }
-          }
+          verify_cached_continuation_gc_storage(hit.validated)
           if !preload {
             @logger.debug(
               "Module loaded: \{decl_mod.funcs.length()} functions, \{decl_mod.imports.length()} imports (skeleton cache hit)",
@@ -304,19 +309,7 @@ async fn load_run_module_input(
             _ => None
           }
           if tiered_hit is Some(hit) {
-            if features.stack_switching &&
-              features.gc &&
-              hit.validated.uses_continuation_gc_storage() {
-              let full_mod = hit.validated.try_snapshot() catch {
-                err =>
-                  raise ValidateFailed(
-                    "\{ValidateModuleError(@options.validation_message(err))}",
-                  )
-              }
-              @executor.validate_continuation_gc_storage(full_mod) catch {
-                e => raise ValidateFailed(e.to_string())
-              }
-            }
+            verify_cached_continuation_gc_storage(hit.validated)
             if !preload {
               record_run_phase(run_metrics, "jit_plan_and_cache_lookup")
               @logger.debug(
