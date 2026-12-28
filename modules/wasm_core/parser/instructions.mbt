@@ -17,6 +17,7 @@ fn Parser::read_resume_handlers(
 
 ///|
 /// Zero-AST control-flow event emitted during streaming Section-10 body scans.
+#valtype
 pub(all) enum ScannedControlOp {
   Block(@types.BlockType)
   Loop(@types.BlockType)
@@ -27,6 +28,7 @@ pub(all) enum ScannedControlOp {
 }
 
 ///|
+#valtype
 priv enum ScannedStep {
   Control(ScannedControlOp)
   Leaf(@types.Instruction)
@@ -115,6 +117,7 @@ fn Parser::scan_expr_until(
 }
 
 ///|
+#valtype
 priv enum ExpressionFrame {
   Block(@types.BlockType, Array[@types.Instruction])
   Loop(@types.BlockType, Array[@types.Instruction])
@@ -169,14 +172,23 @@ fn Parser::read_expr(
         instructions = []
       }
       0x05 => {
-        guard frames.pop() is Some(IfThen(bt, parent)) else {
+        let frame_count = frames.length()
+        guard frame_count > 0 else { raise UnknownOpcode(0x05) }
+        let last_frame = frames[frame_count - 1]
+        frames.truncate(frame_count - 1)
+        guard last_frame is IfThen(bt, parent) else {
           raise UnknownOpcode(0x05)
         }
         frames.push(IfElse(bt, instructions, parent))
         instructions = []
       }
       0x0b => {
-        guard frames.pop() is Some(frame) else { break }
+        let frame_count = frames.length()
+        if frame_count == 0 {
+          break
+        }
+        let frame = frames[frame_count - 1]
+        frames.truncate(frame_count - 1)
         if self.instruction_sources is Some(sources) {
           let index = source_frames.pop().unwrap()
           sources[index] = {

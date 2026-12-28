@@ -6,6 +6,7 @@
 
 ///|
 /// WebAssembly value types
+#valtype
 #derive(Eq, Debug, Hash)
 pub(all) enum ValueType {
   I32
@@ -104,6 +105,7 @@ pub(all) enum PackedType {
 
 ///|
 /// Storage type for struct/array fields
+#valtype
 #derive(Eq, Debug)
 pub(all) enum StorageType {
   Val(ValueType) // unpacked value type
@@ -112,6 +114,7 @@ pub(all) enum StorageType {
 
 ///|
 /// Field type with mutability
+#valtype
 #derive(Eq, Debug)
 pub(all) struct FieldType {
   storage_type : StorageType
@@ -831,6 +834,7 @@ pub extend BlockType with Hash::{hash, hash_combine}
 
 ///|
 /// Catch handler for try_table instruction
+#valtype
 #derive(Eq, Debug, Hash)
 pub(all) enum CatchHandler {
   Catch(Int32, Int32) // (tag_idx, label_idx) - catch specific tag
@@ -843,6 +847,7 @@ pub(all) enum CatchHandler {
 pub extend CatchHandler with Hash::{hash, hash_combine}
 
 ///|
+#valtype
 #derive(Eq, Debug, Hash)
 pub(all) enum ResumeHandler {
   OnLabel(Int32, Int32) // tag index and branch label
@@ -958,6 +963,7 @@ pub(all) struct Table {
 
 ///|
 /// Global type
+#valtype
 #derive(Eq, Debug)
 pub(all) struct GlobalType {
   value_type : ValueType
@@ -967,6 +973,7 @@ pub(all) struct GlobalType {
 ///|
 /// Tag type (for exception handling)
 /// Tags define the signature of exceptions - they can only have parameters, not results
+#valtype
 #derive(Eq, Debug)
 pub(all) struct TagType {
   type_idx : Int32 // Index into the types array (must be a function type with no results)
@@ -994,6 +1001,7 @@ pub(all) struct Import {
 
 ///|
 /// Export descriptor
+#valtype
 #derive(Eq, Debug)
 pub(all) enum ExportDesc {
   Func(Int32) // function index

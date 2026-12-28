@@ -18,6 +18,12 @@ fn validate_const_expr(
 
   // Use stack-based type checking for extended constant expressions
   let type_stack : Array[@types.ValueType] = []
+  fn pop_top() -> @types.ValueType {
+    let last = type_stack.length() - 1
+    let value = type_stack[last]
+    type_stack.truncate(last)
+    value
+  }
   fn pop_expected(
     expected : @types.ValueType,
     op : String,
@@ -25,7 +31,7 @@ fn validate_const_expr(
     if type_stack.length() < 1 {
       raise StackUnderflow("\{op} in constant expression")
     }
-    let actual = type_stack.pop().unwrap()
+    let actual = pop_top()
     if !is_const_expr_type_compatible(actual, expected, subtyping_ctx~) {
       raise TypeMismatch("\{op}: expected \{expected}, got \{actual}")
     }
@@ -132,8 +138,8 @@ fn validate_const_expr(
         if type_stack.length() < 2 {
           raise StackUnderflow("i32 arithmetic in constant expression")
         }
-        let b = type_stack.pop().unwrap()
-        let a = type_stack.pop().unwrap()
+        let b = pop_top()
+        let a = pop_top()
         if a != I32 || b != I32 {
           raise TypeMismatch("i32 arithmetic requires i32 operands")
         }
@@ -144,8 +150,8 @@ fn validate_const_expr(
         if type_stack.length() < 2 {
           raise StackUnderflow("i64 arithmetic in constant expression")
         }
-        let b = type_stack.pop().unwrap()
-        let a = type_stack.pop().unwrap()
+        let b = pop_top()
+        let a = pop_top()
         if a != I64 || b != I64 {
           raise TypeMismatch("i64 arithmetic requires i64 operands")
         }

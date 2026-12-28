@@ -20,18 +20,27 @@ fn OperandStack::push(self : OperandStack, ty : @types.ValueType) -> Unit {
 }
 
 ///|
+#valtype
+priv enum PoppedValueType {
+  Known(@types.ValueType)
+  Unknown
+}
+
+///|
 fn OperandStack::pop(
   self : OperandStack,
   expected : @types.ValueType,
 ) -> Unit raise ValidationError {
-  match self.stack.pop() {
-    Some(actual) =>
-      if !is_type_subtype(actual, expected) &&
-        !self.subtyping_ctx.value_type_subtype(actual, expected) {
-        raise TypeMismatch("Expected \{expected}, got \{actual}")
-      }
-    None if self.polymorphic => ()
-    None => raise StackUnderflow("Expected \{expected}, but stack is empty")
+  let len = self.stack.length()
+  if len > 0 {
+    let actual = self.stack[len - 1]
+    self.stack.truncate(len - 1)
+    if !is_type_subtype(actual, expected) &&
+      !self.subtyping_ctx.value_type_subtype(actual, expected) {
+      raise TypeMismatch("Expected \{expected}, got \{actual}")
+    }
+  } else if !self.polymorphic {
+    raise StackUnderflow("Expected \{expected}, but stack is empty")
   }
 }
 
@@ -100,20 +109,28 @@ fn is_subtype_of_eqref(value_type : @types.ValueType) -> Bool {
 fn OperandStack::pop_any(
   self : OperandStack,
 ) -> @types.ValueType raise ValidationError {
-  self.pop_any_or_unknown().unwrap_or(I32)
+  match self.pop_any_or_unknown() {
+    Known(actual) => actual
+    Unknown => I32
+  }
 }
 
 ///|
-/// Pop any value type from stack, or return `None` for synthesized values
+/// Pop any value type from stack, or return `Unknown` for synthesized values
 /// in polymorphic-unreachable context.
 fn OperandStack::pop_any_or_unknown(
   self : OperandStack,
-) -> @types.ValueType? raise ValidationError {
-  let actual = self.stack.pop()
-  if actual is None && !self.polymorphic {
+) -> PoppedValueType raise ValidationError {
+  let len = self.stack.length()
+  if len > 0 {
+    let actual = self.stack[len - 1]
+    self.stack.truncate(len - 1)
+    Known(actual)
+  } else if self.polymorphic {
+    Unknown
+  } else {
     raise StackUnderflow("Expected value, but stack is empty")
   }
-  actual
 }
 
 ///|
