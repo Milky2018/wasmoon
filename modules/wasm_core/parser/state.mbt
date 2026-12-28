@@ -79,15 +79,24 @@ fn Parser::peek_byte(self : Parser) -> Int32 raise ParserError {
 
 ///|
 #inline
-fn Parser::charge_byte(self : Parser) -> Unit raise ParserError {
+fn Parser::try_charge_byte(self : Parser) -> Bool {
   if self.admit_work is None {
     let next = self.remaining_work - 1L
     if next < 0L {
-      raise WorkLimitExceeded
+      return false
     }
     self.remaining_work = next
+    true
   } else {
-    self.charge(1L)
+    let next = self.remaining_work - 1L
+    if next < 0L {
+      return false
+    }
+    if self.admit_work is Some(admit) && !admit(1L) {
+      return false
+    }
+    self.remaining_work = next
+    true
   }
 }
 
@@ -100,7 +109,9 @@ fn Parser::read_byte(self : Parser) -> Int32 raise ParserError {
     raise UnexpectedEndOfInput
   }
   let byte = self.data[pos].to_int()
-  self.charge_byte()
+  if !self.try_charge_byte() {
+    raise WorkLimitExceeded
+  }
   self.pos = pos + 1
   byte
 }

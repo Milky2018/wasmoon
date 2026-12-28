@@ -5,7 +5,9 @@ fn Parser::read_leb128_u32(self : Parser) -> Int32 raise ParserError {
   if pos < self.data.length() {
     let b0 = self.data[pos].to_int()
     if (b0 & 0x80) == 0 {
-      self.charge_byte()
+      if !self.try_charge_byte() {
+        raise WorkLimitExceeded
+      }
       self.pos = pos + 1
       return b0
     }
@@ -20,7 +22,9 @@ fn Parser::read_leb128_i32(self : Parser) -> Int32 raise ParserError {
   if pos < self.data.length() {
     let b0 = self.data[pos].to_int()
     if (b0 & 0x80) == 0 {
-      self.charge_byte()
+      if !self.try_charge_byte() {
+        raise WorkLimitExceeded
+      }
       self.pos = pos + 1
       return if (b0 & 0x40) != 0 { b0 | -128 } else { b0 }
     }
@@ -35,7 +39,9 @@ fn Parser::read_leb128_i64(self : Parser) -> Int64 raise ParserError {
   if pos < self.data.length() {
     let b0 = self.data[pos].to_int()
     if (b0 & 0x80) == 0 {
-      self.charge_byte()
+      if !self.try_charge_byte() {
+        raise WorkLimitExceeded
+      }
       self.pos = pos + 1
       return (if (b0 & 0x40) != 0 { b0 | -128 } else { b0 }).to_int64()
     }
@@ -50,7 +56,9 @@ fn Parser::read_leb128_u64(self : Parser) -> Int64 raise ParserError {
   if pos < self.data.length() {
     let b0 = self.data[pos].to_int()
     if (b0 & 0x80) == 0 {
-      self.charge_byte()
+      if !self.try_charge_byte() {
+        raise WorkLimitExceeded
+      }
       self.pos = pos + 1
       return b0.to_int64()
     }

@@ -28,12 +28,13 @@ pub fn ModuleSkeleton::decode_all_bodies_with_sources(Self, limits? : ParseLimit
 pub fn ModuleSkeleton::decode_all_function_names(Self) -> Map[Int32, String] raise ParserError
 pub fn ModuleSkeleton::decode_function_body(Self, Int32) -> @types.FunctionCode raise ParserError
 pub fn ModuleSkeleton::decode_function_body_with_sources(Self, Int32, capture_sources? : Bool, charge_work? : Bool) -> (@types.FunctionCode, Array[@types.InstructionSource]) raise ParserError
+pub fn ModuleSkeleton::format_instruction_at(Self, Int32) -> String
 pub fn ModuleSkeleton::function_body_byte_length(Self, Int32) -> Int32
 pub fn ModuleSkeleton::local_function_count(Self) -> Int32
 pub fn ModuleSkeleton::lookup_function_name(Self, Int32) -> String?
 pub fn ModuleSkeleton::measure_function_name_units(Self) -> Int64 raise ParserError
 pub fn ModuleSkeleton::scan_all_function_bodies(Self, (Int32, ArrayView[@types.ValueType], ((ScannedControlOp) -> Unit raise, (@types.Instruction) -> Unit raise) -> Unit raise) -> Unit raise) -> Unit raise
-pub fn ModuleSkeleton::scan_all_function_bodies_fast(Self, (Int32, ArrayView[@types.ValueType], ((ScannedFastControlOp) -> Unit raise, (ScannedFastLeaf) -> Unit raise) -> Unit raise) -> Unit raise) -> Unit raise
+pub fn ModuleSkeleton::scan_all_function_bodies_fast(Self, (Int32, ArrayView[@types.ValueType], ((ScannedFastControlOp) -> Unit raise, (ScannedFastLeaf) -> Unit raise) -> Unit raise, () -> String) -> Unit raise) -> Unit raise
 pub fn ModuleSkeleton::scan_prevalidated_function_bodies(Self, (Int32, ((ScannedControlOp) -> Bool, (@types.Instruction) -> Bool) -> Bool) -> Bool) -> Bool
 pub fn ModuleSkeleton::validate_function_bodies_syntax(Self) -> Unit raise ParserError
 
@@ -81,7 +82,6 @@ pub(all) enum ScannedFastLeaf {
   RefOp(Int32, @types.ValueType)
   Fallback(@types.Instruction)
 }
-pub fn ScannedFastLeaf::to_instruction(Self) -> @types.Instruction
 
 // Type aliases
 

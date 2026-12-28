@@ -563,7 +563,12 @@ pub fn ValidatedModule::from_skeleton(
   }
   let stream_stack = OperandStack(validation_ctx.subtyping_ctx)
   let stream_frames : Array[FlatStreamFrame] = []
-  skeleton.scan_all_function_bodies_fast(fn(i, locals, stream) raise Error {
+  skeleton.scan_all_function_bodies_fast(fn(
+    i,
+    locals,
+    stream,
+    format_last_leaf,
+  ) raise Error {
     let func_idx = num_imports + i
     let type_idx = validation_ctx.funcs[func_idx]
     if type_idx < 0 || type_idx >= validation_ctx.types.length() {
@@ -581,6 +586,7 @@ pub fn ValidatedModule::from_skeleton(
       func_type,
       locals,
       stream,
+      format_last_leaf,
       func_idx=if with_context { Some(func_idx) } else { None },
       mutated_tables,
       cont_gc_type_mask,

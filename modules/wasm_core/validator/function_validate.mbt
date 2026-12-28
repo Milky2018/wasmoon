@@ -492,6 +492,7 @@ fn validate_streamed_function(
     (@parser.ScannedFastControlOp) -> Unit raise Error,
     (@parser.ScannedFastLeaf) -> Unit raise Error,
   ) -> Unit raise Error,
+  format_last_leaf : () -> String,
   func_idx~ : Int32? = None,
   mutated_tables : FixedArray[Bool],
   cont_gc_type_mask : FixedArray[Bool],
@@ -649,7 +650,10 @@ fn validate_streamed_function(
       ) catch {
         err => {
           if func_idx is Some(_) {
-            current_leaf_text = leaf.to_instruction().to_string()
+            current_leaf_text = match leaf {
+              Fallback(instr) => instr.to_string()
+              _ => format_last_leaf()
+            }
           }
           raise wrap_validation_error(err)
         }
