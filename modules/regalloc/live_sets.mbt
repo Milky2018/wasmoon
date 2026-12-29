@@ -51,14 +51,23 @@ fn propagate_live_sets(
     }
   }
   while worklist.pop() is Some(block_idx) {
-    let mut changed = false
-    for succ in cfg.succs[block_idx] {
-      if live_out[block_idx].union_with(live_in[succ]) {
-        changed = true
+    let successors = cfg.succs[block_idx]
+    if successors is [succ] {
+      // With a single exit the successor's live-in set is exactly live-out.
+      // Read it directly on every visit, including backedge updates.
+      live_out[block_idx] = live_in[succ]
+    } else {
+      let mut changed = false
+      for succ in successors {
+        if live_out[block_idx].union_with(live_in[succ]) {
+          changed = true
+        }
+      }
+      if !changed {
+        continue
       }
     }
-    if changed &&
-      live_in[block_idx].union_without(
+    if live_in[block_idx].union_without(
         live_out[block_idx],
         block_defs[block_idx],
       ) {

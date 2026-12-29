@@ -23,6 +23,7 @@ struct Environment {
   mut array_projection_budget : Int32
   mut projection_budget : Int32
   mut call_ref_budget : Int32
+  mut cast_budget : Int32
   projection_sites : InlineProjectionSites?
   poll_budget_offset : Int32?
   prepared_arrays : Bool
@@ -70,6 +71,7 @@ pub fn Environment::Environment(
     prepared_arrays: gc_heap_field is Some(_),
     projection_budget: 8,
     call_ref_budget: 8,
+    cast_budget: 16,
     projection_sites: None,
     expand_structs: true,
     inline_heap,
@@ -1625,12 +1627,23 @@ fn lower_extension(
       None
     }
     RefCast(type_index, nullable) => {
-      if type_index >= 0 &&
+      // Each standalone fast path adds a chain of identity and type guards.
+      // Fused cast/projection sites are handled separately before dispatch.
+      // A valid subtype can miss the exact-type fast path and still need
+      // the checked call. Charge those sites twice against the same budget.
+      let cost = if validation_context.is_final_type(type_index) {
+        1
+      } else {
+        2
+      }
+      if environment.cast_budget >= cost &&
+        type_index >= 0 &&
         type_index <= 0x1FFFFFFF &&
         environment.inline_heap is Some(heap_layout) &&
         environment.struct_views is Some(view_layout) &&
         environment.gc_heap_field is Some(heap_field) &&
         environment.heap_cast_pages is Some(pages_offset) {
+        environment.cast_budget -= cost
         inline_exact_heap_cast(
           context,
           environment,

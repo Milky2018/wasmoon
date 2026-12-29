@@ -33,6 +33,25 @@ fn lazy_module(
 }
 
 ///|
+test "Nova bounds return debits past large untaken branches and still promotes" {
+  let arm = "local.get 0 i32.const 1 i32.add local.set 0 ".repeat(2048)
+  let jm = lazy_module(
+    "(module (func (param i32) (result i32) local.get 0 if \{arm} end local.get 0))",
+    budget=Some(10 * (4096 + 1020)),
+  )
+  defer jm.close()
+  let entry = jm.get_func(0).unwrap()
+  for _ in 0..<10 {
+    assert_eq(jm.call_with_context(entry, [0L]), [0L])
+  }
+  assert_eq(jm.nova_counts(), (1, 0))
+  for _ in 0..<3 {
+    assert_eq(jm.call_with_context(entry, [1L]), [2049L])
+  }
+  assert_eq(jm.nova_counts(), (1, 1))
+}
+
+///|
 test "Nova baseline PCs retain their compact map across promotion and close" {
   let jm = lazy_module(
     "(module (func (param i32) (result i32) local.get 0 i32.const 1 i32.add))",

@@ -1,4 +1,36 @@
 ///|
+test "standalone casts retain null and subtype checks beyond the inline budget" {
+  for (target, count) in [("$base", 8), ("$child", 16)] {
+    let checks = Array::makei(count, i => {
+      "local.get \{i} ref.cast (ref \{target}) drop"
+    }).join(" ")
+    let params = "anyref ".repeat(count + 1)
+    let args = "struct.new_default $child ".repeat(count)
+    for
+      (last, nullable) in [
+        ("struct.new_default $child", ""),
+        ("ref.null any", "null "),
+        ("ref.null any", ""),
+      ] {
+      let wat =
+        #|(module
+        #| (type $base (sub (struct)))
+        #| (type $child (sub final $base (struct)))
+        $| (func $check (param \{params}) (result i32)
+        $|   \{checks}
+        $|   local.get \{count} ref.cast (ref \{nullable}\{target}) ref.is_null)
+        $| (func (export "test") (result i32) \{args} \{last} call $check))
+      let result = @testsuite.compare_jit_interp(wat, "test", [])
+      if last == "ref.null any" && nullable == "" {
+        assert_true(@testsuite.compare_result_errors_contain(result, "cast"))
+      } else {
+        assert_true(result.matched())
+      }
+    }
+  }
+}
+
+///|
 test "optimized GC reads respect aliases calls loops and packed writes" {
   let wat =
     #|(module

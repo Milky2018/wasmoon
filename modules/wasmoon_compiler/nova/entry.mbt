@@ -156,7 +156,10 @@ fn Compiler::debit(
   let out = self.cache.out
   let distance = match loop_header {
     Some(start) => out.pc() - start
-    None => out.pc() + 1000
+    // A late return in a large dispatcher includes the code of untaken
+    // arms in its offset. Bound that estimate so expensive bodies need
+    // repeated calls to promote. Backedges still charge the full loop.
+    None => out.pc().min(4 * 1024) + 1000
   }
   let raw_cost = (distance + 20).min((budget / 4).max(1))
   let mark = supports_return_mark(budget)

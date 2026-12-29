@@ -76,8 +76,10 @@ resumable calls preserve compilation diagnostics and `JITResourceLimit(CodeBytes
 
 Nova estimates work from emitted machine code. A backedge costs the byte
 distance from its loop header plus 20. A return or tail call costs the byte
-offset in the body plus 1,020, including a 1,000-unit call allowance. The
-compiler caps each debit at `max(1, initial_budget / 4)`. The counter stops at zero.
+offset in the body, capped at 4 KiB, plus 1,020 including a 1,000-unit call
+allowance. This bounds the contribution of untaken branches in large bodies
+without discounting loop backedges. The compiler caps each debit at
+`max(1, initial_budget / 4)`. The counter stops at zero.
 
 `ValidatedModule::from_skeleton` tracks table mutations while validating
 Section 10. By default it also collects local instruction effects and direct
