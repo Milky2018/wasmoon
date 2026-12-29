@@ -12,7 +12,7 @@ fn Asm::zero_locals(self : Asm, first : Int32, end : Int32) -> Unit {
     self.stack_address(0, first * 8)
     self.imm(1, count.to_int64())
     let again = self.label()
-    self.bind_internal(again)
+    self.bind_preserving_cache(again)
     self.a.emit_word(0xf800841fU) // str xzr, [x0], #8
     self.add_immediate(-1, true, dst=1, flags=true)
     self.jump(again, cond=RawNe)
@@ -254,12 +254,7 @@ fn CacheState::poll(self : CacheState, symbol : @native.ExternalSymbol) -> Unit 
   // yield snapshots the root chain before transferring control to the host.
   let frame = self.enter_roots(self.next())
   let out = self.out
-  let vmctx_arg = if out.arm { 0 } else { 7 }
-  if out.vmctx_reg >= 0 {
-    out.mov(vmctx_arg, out.vmctx_reg)
-  } else {
-    out.load(vmctx_arg, out.sp, 0)
-  }
+  out.load_vmctx_to(if out.arm { 0 } else { 7 })
   out.polls.push(out.pc())
   out.call(External(symbol))
   if frame is Some(slot) {

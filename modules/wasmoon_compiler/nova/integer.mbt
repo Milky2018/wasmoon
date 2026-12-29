@@ -166,7 +166,7 @@ fn Asm::divide(self : Asm, wide : Bool, signed : Bool, rem : Bool) -> Unit {
       self.cmp(0, 2, wide~)
       self.check(RawNe, IntegerOverflow)
     }
-    self.bind_internal(normal)
+    self.bind_preserving_cache(normal)
   }
   if self.arm {
     let sf = if wide { 0x80000000U } else { 0U }
@@ -196,7 +196,7 @@ fn Asm::divide(self : Asm, wide : Bool, signed : Bool, rem : Bool) -> Unit {
       self.mov(0, 2)
     }
   }
-  self.bind_internal(done)
+  self.bind_preserving_cache(done)
 }
 
 ///|
@@ -273,7 +273,7 @@ fn CacheState::count_bits(
     let loop_ = out.label()
     let done = out.label()
     out.imm(2, 0L)
-    out.bind_internal(loop_)
+    out.bind_preserving_cache(loop_)
     out.test_zero(0, wide=true)
     out.jump(done, cond=RawEq)
     out.mov(1, 0)
@@ -281,7 +281,7 @@ fn CacheState::count_bits(
     out.binary(And, true)
     out.x.x86_emit_gpr_imm(Add, R32, 2, 1)
     out.jump(loop_)
-    out.bind_internal(done)
+    out.bind_preserving_cache(done)
     out.mov(0, 2)
   } else {
     let found = out.label()
@@ -290,14 +290,14 @@ fn CacheState::count_bits(
     out.jump(found, cond=RawNe)
     out.imm(0, if wide { 64L } else { 32L })
     out.jump(done)
-    out.bind_internal(found)
+    out.bind_preserving_cache(found)
     if trailing {
       out.x.x86_emit_bsf_r64_r64(0, 0)
     } else {
       out.x.x86_emit_bsr_r64_r64(0, 0)
       out.x.x86_emit_gpr_imm(Xor, R32, 0, if wide { 63 } else { 31 })
     }
-    out.bind_internal(done)
+    out.bind_preserving_cache(done)
   }
   self.result()
 }
@@ -318,12 +318,12 @@ fn Compiler::counter_update(self : Compiler, subtract : Bool) -> Bool {
     return false
   }
   let slot = cache.locals[i + 1].slot()
-  guard cache.slot_kind[slot] == SLOT_KIND_INT else { return false }
+  guard cache.slot_kind[slot] == IntSlot else { return false }
   let pid = cache.slot_reg[slot]
   guard pid >= 0 &&
     cache.stack[n - 2] is Reg(r) &&
-    r == cache.gpr_regs[pid] &&
-    cache.gpr_use[pid] == 2 else {
+    r == cache.gpr.regs[pid] &&
+    cache.gpr.use_count[pid] == 2 else {
     return false
   }
   ignore(cache.pop())
@@ -332,7 +332,7 @@ fn Compiler::counter_update(self : Compiler, subtract : Bool) -> Bool {
     checked_slot == slot {
     cache.out.checked_local = None
   }
-  cache.gpr_dirty = cache.gpr_dirty | (1 << pid)
+  cache.gpr.dirty = cache.gpr.dirty | (1 << pid)
   cache.out.add_immediate(
     if subtract {
       -k.to_int()

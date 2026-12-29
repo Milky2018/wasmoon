@@ -335,7 +335,7 @@ test "Nova elides software bounds checks on guarded memory 0 and pins memory0_ba
   for target in [NativeTarget::AArch64, X64] {
     let body = NovaCompiler::prepare(validated, target).compile_function(0)
     let traps = body.traps.filter(t => t.reason is MemoryOutOfBounds)
-    assert_eq(traps.length(), 0)
+    inspect(traps.length(), content="0")
     if target is AArch64 {
       for line in [6, 9] {
         let access = body.sources
@@ -343,9 +343,9 @@ test "Nova elides software bounds checks on guarded memory 0 and pins memory0_ba
           .find_first(s => s.source.line == line)
           .unwrap()
         // Pinned X20 holds memory0_base; both load and store take 1 instruction.
-        assert_eq(access.length, 4)
+        inspect(access.length, content="4")
         let end = access.offset + access.length
-        assert_eq(body.code[end - 3].to_int() & 0xfc, 0x48)
+        inspect(body.code[end - 3].to_int() & 0xfc, content="72")
       }
     }
   }
@@ -988,12 +988,37 @@ test "Nova lowers branchless select, 32-bit zero-extension, and inline globals c
     let body = NovaCompiler::prepare(validated, target).compile_function(0)
     // `i64.extend_i32_u` (line 3) is at most 1 instruction (4 bytes on AArch64, <=3 bytes on x64).
     let ext = body.sources.iter().find_first(s => s.source.line == 3).unwrap()
-    assert_true(ext.length <= 4)
+    inspect(ext.length <= 4, content="true")
     // Comparison-fused scalar `select` (line 8) is branchless (4 bytes `csel` on AArch64, <=8 bytes `mov+cmovg` on x64).
     let sel = body.sources.iter().find_first(s => s.source.line == 8).unwrap()
-    assert_true(sel.length <= (if target is AArch64 { 4 } else { 8 }))
-    // Inline `global.get 0` (line 9) loads cell pointer from VMContext + dereferences directly into result register (8 bytes on AArch64, <=10 bytes on x64).
+    inspect(
+      sel.length <= (if target is AArch64 { 4 } else { 8 }),
+      content="true",
+    )
+    // Inline `global.get 0` (line 9) loads cell pointer from VMContext + dereferences directly into result register.
     let gget = body.sources.iter().find_first(s => s.source.line == 9).unwrap()
-    assert_true(gget.length <= (if target is AArch64 { 8 } else { 10 }))
+    inspect(
+      gget.length <= (if target is AArch64 { 8 } else { 10 }),
+      content="true",
+    )
   }
+}
+
+///|
+test "Nova keeps saturating float truncations and float select in FPRs on AArch64" {
+  let source =
+    #|(module
+    #|  (func (param f64 f64 i32) (result i64)
+    #|    local.get 0
+    #|    local.get 1
+    #|    local.get 2 i32.const 0 i32.gt_s
+    #|    select
+    #|    i64.trunc_sat_f64_s))
+  let validated = @validator.ValidatedModule::new(@core_wat.parse(source))
+  let body = NovaCompiler::prepare(validated, AArch64).compile_function(0)
+  // `select` on `f64` (line 6) lowers to 1-instruction `fcsel` (4 bytes);
+  // `i64.trunc_sat_f64_s` (line 7) lowers to 1-instruction `fcvtzs` (4 bytes).
+  let sel = body.sources.iter().find_first(s => s.source.line == 6).unwrap()
+  let trunc = body.sources.iter().find_first(s => s.source.line == 7).unwrap()
+  debug_inspect((sel.length, trunc.length), content="(4, 4)")
 }

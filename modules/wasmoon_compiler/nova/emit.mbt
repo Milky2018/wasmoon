@@ -80,7 +80,7 @@ fn Compiler::emit(self : Compiler, op : @types.Instruction) -> Unit raise Error 
       let skip = out.label()
       out.jump(skip, cond~)
       self.branch(d)
-      out.bind_internal(skip)
+      out.bind_preserving_cache(skip)
     }
     BrTable(targets, default_) => {
       cache.take(0)
@@ -93,7 +93,7 @@ fn Compiler::emit(self : Compiler, op : @types.Instruction) -> Unit raise Error 
         out.cmp(0, 1, wide=false)
         out.jump(next, cond=RawNe)
         self.branch(d)
-        out.bind_internal(next)
+        out.bind_preserving_cache(next)
       }
       self.branch(default_)
       self.live = false
@@ -239,7 +239,7 @@ fn Compiler::emit(self : Compiler, op : @types.Instruction) -> Unit raise Error 
         cache.push(value)
       }
       self.branch(d)
-      out.bind_internal(skip)
+      out.bind_preserving_cache(skip)
       if null {
         cache.push(value)
       } else {
@@ -344,7 +344,7 @@ fn Compiler::emit(self : Compiler, op : @types.Instruction) -> Unit raise Error 
       out.test_zero(0)
       out.jump(skip, cond=if op is BrOnCast(_, _, _) { RawEq } else { RawNe })
       self.branch(d)
-      out.bind_internal(skip)
+      out.bind_preserving_cache(skip)
     }
     DataDrop(data) => self.helper(DataDrop, [Imm(data)])
     Drop => cache.pop() |> ignore
@@ -352,16 +352,78 @@ fn Compiler::emit(self : Compiler, op : @types.Instruction) -> Unit raise Error 
       let false_cond = self.false_condition()
       let rhs = cache.pop()
       let lhs = cache.pop()
-      if !(lhs is Vector(_)) &&
-        !(lhs is Root(_)) &&
-        !(rhs is Root(_)) &&
-        !(lhs is FloatReg(_, _)) &&
-        !(rhs is FloatReg(_, _)) {
+      let is_fp = match op {
+        SelectTyped([t]) => t is (F32 | F64)
+        SelectTyped(_) => false
+        _ =>
+          !(lhs is Vector(_)) &&
+          !(lhs is Root(_)) &&
+          !(rhs is Root(_)) &&
+          (lhs is FloatReg(_, _) || rhs is FloatReg(_, _))
+      }
+      if is_fp {
+        let wide = if op is SelectTyped([F64]) {
+          true
+        } else if op is SelectTyped([F32]) {
+          false
+        } else if lhs is FloatReg(_, w) {
+          w
+        } else if rhs is FloatReg(_, w) {
+          w
+        } else {
+          true
+        }
+        let rreg = cache.read_fpr(rhs, 1, wide)
+        let r_pid = cache.fpr.to_pid[rreg]
+        let lreg = cache.read_fpr(lhs, 0, wide)
+        let l_pid = cache.fpr.to_pid[lreg]
+        if out.arm {
+          let pin = (if r_pid >= 0 { 1 << r_pid } else { 0 }) |
+            (if l_pid >= 0 { 1 << l_pid } else { 0 })
+          let dst = cache.float_result(
+            wide,
+            pinned_mask=pin,
+            target_slot=self.next_target_slot(),
+          )
+          let true_cond = arm_condition(invert_condition(false_cond))
+          // fcsel s_dst/d_dst, s_lreg/d_lreg, s_rreg/d_rreg, true_cond
+          out.a.emit_word(
+            0x1e200c00U |
+            (if wide { 0x400000U } else { 0U }) |
+            (rreg.reinterpret_as_uint() << 16) |
+            (true_cond << 12) |
+            (lreg.reinterpret_as_uint() << 5) |
+            dst.reinterpret_as_uint(),
+          )
+        } else {
+          let dst = if l_pid >= 0 &&
+            cache.fpr.use_count[l_pid] == 0 &&
+            lreg != rreg {
+            cache.fpr.inc(l_pid)
+            cache.set_fpr_wide(l_pid, wide)
+            cache.push(FloatReg(lreg, wide))
+            lreg
+          } else {
+            let pin = if r_pid >= 0 { 1 << r_pid } else { 0 }
+            let d = cache.float_result(
+              wide,
+              pinned_mask=pin,
+              target_slot=self.next_target_slot(),
+            )
+            out.fp_mov(d, lreg)
+            d
+          }
+          let done = out.label()
+          out.jump(done, cond=invert_condition(false_cond))
+          out.fp_mov(dst, rreg)
+          out.bind_preserving_cache(done)
+        }
+      } else if !(lhs is Vector(_)) && !(lhs is Root(_)) && !(rhs is Root(_)) {
         let rreg = cache.read_reg(rhs, 1)
-        let r_pid = cache.gpr_to_pid[rreg]
+        let r_pid = cache.gpr.to_pid[rreg]
         if out.arm {
           let lreg = cache.read_reg(lhs, 0)
-          let l_pid = cache.gpr_to_pid[lreg]
+          let l_pid = cache.gpr.to_pid[lreg]
           let pin = (if r_pid >= 0 { 1 << r_pid } else { 0 }) |
             (if l_pid >= 0 { 1 << l_pid } else { 0 })
           let dst = cache.reserve_result(
@@ -379,9 +441,11 @@ fn Compiler::emit(self : Compiler, op : @types.Instruction) -> Unit raise Error 
           )
         } else {
           let l_reg = cache.resident_reg(lhs)
-          let l_pid = if l_reg >= 0 { cache.gpr_to_pid[l_reg] } else { -1 }
-          let dst = if l_pid >= 0 && cache.gpr_use[l_pid] == 0 && l_reg != rreg {
-            cache.inc_gpr(l_pid)
+          let l_pid = if l_reg >= 0 { cache.gpr.to_pid[l_reg] } else { -1 }
+          let dst = if l_pid >= 0 &&
+            cache.gpr.use_count[l_pid] == 0 &&
+            l_reg != rreg {
+            cache.gpr.inc(l_pid)
             cache.push(Reg(l_reg))
             l_reg
           } else {
@@ -404,11 +468,11 @@ fn Compiler::emit(self : Compiler, op : @types.Instruction) -> Unit raise Error 
         out.jump(done, cond=invert_condition(false_cond))
         if lhs is Vector(_) {
           cache.read(rhs, 0)
-          out.bind_internal(done)
+          out.bind_preserving_cache(done)
           cache.vector_result(0)
         } else {
           out.mov(0, 1)
-          out.bind_internal(done)
+          out.bind_preserving_cache(done)
           if lhs is Root(_) || rhs is Root(_) {
             cache.root_result()
           } else {
@@ -498,45 +562,73 @@ fn Compiler::emit(self : Compiler, op : @types.Instruction) -> Unit raise Error 
     F32Neg | F64Neg | F32Abs | F64Abs | F32Copysign | F64Copysign => {
       let wide = op is F64Neg || op is F64Abs || op is F64Copysign
       let copy = op is F32Copysign || op is F64Copysign
-      if !copy && out.arm {
-        let src = cache.float_input(0, wide)
-        let src_pid = cache.fpr_to_pid[src]
-        let pin = if src_pid >= 0 { 1 << src_pid } else { 0 }
-        let dst = cache.float_result(
-          wide,
-          pinned_mask=pin,
-          target_slot=self.next_target_slot(),
-        )
-        let base = if op is F32Neg || op is F64Neg {
-          0x1e214000U
-        } else {
-          0x1e20c000U
-        }
-        out.a.emit_word(
-          base |
-          (if wide { 0x400000U } else { 0U }) |
-          (src * 32 + dst).reinterpret_as_uint(),
-        )
-      } else {
-        let sign = if wide { -9223372036854775808L } else { 0x80000000L }
+      let sign = if wide { -9223372036854775808L } else { 0x80000000L }
+      let tgt = self.next_target_slot()
+      if out.arm {
         if copy {
-          cache.push(Const(sign))
-          cache.binary(And, wide)
-          cache.take(2)
-        }
-        if op is F32Neg || op is F64Neg {
-          cache.push(Const(sign))
-          cache.binary(Xor, wide, target_slot=self.next_target_slot())
+          let rreg = cache.read_fpr(cache.pop(), 1, wide)
+          let lreg = cache.read_fpr(cache.pop(), 0, wide)
+          let r_pid = cache.fpr.to_pid[rreg]
+          let l_pid = cache.fpr.to_pid[lreg]
+          let pin = (if r_pid >= 0 { 1 << r_pid } else { 0 }) |
+            (if l_pid >= 0 { 1 << l_pid } else { 0 })
+          let dst = cache.float_result(wide, pinned_mask=pin, target_slot=tgt)
+          cache.load_const_fpr(dst, sign, wide)
+          // bsl v_dst.16b, v_rreg.16b, v_lreg.16b
+          out.a.emit_word(
+            0x6e601c00U |
+            (lreg.reinterpret_as_uint() << 16) |
+            (rreg.reinterpret_as_uint() << 5) |
+            dst.reinterpret_as_uint(),
+          )
         } else {
-          cache.take(0)
-          out.imm(1, sign.lnot())
-          out.binary(And, wide)
-          if copy {
-            out.mov(1, 2)
-            out.binary(Or, wide)
+          let src = cache.float_input(0, wide)
+          let src_pid = cache.fpr.to_pid[src]
+          let pin = if src_pid >= 0 { 1 << src_pid } else { 0 }
+          let dst = cache.float_result(wide, pinned_mask=pin, target_slot=tgt)
+          let base = if op is F32Neg || op is F64Neg {
+            0x1e214000U
+          } else {
+            0x1e20c000U
           }
-          cache.result(target_slot=self.next_target_slot())
+          out.a.emit_word(
+            base |
+            (if wide { 0x400000U } else { 0U }) |
+            (src * 32 + dst).reinterpret_as_uint(),
+          )
         }
+      } else if copy {
+        let rreg = cache.read_fpr(cache.pop(), 1, wide)
+        let lreg = cache.read_fpr(cache.pop(), 0, wide)
+        cache.load_const_fpr(2, sign, wide)
+        out.fp_mov(3, 2)
+        out.x.x86_emit_xmm(Andps, 3, rreg)
+        out.x.x86_emit_xmm(Andnps, 2, lreg)
+        out.x.x86_emit_xmm(Orps, 2, 3)
+        out.fp_mov(cache.float_result(wide, target_slot=tgt), 2)
+      } else if op is F32Neg || op is F64Neg {
+        let sreg = cache.read_fpr(cache.pop(), 0, wide)
+        let s_pid = cache.fpr.to_pid[sreg]
+        cache.load_const_fpr(1, sign, wide)
+        let dst = if s_pid >= 0 && cache.fpr.use_count[s_pid] == 0 {
+          cache.fpr.inc(s_pid)
+          cache.set_fpr_wide(s_pid, wide)
+          cache.push(FloatReg(sreg, wide))
+          sreg
+        } else {
+          let pin = if s_pid >= 0 { 1 << s_pid } else { 0 }
+          let d = cache.float_result(wide, pinned_mask=pin, target_slot=tgt)
+          out.fp_mov(d, sreg)
+          d
+        }
+        out.x.x86_emit_xmm(Xorps, dst, 1)
+      } else {
+        let sreg = cache.read_fpr(cache.pop(), 0, wide)
+        let s_pid = cache.fpr.to_pid[sreg]
+        let pin = if s_pid >= 0 { 1 << s_pid } else { 0 }
+        let dst = cache.float_result(wide, pinned_mask=pin, target_slot=tgt)
+        cache.load_const_fpr(dst, sign, wide)
+        out.x.x86_emit_xmm(Andnps, dst, sreg)
       }
     }
     F32Load(m, _, k) =>
@@ -667,9 +759,9 @@ fn Compiler::emit(self : Compiler, op : @types.Instruction) -> Unit raise Error 
       } else {
         let tgt = self.next_target_slot()
         if top is Reg(r) {
-          let pid = cache.gpr_to_pid[r]
-          if pid >= 0 && cache.gpr_use[pid] == 0 {
-            cache.inc_gpr(pid)
+          let pid = cache.gpr.to_pid[r]
+          if pid >= 0 && cache.gpr.use_count[pid] == 0 {
+            cache.gpr.inc(pid)
             cache.push(Reg(r))
             out.mov(r, r, wide=false)
             return
@@ -680,7 +772,7 @@ fn Compiler::emit(self : Compiler, op : @types.Instruction) -> Unit raise Error 
         } else {
           let src = cache.resident_reg(top)
           if src >= 0 {
-            let pid = cache.gpr_to_pid[src]
+            let pid = cache.gpr.to_pid[src]
             let pin = if pid >= 0 { 1 << pid } else { 0 }
             let dst = cache.reserve_result(pinned_mask=pin, target_slot=tgt)
             out.mov(dst, src, wide=false)

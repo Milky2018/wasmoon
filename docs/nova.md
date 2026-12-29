@@ -195,12 +195,14 @@ reusing per-context scratch buffers across functions.
   and restored on returns, tail-call frame preparation, and OSR transfers.
   AArch64 arithmetic and x64 `LEA` displacements read cached locals
   non-destructively into separate destination registers; constant shifts,
-  rotates, and target-encodable bitwise masks use immediate forms; `i32.wrap_i64`
-  and `i64.extend_i32_u` use zero-extending 32-bit moves; scalar `select` uses
-  branchless `csel`/`cmov`; inline globals load and store directly from
-  `VMContext`; and scalar `f32`/`f64` memory accesses, conversions, and
-  rounding operations stay in floating-point registers. Adjacent integer and
-  floating-point comparisons fuse directly with conditional branches and selects.
+  rotates, and target-encodable bitwise masks use immediate forms;
+  `i32.wrap_i64` and `i64.extend_i32_u` use zero-extending 32-bit moves;
+  scalar `select` uses branchless `csel`/`fcsel` on AArch64 and `cmov`/XMM
+  selection on x64; inline globals load and store directly from `VMContext`;
+  and scalar `f32`/`f64` memory accesses, globals, sign/bit operations
+  (`neg`/`abs`/`copysign`), conversions, truncations, and rounding operations
+  stay in floating-point registers. Adjacent integer comparisons fuse directly
+  with conditional branches and selects.
 - The [assembler](../modules/wasmoon_compiler/nova/assembler.mbt) handles immediates, fixed registers, labels and fixups
   through the [AArch64](../modules/aarch64_target/README.mbt.md) and
   [x64](../modules/x64_target/README.mbt.md) encoders. Patch the prologue
@@ -233,11 +235,11 @@ in increasing order preserves live inputs. A false `br_if` skips these moves.
 
 - Both tiers use the [Wasm calling convention](jit-abi.md).
   Nova flushes dirty cached locals and live stack temporaries across calls and
-  forwards integer arguments
+  forwards integer, scalar floating-point, and `v128` arguments
   directly to ABI registers, spilling sources that an earlier move would
-  overwrite. A single integer result stays in a register. Calls that
-  publish GC roots use frame slots across the runtime helpers. On x64,
-  save R12 before using it as the hidden result pointer for a nested call.
+  overwrite. A single integer or floating-point result stays in a register.
+  Calls that publish GC roots use frame slots across the runtime helpers. On
+  x64, save R12 before using it as the hidden result pointer for a nested call.
   Host calls use the existing bridges.
 - Check frame limits, preserve integer wrapping, shift masks and
   division traps, and record guest source locations.

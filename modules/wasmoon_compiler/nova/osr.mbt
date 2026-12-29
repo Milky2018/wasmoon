@@ -125,41 +125,14 @@ fn Compiler::emit_osr(self : Compiler) -> Unit {
     points[(self.index, exit.ordinal)] = exit.signature
     out.bind(exit.label)
     let snap = exit.snapshot
-    for pid in 0..<cache.gpr_regs.length() {
-      let slot = snap.gpr_slot(pid)
-      if slot >= 0 && (snap.gpr_dirty & (1 << pid)) != 0 {
-        out.store(cache.gpr_regs[pid], slot * 8)
-      }
-    }
-    for pid in 0..<cache.fpr_regs.length() {
-      let slot = snap.fpr_slot(pid)
-      if slot >= 0 && (snap.fpr_dirty & (1 << pid)) != 0 {
-        out.fp_slot(cache.fpr_regs[pid], slot * 8, true)
-      }
-    }
-    let vmctx_arg = if out.arm { 0 } else { 7 }
-    if out.vmctx_reg >= 0 {
-      out.mov(vmctx_arg, out.vmctx_reg)
-    } else {
-      out.load(vmctx_arg, out.sp, 0)
-    }
+    cache.spill_dirty_snapshot(snap)
+    out.load_vmctx_to(if out.arm { 0 } else { 7 })
     out.imm(if out.arm { 1 } else { 6 }, self.index.to_int64())
     out.imm(2, exit.ordinal.to_int64())
     out.call(External(ExternalSymbol("nova.bridge")))
     out.test_zero(0, wide=true)
     out.jump(enter_osr, cond=RawNe)
-    for pid in 0..<cache.gpr_regs.length() {
-      let slot = snap.gpr_slot(pid)
-      if slot >= 0 {
-        out.load(cache.gpr_regs[pid], out.sp, slot * 8)
-      }
-    }
-    for pid in 0..<cache.fpr_regs.length() {
-      let slot = snap.fpr_slot(pid)
-      if slot >= 0 {
-        out.fp_slot(cache.fpr_regs[pid], slot * 8, false)
-      }
-    }
+    cache.reload_snapshot(snap)
     out.jump(exit.header)
   }
   cache.clear_locals()

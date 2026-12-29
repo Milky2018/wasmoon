@@ -55,6 +55,7 @@ fn CacheState::vector_result(self : CacheState, reg : Int32) -> Unit {
 ///|
 fn Asm::vector_op(self : Asm, op : @lowering.VectorOp) -> Unit raise Error {
   self.cached_memory = -1
+  self.cached_memory_has_len = false
   let emit = match self.encode_vector {
     Some(emit) => emit
     None => {
@@ -94,17 +95,13 @@ fn Compiler::vector(
     Splat(lane) => {
       cache.take(0)
       if !lane.is_integer() {
-        out.fp_inputs(lane is F64x2, true)
+        out.gpr_to_fpr(0, 0, lane is F64x2)
       }
     }
     ReplaceLane(lane, _) => {
       cache.take(0)
       if !lane.is_integer() {
-        if out.arm {
-          out.a.emit_word(if lane is F64x2 { 0x9e670001U } else { 0x1e270001U })
-        } else {
-          out.x.x86_emit_movq_xmm_r64(1, 0)
-        }
+        out.gpr_to_fpr(1, 0, lane is F64x2)
       }
       cache.take(0)
     }
@@ -142,16 +139,15 @@ fn Compiler::vector(
   }
   match op {
     Predicate(_) => cache.result()
-    ExtractLane(lane, _, _) => {
+    ExtractLane(lane, _, _) =>
       if !lane.is_integer() {
-        if out.arm {
-          out.a.emit_word(if lane is F64x2 { 0x9e660060U } else { 0x1e260060U })
-        } else {
-          out.x.x86_emit_movq_r64_xmm(0, 3)
-        }
+        out.fp_mov(
+          cache.float_result(lane is F64x2, target_slot=self.next_target_slot()),
+          3,
+        )
+      } else {
+        cache.result(target_slot=self.next_target_slot())
       }
-      cache.result()
-    }
     _ => cache.vector_result(3)
   }
 }
@@ -215,12 +211,12 @@ fn Compiler::vector_access(
   }
   if transform is Some(op) {
     if op is Convert(_) {
-      out.fp_inputs(true, true)
+      out.gpr_to_fpr(0, 0, true)
     }
     out.vector_op(op)
     cache.vector_result(3)
   } else {
-    out.fp_inputs(true, true)
+    out.gpr_to_fpr(0, 0, true)
     cache.vector_result(0)
   }
 }

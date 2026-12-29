@@ -130,7 +130,6 @@ pub fn NovaCompiler::prepare(
     poll~,
     memory0_offset=layout.memory0_offset,
     memory0_base_offset=layout.memory0_base_offset,
-    memory0_size_offset=layout.memory0_size_offset,
     memories_offset=layout.memories_offset,
     table_sizes_offset=layout.table_sizes_offset,
     globals_offset=layout.globals_offset,

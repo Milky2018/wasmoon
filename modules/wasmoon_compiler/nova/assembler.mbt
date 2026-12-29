@@ -90,6 +90,16 @@ fn Asm::vmctx_source(self : Asm, scratch : Int32) -> Int32 {
 }
 
 ///|
+#inline
+fn Asm::load_vmctx_to(self : Asm, dst : Int32) -> Unit {
+  if self.vmctx_reg >= 0 {
+    self.mov(dst, self.vmctx_reg)
+  } else {
+    self.load(dst, self.sp, 0)
+  }
+}
+
+///|
 fn Asm::pc(self : Asm) -> Int32 {
   if self.arm {
     self.a.position()
@@ -115,7 +125,7 @@ fn Asm::invalidate_memory_cache(self : Asm) -> Unit {
 }
 
 ///|
-fn Asm::bind_internal(self : Asm, label : Int32) -> Unit {
+fn Asm::bind_preserving_cache(self : Asm, label : Int32) -> Unit {
   if self.arm {
     self.a.bind_label(label)
   } else {
@@ -126,7 +136,7 @@ fn Asm::bind_internal(self : Asm, label : Int32) -> Unit {
 ///|
 fn Asm::bind(self : Asm, label : Int32) -> Unit {
   self.invalidate_memory_cache()
-  self.bind_internal(label)
+  self.bind_preserving_cache(label)
 }
 
 ///|

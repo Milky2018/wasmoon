@@ -180,7 +180,7 @@ fn CacheState::guarded_mem0_scalar(
   let addr = self.pop()
   let areg = if addr is Const(_) { -1 } else { self.resident_reg(addr) }
   let addr_pin = if !use_fp && areg >= 0 {
-    let pid = self.gpr_to_pid[areg]
+    let pid = self.gpr.to_pid[areg]
     if pid >= 0 {
       1 << pid
     } else {
@@ -341,7 +341,7 @@ fn CacheState::float_access(
     )
     return
   }
-  self.access(ctx, index, offset, bytes, store~, target_slot~)
+  self.access(ctx, index, offset, bytes, store~, fp=true, target_slot~)
 }
 
 ///|
@@ -353,6 +353,7 @@ fn CacheState::access(
   bytes : Int32,
   store~ : Bool = false,
   signed~ : Bool = false,
+  fp~ : Bool = false,
   target_slot~ : Int32 = -1,
 ) -> Unit {
   if ctx.use_guard_pages(index) && offset >= 0L && offset <= 0xffffffffL {
@@ -362,13 +363,28 @@ fn CacheState::access(
       bytes,
       store,
       signed,
-      false,
+      fp,
       target_slot~,
     )
     return
   }
   let out = self.out
-  let value = if store { self.read_reg(self.pop(), 11) } else { -1 }
+  let mut use_fp = fp
+  let value = if store {
+    if fp {
+      match self.stack[self.stack.length() - 1] {
+        Const(_) | Reg(_) => {
+          use_fp = false
+          self.read_reg(self.pop(), 11)
+        }
+        _ => self.float_store_reg(2, bytes == 8)
+      }
+    } else {
+      self.read_reg(self.pop(), 11)
+    }
+  } else {
+    -1
+  }
   let addr = self.pop()
   let local_slot = self.local_slot_of(addr)
   let end = offset + bytes.to_int64()
@@ -415,8 +431,8 @@ fn CacheState::access(
     }
     out.memory_base(ctx, index, check~)
   }
-  let addr_pin = if address_reg >= 0 {
-    let pid = self.gpr_to_pid[address_reg]
+  let addr_pin = if !use_fp && address_reg >= 0 {
+    let pid = self.gpr.to_pid[address_reg]
     if pid >= 0 {
       1 << pid
     } else {
@@ -427,10 +443,12 @@ fn CacheState::access(
   }
   let reg = if store {
     value
+  } else if use_fp {
+    self.float_result(bytes == 8, target_slot~)
   } else {
     self.reserve_result(pinned_mask=addr_pin, target_slot~)
   }
-  out.scalar_end(bytes, store, signed, reg, base, address_reg)
+  out.scalar_end(bytes, store, signed, use_fp, reg, base, address_reg)
 }
 
 ///|
@@ -551,18 +569,33 @@ fn Asm::scalar_end(
   bytes : Int32,
   store : Bool,
   signed : Bool,
+  fp : Bool,
   reg : Int32,
   base : Int32,
   address_reg : Int32,
 ) -> Unit {
   if out.arm {
-    let size = match bytes {
-      1 => 0x38000000U
-      2 => 0x78000000U
-      4 => 0xb8000000U
-      _ => 0xf8000000U
+    let size = if fp {
+      if bytes == 8 {
+        0xfc000000U
+      } else {
+        0xbc000000U
+      }
+    } else {
+      match bytes {
+        1 => 0x38000000U
+        2 => 0x78000000U
+        4 => 0xb8000000U
+        _ => 0xf8000000U
+      }
     }
-    let op = if store { 0U } else if signed { 0x800000U } else { 0x400000U }
+    let op = if store {
+      0U
+    } else if !fp && signed {
+      0x800000U
+    } else {
+      0x400000U
+    }
     if address_reg >= 0 {
       // [base, Wm, UXTW] uses the original memory32 address even if its
       // upper bits are dirty. The checked end is only needed by the guard.
@@ -579,23 +612,8 @@ fn Asm::scalar_end(
     out.binary(Add, true, src=base)
     let disp = (-bytes & 511).reinterpret_as_uint()
     out.a.emit_word(size | op | (disp << 12) | reg.reinterpret_as_uint())
-  } else if store {
-    match bytes {
-      1 => out.x.x86_emit_mov_m8_r8_indexed(1, 0, 0, -1, reg)
-      2 => out.x.x86_emit_mov_m16_r16_indexed(1, 0, 0, -2, reg)
-      4 => out.x.x86_emit_mov_m32_r32_indexed(1, 0, 0, -4, reg)
-      _ => out.x.x86_emit_mov_m64_r64_indexed(1, 0, 0, -8, reg)
-    }
   } else {
-    match (bytes, signed) {
-      (1, true) => out.x.x86_emit_movsx_r64_m8_indexed(reg, 1, 0, 0, -1)
-      (2, true) => out.x.x86_emit_movsx_r64_m16_indexed(reg, 1, 0, 0, -2)
-      (4, true) => out.x.x86_emit_movsxd_r64_m32_indexed(reg, 1, 0, 0, -4)
-      (1, _) => out.x.x86_emit_movzx_r32_m8_indexed(reg, 1, 0, 0, -1)
-      (2, _) => out.x.x86_emit_movzx_r32_m16_indexed(reg, 1, 0, 0, -2)
-      (4, _) => out.x.x86_emit_mov_r32_m32_indexed(reg, 1, 0, 0, -4)
-      _ => out.x.x86_emit_mov_r64_m64_indexed(reg, 1, 0, 0, -8)
-    }
+    out.x64_mem_indexed(bytes, store, signed, fp, reg, 1, 0, -bytes)
   }
 }
 
@@ -634,6 +652,11 @@ fn Asm::scalar_memory(out : Asm, bytes : Int32, store : Bool) -> Unit {
 fn Compiler::global_access(self : Compiler, i : Int32, store : Bool) -> Unit {
   let ty = self.ctx.globals[i]
   let out = self.cache.out
+  let fp_src = if store && (ty is F32 || ty is F64) {
+    self.cache.float_store_reg(2, ty is F64)
+  } else {
+    -1
+  }
   let vmctx = out.vmctx_source(0)
   if self.ctx.inline_globals_offset >= 0 {
     out.load(
@@ -655,9 +678,34 @@ fn Compiler::global_access(self : Compiler, i : Int32, store : Bool) -> Unit {
     }
     return
   }
+  if ty is F32 || ty is F64 {
+    let wide = ty is F64
+    if store {
+      if out.arm {
+        out.arm_mem(if wide { 0xfd000000U } else { 0xbd000000U }, fp_src, 0, 0)
+      } else if wide {
+        out.x.x86_emit_movsd_m64_xmm(0, 0, fp_src)
+      } else {
+        out.x.x86_emit_movss_m32_xmm(0, 0, fp_src)
+      }
+    } else {
+      let dst = self.cache.float_result(
+        wide,
+        target_slot=self.next_target_slot(),
+      )
+      if out.arm {
+        out.arm_mem(if wide { 0xfd400000U } else { 0xbd400000U }, dst, 0, 0)
+      } else if wide {
+        out.x.x86_emit_movsd_xmm_m64(dst, 0, 0)
+      } else {
+        out.x.x86_emit_movss_xmm_m32(dst, 0, 0)
+      }
+    }
+    return
+  }
   if store {
     self.cache.take(1)
-    if ty is I32 || ty is F32 {
+    if ty is I32 {
       out.mov(1, 1, wide=false)
     }
     if out.arm {

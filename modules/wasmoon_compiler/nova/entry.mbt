@@ -229,12 +229,12 @@ fn Asm::debit(
     let save = self.label()
     self.jump(save, cond=RawGe)
     self.imm(0, 0L)
-    self.bind_internal(save)
+    self.bind_preserving_cache(save)
   }
   if self.arm {
     self.arm_mem(0xf9000000U, 0, 11, offset / 8)
   } else {
     self.x.x86_emit_mov_m64_r64(11, offset, 0)
   }
-  self.bind_internal(skip)
+  self.bind_preserving_cache(skip)
 }

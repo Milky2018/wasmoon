@@ -1082,3 +1082,181 @@ test "Nova forwards unspilled v128 parameter and local slots directly to registe
     content="matched",
   )
 }
+
+///|
+test "Nova invalidates AArch64 cached_memory across atomic cmpxchg before unguarded secondary memory access" {
+  let wat =
+    #|(module
+    #|  (memory 1 1 shared)
+    #|  (memory 1)
+    #|  (func (export "run") (param $addr i32) (result i32 i32)
+    #|    ;; Populate `cached_memory = 1` in X16/X17 via a dynamic unguarded load.
+    #|    (i32.store 1 (i32.const 16) (i32.const 999))
+    #|    (drop (i32.load 1 (local.get $addr)))
+    #|    ;; `cmpxchg` on memory 0 overwrites X16 with the expected operand (`0x12345678`).
+    #|    (i32.atomic.store 0 (i32.const 0) (i32.const 0x12345678))
+    #|    (i32.atomic.rmw.cmpxchg 0 (i32.const 0) (i32.const 0x12345678) (i32.const 42))
+    #|    ;; Proven-in-bounds constant load on memory 1 (`check=false`) must NOT reuse stale X16!
+    #|    (i32.load 1 (i32.const 16))))
+  for mode in [@testsuite.Nova, Jit] {
+    inspect(
+      @testsuite.compare_jit_interp(wat, "run", [I32(16)], mode~),
+      content="matched",
+    )
+  }
+}
+
+///|
+test "Nova reconciles outer block and if local snapshots on branches and catches out of try_table" {
+  let wat =
+    #|(module
+    #|  (tag $e (param i64))
+    #|  (func $may_throw (param i32)
+    #|    local.get 0 if i64.const 500 throw $e end)
+    #|  ;; Case 1: outer `block $out` adopts a non-empty `join_snap` from an early outer `br_if`,
+    #|  ;; then an inner `try_table` branches or catches to `$out`.
+    #|  (func (export "early_outer_snap") (param $mode i32) (result i64 f64)
+    #|    (local $a i64) (local $b i64) (local $c i64) (local $d i64)
+    #|    (local $x i64) (local $f f64)
+    #|    i64.const 77 local.set $x
+    #|    f64.const 3.5 local.set $f
+    #|    (block $out (result i64)
+    #|      i64.const 10
+    #|      local.get $mode i32.eqz br_if $out
+    #|      drop
+    #|      (try_table (catch $e $out)
+    #|        local.get $mode i32.const 1 i32.eq
+    #|        if
+    #|          i64.const 20 br $out
+    #|        end
+    #|        local.get $mode i32.const 2 i32.eq call $may_throw)
+    #|      i64.const 88 local.set $x
+    #|      f64.const 7.25 local.set $f
+    #|      i64.const 30)
+    #|    local.get $x i64.add
+    #|    local.get $f)
+    #|  ;; Case 2: first incoming edge to `$out` comes from inside `try_table`, while fallthrough
+    #|  ;; modifies cached high-slot GPR/FPR locals before reaching `end`.
+    #|  (func (export "try_first_snap") (param $mode i32) (result i64 f64)
+    #|    (local $pad0 i64) (local $pad1 i64) (local $pad2 i64) (local $pad3 i64)
+    #|    (local $x i64) (local $f f64)
+    #|    i64.const 41 local.set $x
+    #|    f64.const 2.25 local.set $f
+    #|    (block $out
+    #|      (try_table (catch_all $out)
+    #|        local.get $mode i32.const 1 i32.eq br_if $out
+    #|        local.get $mode i32.const 2 i32.eq call $may_throw)
+    #|      local.get $x i64.const 9 i64.add local.set $x
+    #|      local.get $f f64.const 1.75 f64.add local.set $f)
+    #|    local.get $x local.get $f)
+    #|  ;; Case 3: outer `if` without `else` (adopts entry snapshot on false jump) wrapping `try_table (br 1)`.
+    #|  (func (export "if_no_else_try_br") (param $cond i32) (param $brk i32) (result i64 f64)
+    #|    (local $x i64) (local $f f64)
+    #|    i64.const 123 local.set $x
+    #|    f64.const 4.5 local.set $f
+    #|    local.get $cond
+    #|    (if
+    #|      (then
+    #|        (try_table
+    #|          local.get $brk br_if 1)
+    #|        i64.const 456 local.set $x
+    #|        f64.const 9.5 local.set $f))
+    #|    local.get $x local.get $f))
+  for mode in [@testsuite.Nova, Jit] {
+    for m in [0, 1, 2, 3] {
+      inspect(
+        @testsuite.compare_jit_interp(wat, "early_outer_snap", [I32(m)], mode~),
+        content="matched",
+      )
+      inspect(
+        @testsuite.compare_jit_interp(wat, "try_first_snap", [I32(m)], mode~),
+        content="matched",
+      )
+    }
+    for cond in [0, 1] {
+      for brk in [0, 1] {
+        inspect(
+          @testsuite.compare_jit_interp(
+            wat,
+            "if_no_else_try_br",
+            [I32(cond), I32(brk)],
+            mode~,
+          ),
+          content="matched",
+        )
+      }
+    }
+  }
+}
+
+///|
+test "Nova preserves x64 rcx register parameter across rep stosq when preceded by stack-passed float and v128 parameters" {
+  let wat =
+    #|(module
+    #|  (func $callee
+    #|    (param f64 f64 f64 f64 f64 f64 f64 f64 f64 v128 i64 i64 i64 i64)
+    #|    (result f64 i64 i64)
+    #|    (local i64 i64 i64 i64 i64 i64 i64 i64 i64 i64)
+    #|    ;; Param 8 (`f64`) and param 9 (`v128`) are passed on the stack on x64,
+    #|    ;; while param 12 (`i64`) arrives in `rcx` alongside 10 zeroed locals (`> 8`).
+    #|    local.get 0 local.get 8 f64.add
+    #|    local.get 9 i64x2.extract_lane 1
+    #|    local.get 10 i64.add local.get 11 i64.add
+    #|    local.get 12 i64.const 100 i64.mul i64.add
+    #|    local.get 13 i64.add
+    #|    local.get 14 local.get 23 i64.add)
+    #|  (func (export "run") (result f64 i64 i64)
+    #|    f64.const 1 f64.const 2 f64.const 3 f64.const 4
+    #|    f64.const 5 f64.const 6 f64.const 7 f64.const 8 f64.const 9.5
+    #|    v128.const i64x2 11 22
+    #|    i64.const 101 i64.const 202 i64.const 303 i64.const 404
+    #|    call $callee))
+  for mode in [@testsuite.Nova, Jit] {
+    inspect(
+      @testsuite.compare_jit_interp(wat, "run", [], mode~),
+      content="matched",
+    )
+  }
+}
+
+///|
+test "Nova executes direct FPR float neg, abs, copysign, select, globals, unguarded memory, and vector lane extracts" {
+  let wat =
+    #|(module
+    #|  (memory 0)
+    #|  (memory 1)
+    #|  (global $gf64 (mut f64) (f64.const -3.25))
+    #|  (global $gf32 (mut f32) (f32.const -1.5))
+    #|  (func (export "run") (param $c i32) (result f64 f32 i64 i32)
+    #|    (local $d f64) (local $s f32)
+    #|    global.get $gf64 f64.abs f64.neg
+    #|    f64.const 2.0 f64.copysign
+    #|    f64.const -9.75
+    #|    local.get $c i32.const 0 i32.gt_s
+    #|    (select (result f64))
+    #|    local.tee $d
+    #|    global.set $gf64
+    #|    i32.const 24 global.get $gf64 f64.store 1
+    #|    global.get $gf32 f32.abs f32.neg
+    #|    f32.const -5.0 f32.copysign
+    #|    f32.const 4.25
+    #|    local.get $c
+    #|    select
+    #|    local.tee $s
+    #|    global.set $gf32
+    #|    i32.const 12 global.get $gf32 f32.store 1
+    #|    i32.const 24 f64.load 1
+    #|    v128.const f64x2 1.5 -2.5 f64x2.extract_lane 1 f64.copysign
+    #|    i32.const 12 f32.load 1
+    #|    v128.const f32x4 1.0 -2.0 3.0 -4.0 f32x4.extract_lane 3 f32.add
+    #|    local.get $d i64.trunc_sat_f64_s
+    #|    local.get $s i32.trunc_f32_s))
+  for mode in [@testsuite.Nova, Jit] {
+    for c in [-1, 0, 1] {
+      inspect(
+        @testsuite.compare_jit_interp(wat, "run", [I32(c)], mode~),
+        content="matched",
+      )
+    }
+  }
+}

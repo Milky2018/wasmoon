@@ -1,17 +1,11 @@
 ///|
-
-///|
-/// Reusable per-context compiler scratch buffers avoiding 11+ heap allocations
+/// Reusable per-context compiler scratch buffers avoiding 18+ heap allocations
 /// per compiled function across large modules.
 priv struct CompileScratch {
-  mut slot_kind_buf : FixedArray[Byte]
+  mut slot_kind_buf : FixedArray[SlotKind]
   mut slot_reg_buf : FixedArray[Int32]
-  gpr_use : FixedArray[Int32]
-  gpr_local : FixedArray[Int32]
-  loop_gpr_owner : FixedArray[Int32]
-  fpr_use : FixedArray[Int32]
-  fpr_local : FixedArray[Int32]
-  loop_fpr_owner : FixedArray[Int32]
+  gpr_pool : RegPool
+  fpr_pool : RegPool
   reconcile_scratch : FixedArray[Int32]
   loop_g_slots : FixedArray[Int32]
   loop_f_slots : FixedArray[Int32]
@@ -28,14 +22,10 @@ priv struct CompileScratch {
 ///|
 fn CompileScratch::new() -> CompileScratch {
   {
-    slot_kind_buf: FixedArray::make(256, SLOT_KIND_INT),
+    slot_kind_buf: FixedArray::make(256, IntSlot),
     slot_reg_buf: FixedArray::make(256, -1),
-    gpr_use: FixedArray::make(12, 0),
-    gpr_local: FixedArray::make(12, -1),
-    loop_gpr_owner: FixedArray::make(12, -1),
-    fpr_use: FixedArray::make(12, 0),
-    fpr_local: FixedArray::make(12, -1),
-    loop_fpr_owner: FixedArray::make(12, -1),
+    gpr_pool: RegPool::new(),
+    fpr_pool: RegPool::new(),
     reconcile_scratch: FixedArray::make(12, -1),
     loop_g_slots: FixedArray::make(16, -1),
     loop_f_slots: FixedArray::make(16, -1),
@@ -65,7 +55,6 @@ pub struct Context {
   page_size_log2 : Array[Int32]
   memory0_offset : Int32
   memory0_base_offset : Int32
-  memory0_size_offset : Int32
   memories_offset : Int32
   table_sizes_offset : Int32
   globals : Array[@types.ValueType]
@@ -90,7 +79,6 @@ pub fn Context::new(
   poll~ : @native.ExternalSymbol?,
   memory0_offset~ : Int32,
   memory0_base_offset~ : Int32 = -1,
-  memory0_size_offset~ : Int32 = -1,
   memories_offset~ : Int32,
   table_sizes_offset~ : Int32,
   globals_offset~ : Int32,
@@ -160,7 +148,6 @@ pub fn Context::new(
     page_size_log2,
     memory0_offset,
     memory0_base_offset,
-    memory0_size_offset,
     memories_offset,
     table_sizes_offset,
     globals,
@@ -296,74 +283,81 @@ fn CacheState::enter(
     }
   }
 
+  // Process all register-passed parameters before `CallStack` parameters so
+  // `r11` (holding a staged `rcx` parameter across `rep stosq` on x64) can
+  // never be overwritten by an earlier stack-passed FP/SIMD parameter copy.
   for i in 1..<plan.arguments.length() {
-    let slot = self.locals[i].slot()
-    let dst = slot * 8
-    let kind = self.slot_kind[slot]
-    let arg = plan.arguments[i]
-    match arg {
-      CallRegister(r) =>
-        if !poll_at_entry && kind == SLOT_KIND_INT && r.class is Int {
-          let src_reg = if rcx_in_r11 && r.id == 1 { 11 } else { r.id }
-          incoming_gpr_mask = incoming_gpr_mask & (1 << src_reg).lnot()
-          let direct_pid = self.gpr_to_pid[src_reg]
-          if direct_pid >= 0 && self.gpr_use[direct_pid] == 0 {
-            self.bind_local_gpr(slot, direct_pid, dirty=true)
-          } else {
-            let mut chosen = -1
-            for pid, phys in self.gpr_regs {
-              if self.gpr_use[pid] == 0 &&
-                (incoming_gpr_mask & (1 << phys)) == 0 {
-                chosen = pid
-                break
-              }
-            }
-            if chosen >= 0 {
-              out.mov(self.gpr_regs[chosen], src_reg)
-              self.bind_local_gpr(slot, chosen, dirty=true)
-            } else {
-              out.store(src_reg, dst)
-            }
-          }
-        } else if !poll_at_entry &&
-          (kind == SLOT_KIND_F32 || kind == SLOT_KIND_F64) &&
-          !(r.class is Int) {
-          let wide = kind == SLOT_KIND_F64
-          incoming_fpr_mask = incoming_fpr_mask & (1 << r.id).lnot()
-          let direct_pid = self.fpr_to_pid[r.id]
-          if direct_pid >= 0 && self.fpr_use[direct_pid] == 0 {
-            self.bind_local_fpr(slot, direct_pid, wide, dirty=true)
-          } else {
-            let mut chosen = -1
-            for pid, phys in self.fpr_regs {
-              if self.fpr_use[pid] == 0 &&
-                (incoming_fpr_mask & (1 << phys)) == 0 {
-                chosen = pid
-                break
-              }
-            }
-            if chosen >= 0 {
-              out.fp_mov(self.fpr_regs[chosen], r.id)
-              self.bind_local_fpr(slot, chosen, wide, dirty=true)
-            } else {
-              out.fp_slot(r.id, dst, true)
-            }
-          }
-        } else if r.class is Int {
-          let src_reg = if rcx_in_r11 && r.id == 1 { 11 } else { r.id }
-          incoming_gpr_mask = incoming_gpr_mask & (1 << src_reg).lnot()
-          out.store(src_reg, dst)
-        } else if kind == SLOT_KIND_V128 {
-          incoming_fpr_mask = incoming_fpr_mask & (1 << r.id).lnot()
-          out.vector_slot(r.id, dst, true)
+    if plan.arguments[i] is CallRegister(r) {
+      let slot = self.locals[i].slot()
+      let dst = slot * 8
+      let kind = self.slot_kind[slot]
+      if !poll_at_entry && kind == IntSlot && r.class is Int {
+        let src_reg = if rcx_in_r11 && r.id == 1 { 11 } else { r.id }
+        incoming_gpr_mask = incoming_gpr_mask & (1 << src_reg).lnot()
+        let direct_pid = self.gpr.to_pid[src_reg]
+        if direct_pid >= 0 && self.gpr.use_count[direct_pid] == 0 {
+          self.bind_local_gpr(slot, direct_pid, dirty=true)
         } else {
-          incoming_fpr_mask = incoming_fpr_mask & (1 << r.id).lnot()
-          out.fp_slot(r.id, dst, true)
+          let mut chosen = -1
+          for pid, phys in self.gpr.regs {
+            if self.gpr.use_count[pid] == 0 &&
+              (incoming_gpr_mask & (1 << phys)) == 0 {
+              chosen = pid
+              break
+            }
+          }
+          if chosen >= 0 {
+            out.mov(self.gpr.regs[chosen], src_reg)
+            self.bind_local_gpr(slot, chosen, dirty=true)
+          } else {
+            out.store(src_reg, dst)
+          }
         }
-      CallStack(offset) => {
+      } else if !poll_at_entry &&
+        (kind == F32Slot || kind == F64Slot) &&
+        !(r.class is Int) {
+        let wide = kind == F64Slot
+        incoming_fpr_mask = incoming_fpr_mask & (1 << r.id).lnot()
+        let direct_pid = self.fpr.to_pid[r.id]
+        if direct_pid >= 0 && self.fpr.use_count[direct_pid] == 0 {
+          self.bind_local_fpr(slot, direct_pid, wide, dirty=true)
+        } else {
+          let mut chosen = -1
+          for pid, phys in self.fpr.regs {
+            if self.fpr.use_count[pid] == 0 &&
+              (incoming_fpr_mask & (1 << phys)) == 0 {
+              chosen = pid
+              break
+            }
+          }
+          if chosen >= 0 {
+            out.fp_mov(self.fpr.regs[chosen], r.id)
+            self.bind_local_fpr(slot, chosen, wide, dirty=true)
+          } else {
+            out.fp_slot(r.id, dst, true)
+          }
+        }
+      } else if r.class is Int {
+        let src_reg = if rcx_in_r11 && r.id == 1 { 11 } else { r.id }
+        incoming_gpr_mask = incoming_gpr_mask & (1 << src_reg).lnot()
+        out.store(src_reg, dst)
+      } else if kind == V128Slot {
+        incoming_fpr_mask = incoming_fpr_mask & (1 << r.id).lnot()
+        out.vector_slot(r.id, dst, true)
+      } else {
+        incoming_fpr_mask = incoming_fpr_mask & (1 << r.id).lnot()
+        out.fp_slot(r.id, dst, true)
+      }
+    }
+  }
+  if plan.stack_size > 0 {
+    for i in 1..<plan.arguments.length() {
+      if plan.arguments[i] is CallStack(offset) {
+        let slot = self.locals[i].slot()
+        let dst = slot * 8
         out.load(11, out.fp, 16 + offset)
         out.store(11, dst)
-        if kind == SLOT_KIND_V128 {
+        if self.slot_kind[slot] == V128Slot {
           out.load(11, out.fp, 24 + offset)
           out.store(11, dst + 8)
         }
@@ -675,11 +669,7 @@ fn CacheState::leave(self : CacheState, plan : @abi.InternalCallPlan) -> Unit {
         Slot(s) => self.out.fp_slot(r.id, s * 8, false)
         _ => {
           self.read(val, 0)
-          if self.out.arm {
-            self.out.a.emit_word(0x9e670000U | r.id.reinterpret_as_uint())
-          } else {
-            self.out.x.x86_emit_movq_xmm_r64(r.id, 0)
-          }
+          self.out.gpr_to_fpr(r.id, 0, true)
         }
       }
       self.out.ret(plan.stack_size)
@@ -779,11 +769,7 @@ fn CacheState::runtime_call(
     }
   }
   if context {
-    if out.vmctx_reg >= 0 {
-      out.mov(regs[0], out.vmctx_reg)
-    } else {
-      out.load(regs[0], out.sp, 0)
-    }
+    out.load_vmctx_to(regs[0])
   }
   if extra {
     out.adjust(16, true)
