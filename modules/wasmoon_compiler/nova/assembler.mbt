@@ -161,11 +161,7 @@ fn Asm::load_vmctx_to(self : Asm, dst : Int32) -> Unit {
 
 ///|
 fn Asm::pc(self : Asm) -> Int32 {
-  if self.arm {
-    self.a.position()
-  } else {
-    self.x.position()
-  }
+  self.code.length()
 }
 
 ///|

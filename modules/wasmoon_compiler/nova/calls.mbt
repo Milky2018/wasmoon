@@ -1,6 +1,6 @@
 ///|
-/// Reusable per-context compiler scratch buffers avoiding 18+ heap allocations
-/// per compiled function across large modules.
+/// Reusable per-context compiler scratch buffers. Stacks of instruction views
+/// stay function-local so popped frames cannot retain entire decoded bodies.
 priv struct CompileScratch {
   code_buf : Array[Byte]
   source_buf : Array[@obj.CompactSourceSite]
@@ -14,11 +14,8 @@ priv struct CompileScratch {
   locals_buf : Array[Location]
   stack_buf : Array[Location]
   homes_buf : Array[Int32]
-  frames_buf : Array[Control]
   slow_paths_buf : Array[OsrExit]
   osr_signatures_buf : Map[Array[@types.ValueType], @types.FuncType?]
-  scan_stack : Array[ScanFrame[Int32]]
-  preseed_stack : Array[ScanFrame[Bool]]
 }
 
 ///|
@@ -36,11 +33,8 @@ fn CompileScratch::new() -> CompileScratch {
     locals_buf: Array(capacity=64),
     stack_buf: Array(capacity=32),
     homes_buf: Array(capacity=32),
-    frames_buf: Array(capacity=16),
     slow_paths_buf: [],
     osr_signatures_buf: {},
-    scan_stack: Array(capacity=8),
-    preseed_stack: Array(capacity=8),
   }
 }
 
@@ -232,7 +226,7 @@ fn Context::call_layout(
 fn CacheState::enter(
   self : CacheState,
   plan : @abi.InternalCallPlan,
-  body : ReadOnlyArray[@types.Instruction],
+  body : ArrayView[@types.Instruction],
   poll_at_entry~ : Bool = false,
 ) -> Unit {
   let out = self.out

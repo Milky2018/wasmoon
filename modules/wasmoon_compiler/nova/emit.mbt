@@ -23,7 +23,25 @@ fn Compiler::next_target_slot(self : Compiler) -> SlotHint {
 }
 
 ///|
+/// Keep frequent stack operations in the instruction loop, outside the
+/// large dispatch frame used for calls, vector operations and control flow.
+#inline
 fn Compiler::emit(self : Compiler, op : @types.Instruction) -> Unit raise Error {
+  match op {
+    LocalGet(i) => self.cache.local_get(i)
+    LocalSet(i) => self.cache.write_local(i, false)
+    LocalTee(i) => self.cache.write_local(i, true)
+    I32Const(n) => self.cache.push(Const(n.to_int64()))
+    I64Const(n) => self.cache.push(Const(n))
+    _ => self.emit_other(op)
+  }
+}
+
+///|
+fn Compiler::emit_other(
+  self : Compiler,
+  op : @types.Instruction,
+) -> Unit raise Error {
   let cache = self.cache
   let out = cache.out
   match op {
@@ -34,12 +52,12 @@ fn Compiler::emit(self : Compiler, op : @types.Instruction) -> Unit raise Error 
     }
     Block(t, body) | Loop(t, body) => {
       let (p, r) = self.ctx.arity(t)
-      self.enter(body, p, r, loop_=op is Loop(_, _))
+      self.enter(body[:], p, r, loop_=op is Loop(_, _))
     }
     If(t, yes, no) => {
       self.conditional_paths += 1
       let (p, r) = self.ctx.arity(t)
-      self.enter(yes, p, r, else_=no)
+      self.enter(yes[:], p, r, else_=no[:])
     }
     TryTable(t, handlers, body) => self.try_table(t, handlers, body)
     Throw(t) => {
@@ -467,11 +485,8 @@ fn Compiler::emit(self : Compiler, op : @types.Instruction) -> Unit raise Error 
         }
       }
     }
-    LocalGet(i) => cache.local_get(i)
-    LocalSet(i) => cache.write_local(i, false)
-    LocalTee(i) => cache.write_local(i, true)
-    I32Const(n) => cache.push(Const(n.to_int64()))
-    I64Const(n) => cache.push(Const(n))
+    LocalGet(_) | LocalSet(_) | LocalTee(_) | I32Const(_) | I64Const(_) =>
+      abort("already emitted inline")
     I32Clz => cache.count_bits(false)
     I64Clz => cache.count_bits(true)
     I32Ctz => cache.count_bits(false, trailing=true)

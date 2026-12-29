@@ -1,4 +1,57 @@
 ///|
+test "Nova flat decoding preserves control boundaries, source sites and OSR exits" {
+  let wat =
+    #|(module
+    #|  (func (param i32) (result i32) (local i32)
+    #|    i32.const -64 local.set 1
+    #|    local.get 0 if
+    #|      block
+    #|        br 0
+    #|        loop i32.const 1 if nop else unreachable end end
+    #|      end
+    #|      i32.const 63 local.set 1
+    #|    else
+    #|      loop
+    #|        local.get 0 if i32.const -65 local.set 1 else nop end
+    #|        local.get 0 i32.const 1 i32.sub local.tee 0 br_if 0
+    #|      end
+    #|    end
+    #|    local.get 1 i32.const 64 i32.add))
+  let bytes = @encoder.encode_bytes(@core_wat.parse(wat))
+  let (module_, sources) = @parser.parse_module_with_sources(bytes)
+  let tree = @validator.ValidatedModule::new(module_)
+  let flat = @validator.ValidatedModule::from_skeleton(
+    @parser.parse_module_skeleton(bytes),
+  )
+  for target in [NativeTarget::AArch64, X64] {
+    for budget in [None, Some(100)] {
+      let a = NovaCompiler::prepare(tree, target, instruction_sources=sources)
+      let b = NovaCompiler::prepare(flat, target)
+      assert_eq(b.compile_function(0, budget~), a.compile_function(0, budget~))
+      assert_eq(b.osr, a.osr)
+      assert_false(b.decoded_mask[0])
+    }
+  }
+}
+
+///|
+test "Nova checks deferred bodies before emitting baseline code" {
+  let bytes = @encoder.encode_bytes(
+    @core_wat.parse("(module (func (result i32) i64.const 0))"),
+  )
+  let input = @validator.ValidatedModule::from_trusted_cache_skeleton(
+    @parser.parse_module_skeleton(bytes),
+  )
+  assert_true(input.prevalidated_flat_body(0) is None)
+  try NovaCompiler::prepare(input, AArch64).compile_function(0) catch {
+    ValidationFailed(_) => ()
+    e => fail("unexpected error: \{e}")
+  } noraise {
+    _ => fail("accepted a function with an invalid result type")
+  }
+}
+
+///|
 test "Nova compact ranges match exported sites and exclude synthetic code on both targets" {
   let bytes = @encoder.encode_bytes(
     @core_wat.parse(

@@ -60,16 +60,44 @@ let arity_single_ref : ReadOnlyArray[@native.ValueType] = [GcRef64]
 
 ///|
 priv struct ScanFrame[T] {
-  ops : ReadOnlyArray[@types.Instruction]
+  ops : ArrayView[@types.Instruction]
   mut cursor : Int32
   state : T
 }
 
 ///|
+fn[T] ScanFrame::child(
+  self : ScanFrame[T],
+  flat : @parser.FlatBody?,
+  inner : ReadOnlyArray[@types.Instruction],
+) -> ArrayView[@types.Instruction] {
+  guard flat is Some(b) else { return inner[:] }
+  let start = self.ops.start_offset() + self.cursor
+  let (_, end) = b.bounds(start - 1)
+  self.cursor += end - start
+  b.instructions()[start:end]
+}
+
+///|
+fn[T] ScanFrame::arms(
+  self : ScanFrame[T],
+  flat : @parser.FlatBody?,
+  yes : ReadOnlyArray[@types.Instruction],
+  no : ReadOnlyArray[@types.Instruction],
+) -> (ArrayView[@types.Instruction], ArrayView[@types.Instruction]) {
+  guard flat is Some(b) else { return (yes[:], no[:]) }
+  let start = self.ops.start_offset() + self.cursor
+  let (split, end) = b.bounds(start - 1)
+  self.cursor += end - start
+  let ops = b.instructions()
+  (ops[start:split], ops[split:end])
+}
+
+///|
 priv struct Control {
-  mut body : ReadOnlyArray[@types.Instruction]
+  mut body : ArrayView[@types.Instruction]
   mut cursor : Int32
-  mut alternative : (Int32, ReadOnlyArray[@types.Instruction])?
+  mut alternative : (Int32, ArrayView[@types.Instruction])?
   base : Int32
   params : ReadOnlyArray[@native.ValueType]
   results : ReadOnlyArray[@native.ValueType]
@@ -87,8 +115,11 @@ priv struct Control {
 ///|
 priv struct Compiler {
   ctx : Context
+  flat : @parser.FlatBody?
+  locals : ReadOnlyArray[@types.ValueType]
   cache : CacheState
   frames : Array[Control]
+  preseed_stack : Array[ScanFrame[Bool]]
   index : Int32
   budget : Int32?
   plan : @abi.InternalCallPlan
@@ -123,7 +154,7 @@ fn Compiler::refresh_loop_affinity(self : Compiler) -> Unit {
 /// pre-load hot loop locals before binding the loop header.
 fn Compiler::preseed_loop_locals(
   self : Compiler,
-  body : ReadOnlyArray[@types.Instruction],
+  body : ArrayView[@types.Instruction],
 ) -> Unit {
   let cache = self.cache
   let g_seed = self.loop_g_seed
@@ -132,7 +163,7 @@ fn Compiler::preseed_loop_locals(
   f_seed.reset()
   let mut budget = 64
   let mut top_call_seen = false
-  let work = self.ctx.scratch.preseed_stack
+  let work = self.preseed_stack
   work.clear()
   work.push({ ops: body, cursor: 0, state: true, })
 
@@ -159,9 +190,12 @@ fn Compiler::preseed_loop_locals(
           }
         }
       }
-      Block(_, inner) | Loop(_, inner) =>
-        work.push({ ops: inner, cursor: 0, state: at_top, })
+      Block(_, inner) | Loop(_, inner) => {
+        let ops = frame.child(self.flat, inner)
+        work.push({ ops, cursor: 0, state: at_top, })
+      }
       If(_, yes, no) => {
+        let (yes, no) = frame.arms(self.flat, yes, no)
         if !no.is_empty() {
           work.push({ ops: no, cursor: 0, state: false, })
         }
@@ -172,8 +206,13 @@ fn Compiler::preseed_loop_locals(
       | CallIndirect(_, _)
       | ReturnCallIndirect(_, _)
       | CallRef(_)
-      | ReturnCallRef(_)
-      | TryTable(_, _, _) => if at_top { top_call_seen = true }
+      | ReturnCallRef(_) => if at_top { top_call_seen = true }
+      TryTable(_, _, inner) => {
+        frame.child(self.flat, inner) |> ignore
+        if at_top {
+          top_call_seen = true
+        }
+      }
       _ => ()
     }
   }
@@ -184,14 +223,31 @@ fn Compiler::preseed_loop_locals(
 ///|
 fn Compiler::enter(
   self : Compiler,
-  body : ReadOnlyArray[@types.Instruction],
+  body : ArrayView[@types.Instruction],
   params : ReadOnlyArray[@native.ValueType],
   results : ReadOnlyArray[@native.ValueType],
   handler? : Int32,
   loop_~ : Bool = false,
-  else_? : ReadOnlyArray[@types.Instruction],
+  else_? : ArrayView[@types.Instruction],
   root_frame~ : Bool = false,
 ) -> Unit {
+  let (body, else_) = if !root_frame && self.flat is Some(flat) {
+    // The parent resumes after both arms. Keep lookahead within each arm.
+    let (split, end) = flat.bounds(self.ordinal - 1)
+    let parent = self.frames[self.frames.length() - 1]
+    parent.cursor = end - parent.body.start_offset()
+    let ops = flat.instructions()
+    (
+      ops[self.ordinal:split],
+      if else_ is Some(_) {
+        Some(ops[split:end])
+      } else {
+        None
+      },
+    )
+  } else {
+    (body, else_)
+  }
   let cache = self.cache
   let out = cache.out
   let skip = if else_ is Some(_) { self.false_condition() } else { RawEq }
@@ -547,7 +603,8 @@ fn classify_pin_leaf(
 ///|
 fn Context::scan_pins(
   self : Context,
-  body : ReadOnlyArray[@types.Instruction],
+  body : ArrayView[@types.Instruction],
+  flat : @parser.FlatBody?,
   has_budget : Bool,
   has_poll : Bool,
   total_locals : Int32,
@@ -563,8 +620,7 @@ fn Context::scan_pins(
   // Reuse this walk to prove which of the first 32 locals are never read.
   // An OSR transfer can consume locals independently of local.get.
   let mut unread = if has_budget || total_locals == 0 { 0 } else { -1 }
-  let stack = self.scratch.scan_stack
-  stack.clear()
+  let stack : Array[ScanFrame[Int32]] = Array(capacity=8)
   stack.push({ ops: body, cursor: 0, state: 1, })
 
   while !stack.is_empty() {
@@ -595,14 +651,16 @@ fn Context::scan_pins(
         if has_budget || has_poll {
           vmctx_score += 4
         }
-        stack.push({ ops: inner, cursor: 0, state: 4, })
+        stack.push({ ops: frame.child(flat, inner), cursor: 0, state: 4, })
       }
-      Block(_, inner) => stack.push({ ops: inner, cursor: 0, state: weight, })
+      Block(_, inner) =>
+        stack.push({ ops: frame.child(flat, inner), cursor: 0, state: weight, })
       TryTable(_, _, inner) => {
         vmctx_score += weight
-        stack.push({ ops: inner, cursor: 0, state: weight, })
+        stack.push({ ops: frame.child(flat, inner), cursor: 0, state: weight, })
       }
       If(_, yes, no) => {
+        let (yes, no) = frame.arms(flat, yes, no)
         if !no.is_empty() {
           stack.push({ ops: no, cursor: 0, state: weight, })
         }
@@ -633,9 +691,10 @@ pub fn Context::compile_function(
   budget~ : Int32? = None,
   mutable_callee~ : ((Int32) -> Bool)? = None,
   sources~ : Array[@types.InstructionSource] = [],
+  flat~ : @parser.FlatBody? = None,
   osr~ : Map[(Int32, Int32), @types.FuncType]? = None,
 ) -> (@obj.UnlinkedCodeObject, Int32) raise Error {
-  self.compile_body(index, budget~, mutable_callee~, sources~, osr~).0
+  self.compile_body(index, budget~, mutable_callee~, sources~, flat~, osr~).0
 }
 
 ///|
@@ -646,18 +705,25 @@ pub fn Context::compile_body(
   budget~ : Int32?,
   mutable_callee~ : ((Int32) -> Bool)?,
   sources~ : Array[@types.InstructionSource],
+  flat~ : @parser.FlatBody? = None,
   osr~ : Map[(Int32, Int32), @types.FuncType]?,
 ) -> ((@obj.UnlinkedCodeObject, Int32), Int32) raise Error {
   guard index >= self.imports && index < self.signatures.length() else {
     raise CompileError("expected a defined function")
   }
-  let code = self.module_.codes[index - self.imports]
+  let (locals, body) = if flat is Some(b) {
+    (b.locals, b.instructions())
+  } else {
+    let code = self.module_.codes[index - self.imports]
+    (code.locals, code.body[:])
+  }
   let (plan, sig) = self.plan(index)
   let (pin_vmctx, pin_mem0, saved_gprs, unread_locals) = self.scan_pins(
-    code.body,
+    body,
+    flat,
     budget is Some(_),
     self.poll is Some(_),
-    sig.params.length() + code.locals.length(),
+    sig.params.length() + locals.length(),
   )
   let vmctx_reg = phys_reg_if(pin_vmctx, if self.arm { 19 } else { 3 })
   let mem0_reg = phys_reg_if(pin_mem0, if self.arm { 20 } else { 13 })
@@ -707,24 +773,26 @@ pub fn Context::compile_body(
   let cache = CacheState::new(
     out,
     sig.params,
-    code.locals,
+    locals,
     plan.result_area_size > 0,
     saved_gprs~,
     scratch~,
   )
-  cache.enter(plan, code.body, poll_at_entry=self.poll is Some(_))
+  cache.enter(plan, body, poll_at_entry=self.poll is Some(_))
   if self.poll is Some(poll) {
     cache.poll(poll)
   }
-  scratch.frames_buf.clear()
   scratch.slow_paths_buf.clear()
   if !scratch.osr_signatures_buf.is_empty() {
     scratch.osr_signatures_buf.clear()
   }
   let c : Compiler = {
     ctx: self,
+    flat,
+    locals,
     cache,
-    frames: scratch.frames_buf,
+    frames: Array(capacity=16),
+    preseed_stack: [],
     condition: None,
     handlers: 0,
     live: true,
@@ -745,7 +813,7 @@ pub fn Context::compile_body(
     loop_f_seed: scratch.loop_f_seed,
   }
   c.enter(
-    code.body,
+    body,
     arity_empty,
     ReadOnlyArray::from_array(sig.results[:]),
     root_frame=true,
@@ -761,6 +829,10 @@ pub fn Context::compile_body(
     c.ordinal += 1
     c.check_osr(op)
     if !c.live {
+      // Flat children are already visited in order, including OSR exclusions.
+      if flat is Some(_) {
+        continue
+      }
       match op {
         Block(_, body) | Loop(_, body) | TryTable(_, _, body) =>
           c.ordinal += c.count_dead(body)
@@ -770,7 +842,9 @@ pub fn Context::compile_body(
       continue
     }
     out.ordinal = c.ordinal
-    out.byte_offset = if c.ordinal <= sources.length() {
+    out.byte_offset = if flat is Some(b) {
+      b.byte_offset(c.ordinal - 1)
+    } else if c.ordinal <= sources.length() {
       let offset = sources[c.ordinal - 1].byte_offset
       guard offset >= 0 else {
         raise CompileError("invalid instruction source offset")
@@ -784,10 +858,11 @@ pub fn Context::compile_body(
       ExperimentalInstruction(_, _) as e => raise e
       e => raise CompileError("instruction \{c.ordinal}: \{e}")
     }
-    if out.pc() > start {
+    let length = out.pc() - start
+    if length > 0 {
       out.sources.push({
         offset: start,
-        length: out.pc() - start,
+        length,
         byte_offset: out.byte_offset,
         line: out.ordinal,
       })

@@ -71,5 +71,5 @@ fn Compiler::try_table(
   self.helper(ExceptionDelegate, [Imm(1)])
   out.bind(start)
   let (params, results) = self.ctx.arity(t)
-  self.enter(body, params, results, handler=id)
+  self.enter(body[:], params, results, handler=id)
 }

@@ -38,7 +38,7 @@ fn Compiler::osr_signature(
   let body = self.index - self.ctx.imports
   let ft = module_.validated_func_type_at(module_.funcs[body])
   let params = ft.params[:].to_owned()
-  params.append(module_.codes[body].locals[:])
+  params.append(self.locals[:])
   params.append(stack[:])
   let signature = @types.FuncType(params, ft.results)
   let sig = (self.ctx.signature)(signature)
@@ -81,7 +81,12 @@ fn Compiler::osr_label(
     }
   }
   let parent = self.frames[self.frames.length() - 2 - depth]
-  guard parent.body[parent.cursor - 1] is Loop(ty, _) else { return None }
+  let loop_op = if self.flat is Some(flat) {
+    flat.instructions()[dest.ordinal - 1]
+  } else {
+    parent.body[parent.cursor - 1]
+  }
+  guard loop_op is Loop(ty, _) else { return None }
   match ty {
     InlineType(ts, _) => stack.append(ts[:])
     TypeIndex(i) =>

@@ -18,6 +18,13 @@ test "binary instruction sources retain module offsets and nested subtree bounda
     sources[0].map(source => (source.byte_offset, source.subtree_end)),
     [(30, 4), (32, 4), (34, 3), (36, 4)],
   )
+  let flat = @parser.parse_module_skeleton(bytes).decode_flat_function_body(0)
+  assert_eq(flat.bounds(0), (4, 4))
+  assert_eq(flat.bounds(1), (3, 4))
+  for i, site in sources[0] {
+    assert_eq(flat.byte_offset(i), site.byte_offset)
+    assert_eq(flat.bounds(i).1, site.subtree_end)
+  }
   assert_true(
     @types.validate_instruction_sources(module_.codes[0].body, sources[0]),
   )
@@ -34,6 +41,26 @@ test "binary instruction sources retain module offsets and nested subtree bounda
   assert_false(
     @types.validate_instruction_sources(module_.codes[0].body, stale),
   )
+}
+
+///|
+test "flat decoding distinguishes short, multibyte and padded immediates" {
+  let bytes = make_wasm_module([
+    [0x01, 0x04, 0x01, 0x60, 0x00, 0x00],
+    [0x03, 0x02, 0x01, 0x00],
+    // 129 i32 locals, get 127, set 128, get 128, tee 127, drop, const 0, drop.
+    [
+      0x0a, 0x16, 0x01, 0x14, 0x01, 0x81, 0x01, 0x7f, 0x20, 0x7f, 0x21, 0x80, 0x01,
+      0x20, 0x80, 0x01, 0x22, 0x7f, 0x1a, 0x41, 0x80, 0x00, 0x1a, 0x0b,
+    ],
+  ])
+  let code = @parser.parse_module(bytes).codes[0]
+  let flat = @parser.parse_module_skeleton(bytes).decode_flat_function_body(
+    0,
+    charge_work=false,
+  )
+  assert_eq(flat.locals, code.locals)
+  assert_eq(flat.instructions().to_owned(), code.body[:].to_owned())
 }
 
 ///|

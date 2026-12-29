@@ -552,13 +552,27 @@ pub fn ModuleSkeleton::decode_function_body_with_sources(
   capture_sources~ : Bool = true,
   charge_work~ : Bool = true,
 ) -> (@types.FunctionCode, Array[@types.InstructionSource]) raise ParserError {
+  let parser = self.body_parser(index, charge_work)
+  defer (if charge_work { self.remaining_work.val = parser.remaining_work })
+  parse_one_function_body(
+    parser,
+    parser.pos,
+    self.code_ranges[2 * index + 1],
+    capture_sources,
+  )
+}
+
+///|
+fn ModuleSkeleton::body_parser(
+  self : ModuleSkeleton,
+  index : Int32,
+  charge_work : Bool,
+) -> Parser raise ParserError {
   let count = self.code_ranges.length() / 2
   guard index >= 0 && index < count else { raise UnexpectedEndOfInput }
-  let body_start = self.code_ranges[2 * index]
-  let body_len = self.code_ranges[2 * index + 1]
-  let parser : Parser = {
+  {
     data: self.bytes,
-    pos: body_start,
+    pos: self.code_ranges[2 * index],
     instruction_sources: None,
     has_data_count: self.has_data_count,
     types: self.types_snapshot,
@@ -574,8 +588,6 @@ pub fn ModuleSkeleton::decode_function_body_with_sources(
       None
     },
   }
-  defer (if charge_work { self.remaining_work.val = parser.remaining_work })
-  parse_one_function_body(parser, body_start, body_len, capture_sources)
 }
 
 ///|
