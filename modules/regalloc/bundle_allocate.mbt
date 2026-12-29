@@ -328,6 +328,14 @@ fn allocation_bundle_metrics(
   boundary_cost~ : Int32 = 0,
   ranges~ : LiveRangeSet = LiveRangeSet([]),
 ) -> BundleMetrics {
+  if segment_ids.length() == 1 && boundary_cost == 0 {
+    let segment = segments[segment_ids[0]]
+    return {
+      priority: ranges.program_range_length(segment.range),
+      weight: segment.weight.max(1),
+      has_fixed_constraint: segment.fixed_hint is Preferred(_),
+    }
+  }
   let mut priority = 0
   let mut weighted_cost = 0L
   let mut has_fixed_constraint = false
@@ -358,12 +366,13 @@ fn AllocationContext::for_session(
   initial_segments : Array[Array[Int32]],
   session : AllocationSession,
 ) -> AllocationContext {
-  session.context_priorities.clear()
-  session.context_weights.clear()
-  session.context_fixed_constraints.clear()
-  session.context_boundary_costs.clear()
-  session.context_minimals.clear()
-  session.context_spill_sets.clear()
+  let count = initial_segments.length()
+  session.context_priorities..clear().reserve_capacity(count)
+  session.context_weights..clear().reserve_capacity(count)
+  session.context_fixed_constraints..clear().reserve_capacity(count)
+  session.context_boundary_costs..clear().reserve_capacity(count)
+  session.context_minimals..clear().reserve_capacity(count)
+  session.context_spill_sets..clear().reserve_capacity(count)
   {
     segments: initial_segments,
     priorities: session.context_priorities,
@@ -372,7 +381,7 @@ fn AllocationContext::for_session(
     boundary_costs: session.context_boundary_costs,
     minimals: session.context_minimals,
     spill_sets: session.context_spill_sets,
-    states: [],
+    states: Array(capacity=count),
   }
 }
 
@@ -835,13 +844,14 @@ fn record_bundle_allocation(
   occupied : RegisterAllocationIndex,
   preferred_by_value : Array[Int32],
   spill_sets : Array[SpillSet],
+  single_parent~ : Int32 = -1,
 ) -> Unit {
   let reg = environment.allocatable_regs[register]
   for segment_id in context.segments[bundle] {
     let segment = segments[segment_id]
     segments[segment_id] = { ..segment, location: SegmentReg(reg), }
     preferred_by_value[segment.value.id] = register
-    occupied.insert(register, segment_id)
+    occupied.insert(register, segment_id, parent=single_parent)
   }
   let spill_set = context.spill_sets[bundle]
   spill_sets[spill_set] = { ..spill_sets[spill_set], hint: register, }
@@ -1523,7 +1533,7 @@ fn[F : FunctionView] allocate_bundles(
   let clobbers = build_register_clobber_index(
     function,
     environment,
-    ranges.block_order,
+    ranges,
     register_indexes,
     index=session.clobber_index,
   )
@@ -1590,72 +1600,57 @@ fn[F : FunctionView] allocate_bundles(
       session.reuse_peer_targets,
       reuse_order,
     )
-    let mut free_register : Int32? = None
     let class = segments[bundle_segments[0]].value.class
     let register_count = register_order.length() + registers.length()
     // A single range can usually take a free register. In that case there
     // is no need to compute split points or eviction costs for earlier choices.
     let single = bundle_segments.length() == 1
-    if single {
+    if single || !reuse_order.is_empty() {
       let { start, end, .. } = occupied.nodes[bundle_segments[0]]
-      fn check_single_free(register : Int32) -> Bool {
-        if register < 0 || registers[register].class != class {
-          return false
-        }
-        statistics.register_probes += 1
-        let assigned = occupied.seek_key(register, start)
-        // Scoring revisits these slots before any allocation changes.
-        if assigned >= 0 {
-          statistics.occupied_segments_scanned += 1
-          if occupied.nodes[assigned].start <= end {
-            probe_starts[register] = Occupied(assigned)
-            return false
+      // Try hints, then reusable inputs, then the remaining machine order.
+      // Keep the original order intact for eviction scoring below.
+      let preferred = register_order.length() + reuse_order.length()
+      let limit = if single {
+        preferred + registers.length()
+      } else {
+        preferred
+      }
+      for i in 0..<limit {
+        let register = if i < register_order.length() {
+          register_order[i]
+        } else if i < preferred {
+          reuse_order[i - register_order.length()]
+        } else {
+          let slot = i - preferred
+          if register_order_marks[slot] || reuse_order.contains(slot) {
+            continue
           }
+          slot
         }
-        let clobber = clobbers.first_intersection(
-          register, bundle_segments, occupied,
-        )
-        if !clobber.present {
-          return true
+        if registers[register].class != class {
+          continue
         }
-        // No allocated segment overlaps. Only this reservation can split us.
-        probe_starts[register] = Reserved(clobber.point)
-        false
-      }
-      for register in register_order {
-        if check_single_free(register) {
-          free_register = Some(register)
-          break
-        }
-      }
-      if free_register is None {
-        for register in reuse_order {
-          if check_single_free(register) {
-            free_register = Some(register)
-            break
+        let parent = if single {
+          statistics.register_probes += 1
+          let search = occupied.search(register, start)
+          let assigned = search.first
+          // Scoring revisits these slots before any allocation changes.
+          if assigned >= 0 {
+            statistics.occupied_segments_scanned += 1
+            if occupied.nodes[assigned].start <= end {
+              probe_starts[register] = Occupied(assigned)
+              continue
+            }
           }
-        }
-      }
-      if free_register is None {
-        for candidate in register_order.length()..<register_count {
-          let register = bundle_register_candidate(
-            register_order, register_order_marks, candidate,
+          let clobber = clobbers.first_intersection(
+            register, bundle_segments, occupied,
           )
-          if register < 0 || reuse_order.contains(register) {
+          if clobber.present {
+            probe_starts[register] = Reserved(clobber.point)
             continue
           }
-          if check_single_free(register) {
-            free_register = Some(register)
-            break
-          }
-        }
-      }
-    } else if !reuse_order.is_empty() {
-      let probe_first_free_in = fn(order : Array[Int32]) -> Int32? {
-        for register in order {
-          if registers[register].class != class {
-            continue
-          }
+          search.parent
+        } else {
           probe_id = probe_id + 1
           probe_bundle_register(
             bundle,
@@ -1670,23 +1665,24 @@ fn[F : FunctionView] allocate_bundles(
             statistics,
             conflict_policy=reject_conflicts(),
           )
-          if !probe.clobbered && probe.conflicts.is_empty() {
-            return Some(register)
+          if probe.clobbered || !probe.conflicts.is_empty() {
+            continue
           }
+          -1
         }
-        None
+        record_bundle_allocation(
+          bundle,
+          context,
+          register,
+          environment,
+          segments,
+          occupied,
+          preferred_by_value,
+          spill_sets,
+          single_parent=parent,
+        )
+        continue allocate~
       }
-      free_register = probe_first_free_in(register_order)
-      if free_register is None {
-        free_register = probe_first_free_in(reuse_order)
-      }
-    }
-    if free_register is Some(register) {
-      record_bundle_allocation(
-        bundle, context, register, environment, segments, occupied, preferred_by_value,
-        spill_sets,
-      )
-      continue allocate~
     }
     let mut eviction : Int32? = None
     eviction_conflicts.clear()

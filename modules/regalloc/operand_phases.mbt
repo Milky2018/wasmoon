@@ -1,4 +1,14 @@
 ///|
+fn operand_writes_early(operand : Operand) -> Bool {
+  operand.timing is Early && !(operand.role is Use)
+}
+
+///|
+fn operand_reads_late(operand : Operand) -> Bool {
+  operand.timing is Late && !(operand.role is Def)
+}
+
+///|
 /// At a phase boundary, a pure definition can start a new lifetime at the
 /// same point where we query the old value. Reads observe the phase entry.
 fn live_on_phase_entry(
@@ -125,8 +135,7 @@ fn link_internal_reads(
   forwarded : Array[Bool],
 ) -> ArrayView[Operand] {
   forwarded.clear()
-  guard operands.any(operand_reads_late) &&
-    operands.any(op => op.timing is Early && !(op.role is Use)) else {
+  guard operands.any(operand_reads_late) && operands.any(operand_writes_early) else {
     return operands
   }
   let readers : Map[(Int32, RegClass), Array[Int32]] = Map([])
@@ -141,7 +150,7 @@ fn link_internal_reads(
   }
   let mut groups : UnionFind? = None
   for producer, def in operands {
-    if def.timing is Early && !(def.role is Use) {
+    if operand_writes_early(def) {
       guard readers.get((def.vreg.id, def.vreg.class)) is Some(indices) else {
         continue
       }
@@ -237,7 +246,7 @@ fn OperandPhases::with_operand(
     } else {
       self.late
     },
-    early_def: if op.timing is Early && !(op.role is Use) {
+    early_def: if operand_writes_early(op) {
       Present(op.vreg)
     } else {
       self.early_def

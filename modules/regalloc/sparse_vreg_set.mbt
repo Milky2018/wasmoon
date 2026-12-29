@@ -1,6 +1,13 @@
 ///|
+#valtype
+priv struct SparseWord {
+  id : Int32
+  bits : UInt64
+}
+
+///|
 priv enum SparseVRegWords {
-  Small(Array[(Int32, UInt64)])
+  Small(Array[SparseWord])
   Large(Map[Int32, UInt64])
 }
 
@@ -34,8 +41,8 @@ fn SparseVRegSet::word(self : SparseVRegSet, word_id : Int32) -> UInt64 {
   match self {
     Sparse(words=Small(entries)) => {
       for entry in entries {
-        if entry.0 == word_id {
-          return entry.1
+        if entry.id == word_id {
+          return entry.bits
         }
       }
       0UL
@@ -59,11 +66,11 @@ fn SparseVRegSet::set_word(
   match self {
     Sparse(words=Small(entries)) as sparse => {
       for index, entry in entries {
-        if entry.0 == word_id {
+        if entry.id == word_id {
           if bits == 0UL {
             entries.remove(index) |> ignore
           } else {
-            entries[index] = (word_id, bits)
+            entries[index] = { id: word_id, bits, }
           }
           return
         }
@@ -72,11 +79,11 @@ fn SparseVRegSet::set_word(
         return
       }
       if entries.length() < 8 {
-        entries.push((word_id, bits))
+        entries.push({ id: word_id, bits, })
       } else {
         let words : Map[Int32, UInt64] = Map([])
         for entry in entries {
-          words[entry.0] = entry.1
+          words[entry.id] = entry.bits
         }
         words[word_id] = bits
         sparse.words = Large(words)
@@ -157,7 +164,7 @@ fn SparseVRegSet::union_with(
   match other {
     Sparse(words=Small(entries)) =>
       for entry in entries {
-        if self.merge_word(entry.0, entry.1) {
+        if self.merge_word(entry.id, entry.bits) {
           changed = true
         }
       }
@@ -200,7 +207,10 @@ fn SparseVRegSet::union_without(
   match other {
     Sparse(words=Small(entries)) =>
       for entry in entries {
-        if self.merge_word(entry.0, entry.1 & excluded.word(entry.0).lnot()) {
+        if self.merge_word(
+            entry.id,
+            entry.bits & excluded.word(entry.id).lnot(),
+          ) {
           changed = true
         }
       }
@@ -242,7 +252,7 @@ fn SparseVRegSet::write_sorted_values(
   match self {
     Sparse(words=Small(entries)) =>
       for entry in entries {
-        append_word(values, entry.0, entry.1)
+        append_word(values, entry.id, entry.bits)
       }
     Sparse(words=Large(words)) =>
       for word_id, bits in words {

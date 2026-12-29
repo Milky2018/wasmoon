@@ -144,7 +144,10 @@ fn PhysicalRegisterIndex::find(
   registers : Array[PhysicalReg],
   register : PhysicalReg,
 ) -> Int32? {
-  if self.stride > 0 && register.id >= 0 && register.id < self.stride {
+  if self.stride > 0 && register.id >= 0 {
+    if register.id >= self.stride {
+      return None
+    }
     let index = self.indexes[physical_register_class_index(register.class) *
       self.stride +
       register.id]
@@ -185,13 +188,16 @@ fn RegisterClobberIndex::reset(
 fn[F : FunctionView] build_register_clobber_index(
   function : F,
   environment : MachineEnv,
-  block_order : Array[Int32],
+  ranges : LiveRangeSet,
   register_indexes : PhysicalRegisterIndex,
   index~ : RegisterClobberIndex,
 ) -> RegisterClobberIndex {
   index.reset(environment.allocatable_regs.length())
   let timings : FixedArray[OperandTiming] = [Early, Late]
-  for block in 0..<function.block_count() {
+  // Record events in allocation order to avoid sorting each register's list.
+  // At the same point, clobbers precede fixed Early operands.
+  let block_order = ranges.block_order
+  for block in ranges.blocks_by_order {
     for instruction_index in 0..<function.block_instruction_count(block) {
       let instruction = function.block_instruction_at(block, instruction_index)
       let early = ProgramPoint(block, instruction_index * 2)
@@ -230,19 +236,6 @@ fn[F : FunctionView] build_register_clobber_index(
           }
         }
       }
-    }
-  }
-  let block_order_is_monotonic = for block in 1..<function.block_count() {
-    if program_point_block_order(ProgramPoint(block - 1, 0), block_order) >
-      program_point_block_order(ProgramPoint(block, 0), block_order) {
-      break false
-    }
-  } nobreak {
-    true
-  }
-  if !block_order_is_monotonic {
-    for events in index.by_register {
-      events.sort_by((left, right) => left.key.compare(right.key))
     }
   }
   // Events are recorded once per physical register. Bundle probes use the

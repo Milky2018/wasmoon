@@ -473,6 +473,7 @@ test "production allocation assigns an SSA bundle atomically" {
 test "production allocation evicts then splits a cheaper long bundle" {
   let r0 : PhysicalReg = { id: 0, class: Int, }
   let ranges = LiveRangeSet([0])
+  ranges.blocks_by_order.push(0)
   ranges.add_range(bundle_test_range(0, Int, 0, 2, [(LiveUse, r0)]))
   ranges.add_range(bundle_test_range(1, Int, 4, 6, []))
   ranges.add_range(bundle_test_range(2, Int, 4, 6, []))
@@ -603,6 +604,7 @@ test "eviction keeps the first equal cost and accepts a cheaper later register" 
   }
   for (cost, expected) in [(4, r0), (3, r1)] {
     let ranges = LiveRangeSet([0])
+    ranges.blocks_by_order.push(0)
     ranges.add_range(bundle_test_range(0, Int, 0, 10, []))
     ranges.add_range(bundle_test_range(1, Int, 0, 10, []))
     ranges.add_range(bundle_test_range(2, Int, 4, 5, []))
@@ -1155,10 +1157,12 @@ test "clobber index follows custom block order and fixed operands" {
   }
   let environment = MachineEnv([r0, r1, r2], [])
   let session = AllocationSession()
+  let ranges = LiveRangeSet([2, 0, 1])
+  ranges.blocks_by_order.append([1, 2, 0])
   let index = build_register_clobber_index(
     function,
     environment,
-    [2, 0, 1],
+    ranges,
     PhysicalRegisterIndex::for_session(session, environment.allocatable_regs),
     index=session.clobber_index,
   )
@@ -1789,7 +1793,7 @@ test "second-chance recovers a free short gap in the preceding segment register"
   let clobbers = build_register_clobber_index(
     function,
     env,
-    ranges.block_order,
+    ranges,
     register_indexes,
     index=RegisterClobberIndex(env.allocatable_regs.length()),
   )
@@ -1905,7 +1909,7 @@ test "second-chance recovery preserves Float class alias and respects Early clob
   let clobbers = build_register_clobber_index(
     function,
     env,
-    ranges.block_order,
+    ranges,
     register_indexes,
     index=RegisterClobberIndex(env.allocatable_regs.length()),
   )
