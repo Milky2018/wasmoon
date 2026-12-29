@@ -175,6 +175,7 @@ pub impl Show for CompileStage
 
 pub struct CompiledNovaBody {
   function_index : Int32
+  conditional_paths : Int32
   entry_offset : Int32
   frame_size : Int32
   object : @code_object.UnlinkedCodeObject

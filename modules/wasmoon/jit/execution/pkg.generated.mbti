@@ -26,7 +26,7 @@ pub fn bind_instance_tables(@runtime.ModuleInstance, @runtime.Store, @jit.JITMod
 
 pub fn bind_loaded_artifact(@types.Module, @runtime.ModuleInstance, @runtime.Store, @wasmoon_jit.LoadedArtifact, validated? : @validator.ValidatedModule?, debug_db? : @wasmoon_compiler.JITDebugDB?, load_error_prefix? : String, classify_suspension? : (@runtime.RuntimeError) -> Bool, on_loaded? : (Int32) -> Unit) -> JITModuleContext raise @runtime.RuntimeError
 
-pub fn bind_nova(@runtime.Store, @validator.ValidatedModule, @runtime.ModuleInstance, budget~ : Int32?, enable_cancellation? : Bool, formbt? : Bool, source_module~ : Bytes?, instruction_sources~ : Array[Array[@types.InstructionSource]], closed_store? : Bool, closed_table? : Bool?, force_subtype_indirect_check? : Bool?, classify_suspension? : (@runtime.RuntimeError) -> Bool) -> JITModuleContext raise @runtime.RuntimeError
+pub fn bind_nova(@runtime.Store, @validator.ValidatedModule, @runtime.ModuleInstance, budget~ : Int32?, adaptive_budget? : Bool, enable_cancellation? : Bool, formbt? : Bool, source_module~ : Bytes?, instruction_sources~ : Array[Array[@types.InstructionSource]], closed_store? : Bool, closed_table? : Bool?, force_subtype_indirect_check? : Bool?, classify_suspension? : (@runtime.RuntimeError) -> Bool) -> JITModuleContext raise @runtime.RuntimeError
 
 pub fn bind_owned_jit_module_context(@types.Module, @jit.JITModule, @runtime.ModuleInstance, @runtime.Store, classify_suspension? : (@runtime.RuntimeError) -> Bool, require_fiber_stack? : Bool) -> (JITModuleContext, FuncrefRegistration) raise JITInstanceBindError
 

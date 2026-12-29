@@ -374,6 +374,7 @@ pub fn ImportFunctionResolution::to_repr(Self) -> @debug.Repr
 
 pub struct InstalledNovaBody {
   function_index : Int32
+  refill_budget : Int64
   code_address : Int64
   entry_address : Int64
   code_size : Int32

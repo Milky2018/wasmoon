@@ -102,7 +102,7 @@ fn load_component_jit_context(
   target : @wasmoon_jit.NativeTarget,
   classify_suspension : (@runtime.RuntimeError) -> Bool,
   engine~ : @core_jit.Engine = Eager,
-  tier_budget~ : Int32 = @core_jit.DEFAULT_TIERED_BUDGET,
+  tier_budget? : Int32,
   formbt~ : Bool = false,
   prepared_code~ : NativeComponentCode? = None,
   entry_cache~ : @wasmoon_jit.EntryTrampolineCache = EntryTrampolineCache(),
@@ -159,7 +159,12 @@ fn load_component_jit_context(
       store,
       validated,
       instance,
-      budget=if engine is Tiered { Some(tier_budget) } else { None },
+      budget=if engine is Tiered {
+        Some(tier_budget.unwrap_or(@core_jit.DEFAULT_TIERED_BUDGET))
+      } else {
+        None
+      },
+      adaptive_budget=engine is Tiered && tier_budget is None,
       enable_cancellation=true,
       formbt=engine is Tiered && formbt,
       source_module=source_bytes,

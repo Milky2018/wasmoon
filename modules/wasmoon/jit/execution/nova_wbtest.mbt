@@ -4,6 +4,32 @@ fn nova_input(wat : String) -> @validator.ValidatedModule raise Error {
 }
 
 ///|
+test "Tiered distinguishes an omitted budget from the explicit default value" {
+  let work = "local.get 0 i32.const 1 i32.add local.set 0 ".repeat(220)
+  let arms = "local.get 0 if \{work} end ".repeat(24)
+  let input = nova_input("(module (func (param i32) \{arms}))")
+  for tier_budget in [None, Some(DEFAULT_TIERED_BUDGET)] {
+    let store = @runtime.Store::with_c_heap()
+    defer store.close()
+    let (_, ctx) = instantiate_engine(
+      store,
+      input,
+      Imports(store),
+      engine=Tiered,
+      tier_budget?,
+    )
+    let ctx = ctx.unwrap()
+    defer ctx.close()
+    let jm = ctx.jit_module
+    let f = jm.get_func(0).unwrap()
+    for _ in 0..<(DEFAULT_TIERED_BUDGET / 5116 + 2) {
+      ignore(jm.call_with_context(f, [0L]))
+    }
+    assert_eq(jm.nova_counts(), (1, if tier_budget is None { 0 } else { 1 }))
+  }
+}
+
+///|
 test "Nova execution limits require opt-in and survive promotion" {
   let wat =
     #|(module (func (param i32)

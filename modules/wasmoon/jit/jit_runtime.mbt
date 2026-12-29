@@ -515,7 +515,7 @@ fn load_with_import_resolver_using_registrar(
   register_safepoints : (JITContext) -> Bool,
   name_resolver~ : ((Int32) -> String?)? = None,
   callable_mask~ : ReadOnlyArray[Bool]? = None,
-  nova~ : (@compiler.NovaCompiler, Int32?)? = None,
+  nova~ : (@compiler.NovaCompiler, Int32?, Bool)? = None,
   start~ : Int32? = None,
   resource_budget~ : @runtime.ResourceBudget? = None,
   entry_cache~ : @wasmoon_jit.EntryTrampolineCache = loaded.entry_trampolines(),
@@ -596,7 +596,7 @@ fn load_with_import_resolver_using_registrar(
   jit_module.address_ranges.reset_sorted(installed_ranges)
   let ranges = jit_module.native_code_ranges()
   ctx.ctx.set_code_ranges(ranges)
-  if nova is Some((compiler, budget)) {
+  if nova is Some((compiler, budget, adaptive_budget)) {
     let entries = @wasmoon_jit.NativeEntryTable::new(
       artifact.imports.length(),
       total_funcs,
@@ -615,6 +615,7 @@ fn load_with_import_resolver_using_registrar(
         entries,
         budget,
         resource_budget,
+        adaptive_budget~,
         coarse_ranges=initial_coarse,
       ),
     )

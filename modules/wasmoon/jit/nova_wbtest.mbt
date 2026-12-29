@@ -2,6 +2,7 @@
 fn lazy_module(
   source : String,
   budget~ : Int32? = None,
+  adaptive_budget~ : Bool = false,
   enable_cancellation~ : Bool = false,
   formbt~ : Bool = false,
   resource_budget~ : @runtime.ResourceBudget? = None,
@@ -24,12 +25,123 @@ fn lazy_module(
     signatures,
     _ => UnsupportedImportFunction,
     budget~,
+    adaptive_budget~,
     resource_budget~,
   )
   if caches is Some(group) {
     assert_true(jm.open_tiered_cache(group))
   }
   jm
+}
+
+///|
+fn refill_module_source() -> String {
+  let work = "local.get 0 i32.const 1 i32.add local.set 0 ".repeat(220)
+  let arms = "local.get 0 i32.eqz if \{work} end ".repeat(24)
+  (
+    #|(module (func (param i32) (result i32)
+    $|  \{arms}
+    #|  loop local.get 0 i32.const 1 i32.sub local.tee 0 br_if 0 end
+    #|  i32.const 42))
+  )
+}
+
+///|
+test "Nova refills once and keeps the return mark across immediate loop expiry" {
+  let source = refill_module_source()
+  for trips in [1L, 10000L] {
+    let jm = lazy_module(source, budget=Some(20480), adaptive_budget=true)
+    defer jm.close()
+    let f = jm.get_func(0).unwrap()
+    // Five late returns exhaust the first window. The next invocation
+    // gets its extension before executing even one instruction.
+    for _ in 0..<5 {
+      assert_eq(jm.call_with_context(f, [1L]), [42L])
+    }
+    let state = jm.nova.unwrap()
+    assert_true(state.refills.unwrap().contains(0))
+    assert_eq(jm.call_with_context(f, [trips]), [42L])
+    assert_false(state.refills.unwrap().contains(0))
+    if trips == 1L {
+      assert_eq(jm.nova_counts(), (1, 0))
+      assert_true(state.entries.is_mutable_callee(0))
+      for _ in 0..<10 {
+        assert_eq(jm.call_with_context(f, [1L]), [42L])
+      }
+      assert_eq(jm.nova_osr_count(), 0)
+    } else {
+      // The return mark forces ordinary promotion before the long loop
+      // exhausts its grace window and transfers to a continuation.
+      assert_eq(jm.nova_osr_count(), 1)
+    }
+    assert_eq(jm.nova_counts(), (1, 1))
+  }
+  let jm = lazy_module(source, budget=Some(20480), adaptive_budget=true)
+  defer jm.close()
+  let f = jm.get_func(0).unwrap()
+  assert_eq(jm.call_with_context(f, [10000L]), [42L])
+  assert_eq(jm.nova_osr_count(), 1)
+  assert_eq(jm.nova_counts(), (1, 0))
+  assert_eq(jm.call_with_context(f, [1L]), [42L])
+  assert_eq(jm.nova_counts(), (1, 1))
+}
+
+///|
+test "Nova retries a failed backedge promotion without an entry refill" {
+  let limit = 1048576L
+  let quota = @runtime.ResourceBudget::new(code_bytes=limit)
+  let jm = lazy_module(
+    refill_module_source(),
+    budget=Some(20480),
+    adaptive_budget=true,
+    resource_budget=Some(quota),
+  )
+  defer jm.close()
+  let f = jm.get_func(0).unwrap()
+  assert_eq(jm.call_with_context(f, [1L]), [42L])
+  assert_true(jm.nova.unwrap().refills.unwrap().contains(0))
+  let before = quota.used(CodeBytes)
+  let lease = quota.reserve(CodeBytes, limit - before)
+  try jm.call_with_context(f, [10000L]) catch {
+    JITResourceLimit(CodeBytes) => ()
+    e => fail("unexpected error: \{e}")
+  } noraise {
+    _ => fail("expected code quota failure")
+  }
+  lease.release()
+  assert_eq(quota.used(CodeBytes), before)
+  assert_eq(jm.call_with_context(f, [1L]), [42L])
+  assert_eq(jm.nova_counts(), (1, 1))
+}
+
+///|
+async test "Nova uses a newly cached promotion before a pending refill" {
+  let dir = @fs.tmpdir(prefix="wasmoon-refill-")
+  defer @fs.remove(dir, recursive=true)
+  let caches = @wasmoon_jit.TieredCaches::new(dir)
+  let source = refill_module_source()
+  let jm = lazy_module(
+    source,
+    budget=Some(20480),
+    adaptive_budget=true,
+    caches~,
+  )
+  defer jm.close()
+  let f = jm.get_func(0).unwrap()
+  for _ in 0..<5 {
+    assert_eq(jm.call_with_context(f, [1L]), [42L])
+  }
+  assert_true(jm.nova.unwrap().refills.unwrap().contains(0))
+  let other = lazy_module(source, budget=Some(1), caches~)
+  defer other.close()
+  let g = other.get_func(0).unwrap()
+  for _ in 0..<2 {
+    assert_eq(other.call_with_context(g, [1L]), [42L])
+  }
+  assert_eq(other.nova_counts(), (1, 1))
+  assert_eq(jm.call_with_context(f, [1L]), [42L])
+  assert_eq(jm.nova.unwrap().stats.cached, 1)
+  assert_true(jm.nova.unwrap().refills.unwrap().is_empty())
 }
 
 ///|

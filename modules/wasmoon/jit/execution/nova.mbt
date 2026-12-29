@@ -52,6 +52,7 @@ pub fn bind_nova(
   validated : @validator.ValidatedModule,
   instance : @runtime.ModuleInstance,
   budget~ : Int32?,
+  adaptive_budget~ : Bool = false,
   enable_cancellation~ : Bool = false,
   formbt~ : Bool = false,
   source_module~ : Bytes?,
@@ -140,6 +141,7 @@ pub fn bind_nova(
         }
       },
       budget~,
+      adaptive_budget~,
       name_resolver=Some(idx => evidence.jit_function_name_opt(idx)),
       resource_budget=store.resource_budget,
     )

@@ -416,7 +416,7 @@ async fn run_with_options_in_cache(
   wasm_path : String,
   options : RunOptions,
   cache_dir_override~ : String? = None,
-  tier_budget~ : Int32 = @core_jit.DEFAULT_TIERED_BUDGET,
+  tier_budget? : Int32,
   on_cache_hit~ : ((Bool, Bool) -> Unit)? = None,
 ) -> Int32 {
   let {
@@ -832,7 +832,7 @@ async fn run_with_options_in_cache(
           evidence,
           instance,
           engine~,
-          tier_budget~,
+          tier_budget?,
           source_module=bytes,
           instruction_sources=sources,
           formbt=engine is Tiered && formbt,

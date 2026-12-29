@@ -886,6 +886,24 @@ test "lazy NovaCompiler promotion matches eager codegen across transitive inlini
 }
 
 ///|
+test "Nova counts only emitted conditional paths on both targets" {
+  let source =
+    #|(module (func (param i32)
+    #|  local.get 0 if nop end
+    #|  block
+    #|    local.get 0 br_if 0
+    #|    local.get 0 br_table 0 0 0 0
+    #|    local.get 0 if nop end
+    #|  end))
+  let input = @validator.ValidatedModule::new(@core_wat.parse(source))
+  for target in [NativeTarget::AArch64, X64] {
+    let compiler = NovaCompiler::prepare(input, target)
+    let body = compiler.compile_single_body(0, budget=Some(32_000_000))
+    assert_eq(body.conditional_paths, 5)
+  }
+}
+
+///|
 test "Nova encodes return-mark debits and resumable multi-loop OSR exits on both targets" {
   let leaf = @validator.ValidatedModule::new(
     @core_wat.parse("(module (func (result i32) i32.const 1))"),

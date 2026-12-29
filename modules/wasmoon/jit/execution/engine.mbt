@@ -279,12 +279,13 @@ pub fn bind_eager(
 ///|
 /// Bind an unstarted instance to the selected Core execution engine.
 /// Returns `None` for `Interp` and `Some(JITModuleContext)` for native engines.
+/// Supplying a tier budget requests a fixed window even at the default value.
 pub fn bind_engine(
   store : @runtime.Store,
   validated : @validator.ValidatedModule,
   instance : @runtime.ModuleInstance,
   engine~ : Engine,
-  tier_budget~ : Int32 = DEFAULT_TIERED_BUDGET,
+  tier_budget? : Int32,
   enable_cancellation~ : Bool = false,
   formbt~ : Bool = false,
   source_module~ : Bytes? = None,
@@ -322,7 +323,8 @@ pub fn bind_engine(
           store,
           validated,
           instance,
-          budget=Some(tier_budget),
+          budget=Some(tier_budget.unwrap_or(DEFAULT_TIERED_BUDGET)),
+          adaptive_budget=tier_budget is None,
           enable_cancellation~,
           formbt~,
           source_module~,
@@ -363,7 +365,7 @@ pub fn instantiate_engine(
   validated : @validator.ValidatedModule,
   imports : @runtime.Imports,
   engine~ : Engine,
-  tier_budget~ : Int32 = DEFAULT_TIERED_BUDGET,
+  tier_budget? : Int32,
   enable_cancellation~ : Bool = false,
   formbt~ : Bool = false,
   source_module~ : Bytes? = None,
@@ -396,7 +398,7 @@ pub fn instantiate_engine(
       validated,
       instance,
       engine~,
-      tier_budget~,
+      tier_budget?,
       enable_cancellation~,
       formbt~,
       source_module~,

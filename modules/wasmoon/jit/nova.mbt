@@ -28,6 +28,7 @@ priv struct NovaState {
   compiler : @compiler.NovaCompiler
   entries : @wasmoon_jit.NativeEntryTable
   budget : Int32?
+  refills : Map[Int32, (Int64, Int64)]?
   resources : @runtime.ResourceBudget?
   images : Array[@wasmoon_jit.InstalledCode]
   coarse_ranges : Array[(Int64, Int64)]
@@ -44,12 +45,18 @@ fn NovaState::new(
   entries : @wasmoon_jit.NativeEntryTable,
   budget : Int32?,
   resources : @runtime.ResourceBudget?,
+  adaptive_budget~ : Bool,
   coarse_ranges~ : Array[(Int64, Int64)] = [],
 ) -> NovaState {
   {
     compiler,
     entries,
     budget,
+    refills: if adaptive_budget {
+      Some(Map([]))
+    } else {
+      None
+    },
     resources,
     images: [],
     coarse_ranges,
@@ -75,6 +82,7 @@ fn NovaState::release(self : NovaState) -> Unit {
 ///|
 /// Install stable instance entries before executing any Wasm, including start.
 /// A missing budget requests baseline-only execution.
+/// Adaptive tiering allows one cost-based extension on ordinary reentry.
 pub fn JITModule::load_nova(
   compiler : @compiler.NovaCompiler,
   signatures : FixedArray[@types.FuncType],
@@ -83,6 +91,7 @@ pub fn JITModule::load_nova(
   name_resolver~ : ((Int32) -> String?)? = None,
   resource_budget~ : @runtime.ResourceBudget? = None,
   budget~ : Int32? = None,
+  adaptive_budget~ : Bool = false,
 ) -> JITModule raise Error {
   if budget is Some(n) && n <= 0 {
     fail("Nova tiering budget must be positive")
@@ -99,7 +108,7 @@ pub fn JITModule::load_nova(
     ctx => loaded.bind_safepoints(ctx.ctx),
     name_resolver~,
     resource_budget~,
-    nova=Some((compiler, budget)),
+    nova=Some((compiler, budget, adaptive_budget)),
   )
   // First entry always needs the resolver, even without host imports.
   jm.set_hostcall_frame_callback(_ => HostcallTrap(3))
@@ -182,6 +191,13 @@ fn JITModule::publish_entry(
   if ordinal == 0 && state.entries.is_final(index) {
     return state.entries.settle_final(index)
   }
+  // Consume eligibility even on a backedge or failed promotion. A retry
+  // must never postpone an OSR request or receive a second window.
+  let refill = if promote && state.refills is Some(pending) {
+    pending.remove_and_get(index)
+  } else {
+    None
+  }
   let code_quota = state.resources.map(b => b.native_quota(CodeBytes))
   let resume_grace = if ordinal != 0 && promote {
     state.entries.begin_repeated_callee_promotion(index, state.budget)
@@ -194,6 +210,12 @@ fn JITModule::publish_entry(
     cache.install_cached(state.entries, index, code_quota~) is Some(image) {
     let entry = self.publish_image(state, image, Cached, resume_grace~)
     return if resume_grace is Some(_) { 0L } else { entry }
+  }
+  if ordinal == 0 && refill is Some((entry, extra)) {
+    // A return or tail call saturated the old cell at zero. Restore its
+    // return mark so the very next backedge sees a repeated callee.
+    state.entries.publish(index, entry, extra | 1L)
+    return entry
   }
   fn install(optimize : Bool) -> @wasmoon_jit.InstalledNovaBody raise Error {
     state.entries.install_single(
@@ -373,6 +395,9 @@ fn JITModule::publish_single_body(
   }
   record_ordinary_nova_publication_stats(state, kind)
   let (budget, final_body) = if kind is Baseline {
+    if body.refill_budget > 0L && state.refills is Some(pending) {
+      pending[index] = (body.entry_address, body.refill_budget)
+    }
     (@wasmoon_jit.nova_initial_budget_cell(state.budget), state.budget is None)
   } else {
     (resume_grace.unwrap_or(-1L), true)
@@ -447,6 +472,9 @@ fn JITModule::publish_image(
   record_ordinary_nova_publication_stats(state, kind, count=bodies.length())
   for body in bodies {
     let idx = body.function_index()
+    if state.refills is Some(pending) {
+      pending.remove(idx)
+    }
     let (budget, final_body) = if kind is Baseline {
       (
         @wasmoon_jit.nova_initial_budget_cell(state.budget),
