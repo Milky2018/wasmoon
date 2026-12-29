@@ -602,6 +602,7 @@ test "spill-home groups follow spillset lineage after layout sorting" {
       spill_sets,
       plan.segment_to_bundle,
       [None, None, None],
+      ranges.private_spills,
     ),
     content="([0, 0, -1], [[{ id: 0, class: Int }, { id: 1, class: Int }]])",
   )
@@ -612,6 +613,7 @@ test "spill-home groups follow spillset lineage after layout sorting" {
       spill_sets,
       plan.segment_to_bundle,
       [None, None, None],
+      ranges.private_spills,
     ),
     content="([-1, -1, -1], [])",
   )

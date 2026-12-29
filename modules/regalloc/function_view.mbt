@@ -26,6 +26,7 @@ pub(open) trait FunctionView {
   fn edge_argument_at(Self, Int32, Int32, Int32) -> VirtualReg
   fn instruction_operands(Self, Int32) -> ArrayView[Operand]
   fn instruction_clobbers(Self, Int32) -> ArrayView[PhysicalReg]
+  fn instruction_returns_twice(Self, Int32) -> Bool = _
   fn instruction_reads_value_homes(Self, Int32) -> Bool = _
   fn instruction_reusable_inputs(Self, Int32) -> Int32 = _
 }
@@ -34,6 +35,12 @@ pub(open) trait FunctionView {
 /// Opt in only when values_share_spill_slot is an equivalence relation.
 /// The allocator can then check compatibility against one representative.
 impl FunctionView with fn has_spill_slot_classes(_self) {
+  false
+}
+
+///|
+/// A second return restores registers but leaves the caller's stack modified.
+impl FunctionView with fn instruction_returns_twice(_self, _instruction) {
   false
 }
 

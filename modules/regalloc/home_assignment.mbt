@@ -56,6 +56,7 @@ fn[F : FunctionView] build_spill_home_groups(
   spill_sets : Array[SpillSet],
   segment_spill_set : Array[Int32],
   register_homes : FixedArray[PhysicalReg?],
+  private_spills : SparseVRegSet,
 ) -> (Array[Int32], Array[Array[VirtualReg]]) {
   let group_by_value = Array::make(function.value_count(), -1)
   let classified = function.has_spill_slot_classes()
@@ -65,7 +66,8 @@ fn[F : FunctionView] build_spill_home_groups(
     None,
   )
   for segment_id, segment in segments {
-    if register_homes[segment.value.id] is Some(_) {
+    if register_homes[segment.value.id] is Some(_) ||
+      private_spills.contains(segment.value.id) {
       continue
     }
     let spill_set = segment_spill_set[segment_id]
@@ -520,7 +522,12 @@ fn[F : FunctionView, S : AllocationSink] assign_value_homes(
   let pools : Array[SpillHomePool] = []
   let classified = function.has_spill_slot_classes()
   let (group_by_value, spill_home_groups) = build_spill_home_groups(
-    function, segments, spill_sets, segment_spill_set, register_homes,
+    function,
+    segments,
+    spill_sets,
+    segment_spill_set,
+    register_homes,
+    ranges.private_spills,
   )
   let group_slots : Array[Int32?] = Array::make(
     spill_home_groups.length(),
@@ -530,6 +537,15 @@ fn[F : FunctionView, S : AllocationSink] assign_value_homes(
     let vreg : VirtualReg = { id: value, class: function.value_class(value), }
     if register_homes[value] is Some(reg) {
       plan.sink.assign_value(vreg, reg_location(reg))
+      continue
+    }
+    if ranges.private_spills.contains(value) {
+      let id = plan.sink.create_spill_slot(
+        value,
+        function.value_spill_size(value),
+        function.value_spill_alignment(value),
+      )
+      plan.sink.assign_value(vreg, spill_location(id))
       continue
     }
     let group = group_by_value[value]

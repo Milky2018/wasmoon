@@ -261,6 +261,7 @@ fn allocate_verified(
     on_phase~,
     on_statistics~,
     verify=verify_allocation,
+    returns_twice=inst => inst is ReturnsTwicePlatformCall(_, _),
     reads_value_homes=is_function_output,
   ) catch {
     error => raise AllocatorFailure(cause=error)

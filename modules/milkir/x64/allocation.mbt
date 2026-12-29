@@ -405,6 +405,7 @@ fn allocate_verified(
     on_phase~,
     on_statistics~,
     verify=verify_allocation,
+    returns_twice=inst => inst is ReturnsTwicePlatformCall(_, _),
     reads_value_homes=is_function_output,
     reusable_inputs=inst => x64_reusable_inputs(features, inst),
   ) catch {

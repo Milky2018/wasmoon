@@ -289,6 +289,59 @@ test "direct output preserves implicit GC operands and spilled root homes" {
 }
 
 ///|
+test "only returns-twice calls isolate a spill needed on the second return" {
+  let builder : @vcode.Builder[Bool] = Builder("second_return", [I64])
+  let saved = builder.parameter(0)
+  let entry = builder.entry_block()
+  let body = builder.create_block([])
+  let handler = builder.create_block([])
+  let metadata = @vcode.InstructionMetadata::empty()
+  builder.append_body(entry, true, [], [], [], metadata) |> ignore
+  builder.set_terminator(
+    entry,
+    false,
+    [],
+    [Edge(body, []), Edge(handler, [])],
+    [],
+    metadata,
+  )
+  |> ignore
+  let (_, results) = builder.append_body(
+    body,
+    false,
+    [],
+    [@vcode.Output::any_location(I64)],
+    [],
+    metadata,
+  )
+  builder.set_terminator(
+    body,
+    false,
+    [@vcode.Input::any_location(results[0])],
+    [],
+    [],
+    metadata,
+  )
+  |> ignore
+  builder.set_terminator(
+    handler,
+    false,
+    [@vcode.Input::any_location(saved)],
+    [],
+    [],
+    metadata,
+  )
+  |> ignore
+  let function = builder.finish()
+  let environment = @vcode_regalloc.VCodeAllocationEnvironment([], [])
+  let ordinary = @vcode_regalloc.allocate_vcode(function, environment)
+  let twice = @vcode_regalloc.allocate_vcode(function, environment, returns_twice=op =>
+    op)
+  inspect(ordinary.stack_slot_count(), content="1")
+  inspect(twice.stack_slot_count(), content="2")
+}
+
+///|
 test "forced integer and vector spills retain byte sizes and alignments" {
   let builder : @vcode.Builder[Unit] = Builder("mixed_spill_layouts", [
     I64,

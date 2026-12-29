@@ -224,6 +224,16 @@ fn[F : FunctionView] build_function_range_fragments(
           open_values,
         )
       }
+      // Between late defs and early uses, open values survive the call.
+      // A longjmp restores registers, but writes on the first-return path
+      // can still overwrite a shared stack slot needed on the second return.
+      if function.instruction_returns_twice(instruction) {
+        for value in open_values {
+          if open_ends[value] is Some(_) {
+            ranges.private_spills.set(value, true)
+          }
+        }
+      }
       record_phase_fragments(
         ranges,
         operands,
