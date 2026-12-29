@@ -1041,13 +1041,13 @@ async test "Repeated callee backedge expiry promotes ordinary entry and resumes 
     assert_eq(jm.nova_osr_count(), 0)
     // Second call expires mid-loop on a backedge, promotes $step's ordinary
     // entry directly, reloads cached locals, and finishes in Nova without OSR.
-    assert_eq(jm.call_with_context(caller, [mode, 220L]), [expected(mode, 220L)])
+    assert_eq(jm.call_with_context(caller, [mode, 400L]), [expected(mode, 400L)])
     assert_eq(jm.nova_osr_count(), 0)
     assert_eq(jm.nova_counts(), (2, 1))
     assert_false(jm.nova.unwrap().entries.is_mutable_callee(0))
     // Subsequent direct and exported calls enter the promoted Tier 1 body.
-    assert_eq(jm.call_with_context(caller, [mode, 220L]), [expected(mode, 220L)])
-    assert_eq(jm.call_with_context(step, [mode, 220L]), [expected(mode, 220L)])
+    assert_eq(jm.call_with_context(caller, [mode, 400L]), [expected(mode, 400L)])
+    assert_eq(jm.call_with_context(step, [mode, 400L]), [expected(mode, 400L)])
     assert_eq(jm.nova_osr_count(), 0)
     assert_eq(jm.nova_counts(), (2, 1))
     if caches is Some(group) {

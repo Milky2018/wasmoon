@@ -166,7 +166,7 @@ fn Asm::divide(self : Asm, wide : Bool, signed : Bool, rem : Bool) -> Unit {
       self.cmp(0, 2, wide~)
       self.check(RawNe, IntegerOverflow)
     }
-    self.bind(normal)
+    self.bind_preserving_cache(normal)
   }
   if self.arm {
     let sf = if wide { 0x80000000U } else { 0U }
@@ -196,7 +196,7 @@ fn Asm::divide(self : Asm, wide : Bool, signed : Bool, rem : Bool) -> Unit {
       self.mov(0, 2)
     }
   }
-  self.bind(done)
+  self.bind_preserving_cache(done)
 }
 
 ///|
@@ -273,7 +273,7 @@ fn CacheState::count_bits(
     let loop_ = out.label()
     let done = out.label()
     out.imm(2, 0L)
-    out.bind(loop_)
+    out.bind_preserving_cache(loop_)
     out.test_zero(0, wide=true)
     out.jump(done, cond=RawEq)
     out.mov(1, 0)
@@ -281,7 +281,7 @@ fn CacheState::count_bits(
     out.binary(And, true)
     out.x.x86_emit_gpr_imm(Add, R32, 2, 1)
     out.jump(loop_)
-    out.bind(done)
+    out.bind_preserving_cache(done)
     out.mov(0, 2)
   } else {
     let found = out.label()
@@ -290,55 +290,29 @@ fn CacheState::count_bits(
     out.jump(found, cond=RawNe)
     out.imm(0, if wide { 64L } else { 32L })
     out.jump(done)
-    out.bind(found)
+    out.bind_preserving_cache(found)
     if trailing {
       out.x.x86_emit_bsf_r64_r64(0, 0)
     } else {
       out.x.x86_emit_bsr_r64_r64(0, 0)
       out.x.x86_emit_gpr_imm(Xor, R32, 0, if wide { 63 } else { 31 })
     }
-    out.bind(done)
+    out.bind_preserving_cache(done)
   }
   self.result()
 }
 
 ///|
-/// Fold an in-place i32 counter update and its local.tee. The following
-/// br_if can use the arithmetic flags even if the counter wrapped to zero.
+/// Fold an in-place i32 counter update and its local.tee on any GPR-cached
+/// local slot. The following br_if consumes the arithmetic flags directly.
 fn Compiler::counter_update(self : Compiler, subtract : Bool) -> Bool {
   let frame = self.frames[self.frames.length() - 1]
-  let cache = self.cache
-  let n = cache.stack.length()
   guard frame.cursor + 1 < frame.body.length() &&
     frame.body[frame.cursor] is LocalTee(i) &&
     frame.body[frame.cursor + 1] is BrIf(_) &&
-    cache.stack[n - 1] is Const(k) &&
-    k >= -4095L &&
-    k <= 4095L &&
-    cache.stack[n - 2] is Slot(slot) &&
-    cache.can_cache(slot) &&
-    cache.locals[i + 1] is Slot(dst) &&
-    slot == dst else {
+    self.cache.try_add_local_counter_imm(i, subtract) else {
     return false
   }
-  ignore(cache.pop())
-  let value = cache.pop()
-  cache.spill_aliases(slot)
-  let reg = cache.local_reg(slot)
-  if !cache.cached(slot) {
-    cache.read(value, reg)
-    cache.dirty = cache.dirty | (1 << slot)
-  }
-  cache.out.add_immediate(
-    if subtract {
-      -k.to_int()
-    } else {
-      k.to_int()
-    },
-    false,
-    dst=reg,
-    flags=true,
-  )
   self.condition = Some(RawNe)
   frame.cursor += 1
   self.ordinal += 1
@@ -395,7 +369,8 @@ fn Compiler::condition_result(
   cond : @x64.RawCondition,
 ) -> Unit {
   let f = self.frames[self.frames.length() - 1]
-  if f.cursor < f.body.length() && f.body[f.cursor] is (BrIf(_) | If(_, _, _)) {
+  if f.cursor < f.body.length() &&
+    f.body[f.cursor] is (BrIf(_) | If(_, _, _) | Select | SelectTyped(_)) {
     self.condition = Some(cond)
   } else {
     self.cache.out.set(cond)

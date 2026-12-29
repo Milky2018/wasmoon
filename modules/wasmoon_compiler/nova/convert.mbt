@@ -1,8 +1,8 @@
 ///|
 fn Compiler::round_float(self : Compiler, wide : Bool, mode : Int32) -> Unit {
   let out = self.cache.out
-  self.cache.take(0)
-  out.fp_inputs(wide, true)
+  let tgt = self.next_target_slot()
+  let src = self.cache.float_input(0, wide)
   if out.arm {
     let op = match mode {
       0 => 0x1e244000U // frintn
@@ -10,14 +10,38 @@ fn Compiler::round_float(self : Compiler, wide : Bool, mode : Int32) -> Unit {
       2 => 0x1e24c000U // frintp
       _ => 0x1e25c000U // frintz
     }
-    out.a.emit_word(op | (if wide { 0x400000U } else { 0U }))
+    let dst = if self.ctx.canonical {
+      0
+    } else {
+      self.cache.float_result(
+        wide,
+        pinned_mask=self.cache.fpr_pin_mask(src),
+        target_slot=tgt,
+      )
+    }
+    out.a.emit_word(
+      op |
+      (if wide { 0x400000U } else { 0U }) |
+      (src * 32 + dst).reinterpret_as_uint(),
+    )
+    if !self.ctx.canonical {
+      return
+    }
   } else if wide {
-    out.x.x86_emit_roundsd_xmm_xmm_imm8(0, 0, mode)
+    out.x.x86_emit_roundsd_xmm_xmm_imm8(0, src, mode)
   } else {
-    out.x.x86_emit_roundss_xmm_xmm_imm8(0, 0, mode)
+    out.x.x86_emit_roundss_xmm_xmm_imm8(0, src, mode)
   }
-  out.fp_output(wide, self.ctx.canonical)
-  self.cache.result()
+  if self.ctx.canonical {
+    out.fp_output(wide, true)
+    self.cache.result(target_slot=tgt)
+  } else {
+    out.x.x86_emit_xmm(
+      Movaps,
+      self.cache.float_result(wide, target_slot=tgt),
+      0,
+    )
+  }
 }
 
 ///|
@@ -32,17 +56,38 @@ fn Asm::widen_float(self : Asm) -> Unit {
 ///|
 fn Compiler::resize_float(self : Compiler, widen : Bool) -> Unit {
   let out = self.cache.out
-  self.cache.take(0)
-  out.fp_inputs(!widen, true)
-  if widen {
-    out.widen_float()
-  } else if out.arm {
-    out.a.emit_word(0x1e624000U)
+  let tgt = self.next_target_slot()
+  let src = self.cache.float_input(0, !widen)
+  if out.arm {
+    let dst = if self.ctx.canonical {
+      0
+    } else {
+      self.cache.float_result(
+        widen,
+        pinned_mask=self.cache.fpr_pin_mask(src),
+        target_slot=tgt,
+      )
+    }
+    let op = if widen { 0x1e22c000U } else { 0x1e624000U }
+    out.a.emit_word(op | (src * 32 + dst).reinterpret_as_uint())
+    if !self.ctx.canonical {
+      return
+    }
+  } else if widen {
+    out.x.x86_emit_xmm(Cvtss2sd, 0, src)
   } else {
-    out.x.x86_emit_xmm(Cvtsd2ss, 0, 0)
+    out.x.x86_emit_xmm(Cvtsd2ss, 0, src)
   }
-  out.fp_output(widen, self.ctx.canonical)
-  self.cache.result()
+  if self.ctx.canonical {
+    out.fp_output(widen, true)
+    self.cache.result(target_slot=tgt)
+  } else {
+    out.x.x86_emit_xmm(
+      Movaps,
+      self.cache.float_result(widen, target_slot=tgt),
+      0,
+    )
+  }
 }
 
 ///|
@@ -53,26 +98,34 @@ fn Compiler::to_float(
   unsigned : Bool,
 ) -> Unit {
   let out = self.cache.out
-  self.cache.take(0)
+  let tgt = self.next_target_slot()
+  let src_loc = self.cache.pop()
   if out.arm {
+    let src_gpr = self.cache.read_reg(src_loc, 0)
+    let dst = self.cache.float_result(f64, target_slot=tgt)
     out.a.emit_word(
       0x1e220000U |
       (if unsigned { 0x10000U } else { 0U }) |
       (if i64 { 0x80000000U } else { 0U }) |
-      (if f64 { 0x400000U } else { 0U }),
+      (if f64 { 0x400000U } else { 0U }) |
+      (src_gpr * 32 + dst).reinterpret_as_uint(),
     )
-  } else if !i64 && !unsigned {
+    return
+  }
+  self.cache.read(src_loc, 0)
+  let dst = self.cache.float_result(f64, target_slot=tgt)
+  if !i64 && !unsigned {
     if f64 {
-      out.x.x86_emit_cvtsi2sd_xmm_r32(0, 0)
+      out.x.x86_emit_cvtsi2sd_xmm_r32(dst, 0)
     } else {
-      out.x.x86_emit_cvtsi2ss_xmm_r32(0, 0)
+      out.x.x86_emit_cvtsi2ss_xmm_r32(dst, 0)
     }
   } else {
     let convert = fn() {
       if f64 {
-        out.x.x86_emit_cvtsi2sd_xmm_r64(0, 0)
+        out.x.x86_emit_cvtsi2sd_xmm_r64(dst, 0)
       } else {
-        out.x.x86_emit_cvtsi2ss_xmm_r64(0, 0)
+        out.x.x86_emit_cvtsi2ss_xmm_r64(dst, 0)
       }
     }
     if !i64 {
@@ -90,17 +143,15 @@ fn Compiler::to_float(
       out.binary(Shr, true)
       out.binary(Or, true, src=2)
       convert()
-      out.x.x86_emit_xmm(if f64 { Addsd } else { Addss }, 0, 0)
+      out.x.x86_emit_xmm(if f64 { Addsd } else { Addss }, dst, dst)
       out.jump(done)
-      out.bind(regular)
+      out.bind_preserving_cache(regular)
       convert()
-      out.bind(done)
+      out.bind_preserving_cache(done)
     } else {
       convert()
     }
   }
-  out.fp_output(f64, false)
-  self.cache.result()
 }
 
 ///|
@@ -124,16 +175,23 @@ fn Compiler::trunc_float(
   sat : Bool,
 ) -> Unit {
   let out = self.cache.out
-  self.cache.take(0)
-  out.fp_inputs(f64, true)
+  let tgt = self.next_target_slot()
+  let src = self.cache.float_input(0, f64)
   let arm_op = 0x1e380000U |
     (if unsigned { 0x10000U } else { 0U }) |
     (if i64 { 0x80000000U } else { 0U })
   if sat && out.arm {
     // FCVTZS/FCVTZU already clamp both ends and map NaN to zero.
-    out.a.emit_word(arm_op | (if f64 { 0x400000U } else { 0U }))
-    self.cache.result()
+    let dst = self.cache.reserve_result(target_slot=tgt)
+    out.a.emit_word(
+      arm_op |
+      (if f64 { 0x400000U } else { 0U }) |
+      (src * 32 + dst).reinterpret_as_uint(),
+    )
     return
+  }
+  if out.arm && src != 0 {
+    out.fp_mov(0, src)
   }
   if !f64 {
     out.widen_float()
@@ -181,16 +239,16 @@ fn Compiler::trunc_float(
       out.imm(1, -9223372036854775808L)
       out.binary(Xor, true)
       out.jump(done)
-      out.bind(regular)
+      out.bind_preserving_cache(regular)
     }
     out.x.x86_emit_cvttsd2si_r64_xmm(0, 0)
   }
   out.jump(done)
-  out.bind(nan)
+  out.bind_preserving_cache(nan)
   if sat {
     out.imm(0, 0L)
     out.jump(done)
-    out.bind(low)
+    out.bind_preserving_cache(low)
     out.imm(
       0,
       if unsigned {
@@ -202,7 +260,7 @@ fn Compiler::trunc_float(
       },
     )
     out.jump(done)
-    out.bind(high)
+    out.bind_preserving_cache(high)
     out.imm(
       0,
       if unsigned {
@@ -215,9 +273,9 @@ fn Compiler::trunc_float(
     )
   } else {
     out.trap(InvalidConversionToInteger)
-    out.bind(low)
+    out.bind_preserving_cache(low)
     out.trap(IntegerOverflow)
   }
-  out.bind(done)
-  self.cache.result()
+  out.bind_preserving_cache(done)
+  self.cache.result(target_slot=tgt)
 }

@@ -1,12 +1,63 @@
 ///|
+let arm_saved_none : ReadOnlyArray[Int32] = []
+
+///|
+let arm_saved_19 : ReadOnlyArray[Int32] = [19]
+
+///|
+let arm_saved_20 : ReadOnlyArray[Int32] = [20]
+
+///|
+let arm_saved_19_20 : ReadOnlyArray[Int32] = [19, 20]
+
+///|
+let x64_saved_none : ReadOnlyArray[Int32] = []
+
+///|
+let x64_saved_3 : ReadOnlyArray[Int32] = [3]
+
+///|
+let x64_saved_13 : ReadOnlyArray[Int32] = [13]
+
+///|
+let x64_saved_3_13 : ReadOnlyArray[Int32] = [3, 13]
+
+///|
+let x64_saved_14_15 : ReadOnlyArray[Int32] = [14, 15]
+
+///|
+let x64_saved_3_14_15 : ReadOnlyArray[Int32] = [3, 14, 15]
+
+///|
+let x64_saved_13_14_15 : ReadOnlyArray[Int32] = [13, 14, 15]
+
+///|
+let x64_saved_3_13_14_15 : ReadOnlyArray[Int32] = [3, 13, 14, 15]
+
+///|
+let arity_empty : ReadOnlyArray[@native.ValueType] = []
+
+///|
+let arity_single_i64 : ReadOnlyArray[@native.ValueType] = [I64]
+
+///|
+let arity_single_v128 : ReadOnlyArray[@native.ValueType] = [V128]
+
+///|
+let arity_single_ref : ReadOnlyArray[@native.ValueType] = [GcRef64]
+
+///|
 priv struct Control {
   mut body : ReadOnlyArray[@types.Instruction]
   mut cursor : Int32
   mut alternative : (Int32, ReadOnlyArray[@types.Instruction])?
   base : Int32
-  params : Array[@native.ValueType]
-  results : Array[@native.ValueType]
-  header : (Int32, Int32, Int32)?
+  params : ReadOnlyArray[@native.ValueType]
+  results : ReadOnlyArray[@native.ValueType]
+  header : (Int32, Int32, LocalCacheSnapshot)?
+  entry_snap : LocalCacheSnapshot?
+  mut join_snap : LocalCacheSnapshot?
+  use_join_snap : Bool
   ordinal : Int32
   mut osr_label : Int32?
   handler : Int32?
@@ -29,54 +80,147 @@ priv struct Compiler {
   mut handlers : Int32
   mut live : Bool
   mut ordinal : Int32
+  loop_g_seed : LoopSeedSet
+  loop_f_seed : LoopSeedSet
+}
+
+///|
+/// Refresh loop-register affinity from the innermost active loop header so
+/// `alloc_gpr`/`alloc_fpr` and `write_local` keep loop variables in place.
+fn Compiler::refresh_loop_affinity(self : Compiler) -> Unit {
+  self.cache.clear_loop_affinity()
+  for i = self.frames.length() - 1; i >= 0; i = i - 1 {
+    if self.frames[i].header is Some((_, _, snap)) {
+      self.cache.apply_loop_affinity(snap)
+      return
+    }
+  }
+}
+
+///|
+/// Bounded O(1) scan (<= 64 instructions, zero per-loop heap allocations via
+/// reusable `preseed_stack`, independent of total local count) looking past
+/// leading `Block` and `If` wrappers to pre-load hot loop locals into GPR/FPR
+/// registers before binding the loop header.
+fn Compiler::preseed_loop_locals(
+  self : Compiler,
+  body : ReadOnlyArray[@types.Instruction],
+) -> Unit {
+  let cache = self.cache
+  let g_seed = self.loop_g_seed
+  let f_seed = self.loop_f_seed
+  g_seed.reset()
+  f_seed.reset()
+  let mut budget = 64
+  let mut top_call_seen = false
+  let work = self.ctx.scratch.preseed_stack
+  work.clear()
+  work.push((body, 0, true))
+
+  while !work.is_empty() && budget > 0 {
+    let top = work.length() - 1
+    let (ops, cur, at_top) = work[top]
+    if cur >= ops.length() {
+      ignore(work.pop())
+      continue
+    }
+    work[top] = (ops, cur + 1, at_top)
+    budget -= 1
+    let op = ops[cur]
+    match op {
+      LocalGet(i) | LocalSet(i) | LocalTee(i) => {
+        let is_write = !(op is LocalGet(_))
+        let allow_new = !top_call_seen
+        let slot = cache.locals[i + 1].slot()
+        if slot <= MAX_CACHEABLE_SLOT {
+          match cache.slot_kind[slot] {
+            IntSlot => g_seed.record(slot, is_write~, allow_new~)
+            F32Slot | F64Slot => f_seed.record(slot, is_write~, allow_new~)
+            _ => ()
+          }
+        }
+      }
+      Block(_, inner) | Loop(_, inner) => work.push((inner, 0, at_top))
+      If(_, yes, no) => {
+        if !no.is_empty() {
+          work.push((no, 0, false))
+        }
+        work.push((yes, 0, false))
+      }
+      Call(_)
+      | ReturnCall(_)
+      | CallIndirect(_, _)
+      | ReturnCallIndirect(_, _)
+      | CallRef(_)
+      | ReturnCallRef(_)
+      | TryTable(_, _, _) => if at_top { top_call_seen = true }
+      _ => ()
+    }
+  }
+  cache.preseed_loop_pool(GprBank, g_seed)
+  cache.preseed_loop_pool(FprBank, f_seed)
 }
 
 ///|
 fn Compiler::enter(
   self : Compiler,
   body : ReadOnlyArray[@types.Instruction],
-  params : Array[@native.ValueType],
-  results : Array[@native.ValueType],
+  params : ReadOnlyArray[@native.ValueType],
+  results : ReadOnlyArray[@native.ValueType],
   handler? : Int32,
   loop_~ : Bool = false,
   else_? : ReadOnlyArray[@types.Instruction],
+  root_frame~ : Bool = false,
 ) -> Unit {
   let cache = self.cache
   let out = cache.out
   let skip = if else_ is Some(_) { self.false_condition() } else { RawEq }
+  let use_join_snap = self.handlers == 0 && handler is None
+  let preserve_locals = use_join_snap &&
+    !root_frame &&
+    (!loop_ || self.ctx.poll is None)
   if loop_ || else_ is Some(_) {
-    // A cancellation poll is a call and clobbers all local registers.
-    cache.sync(keep_locals=loop_ && self.ctx.poll is None)
+    cache.sync(keep_locals=preserve_locals)
+  }
+  let end_label = out.label()
+  let mut incoming = false
+  let mut entry_snap : LocalCacheSnapshot? = None
+  let mut join_snap : LocalCacheSnapshot? = if root_frame {
+    Some(empty_locals_snapshot())
+  } else {
+    None
   }
   let alternative = match else_ {
-    Some(no) => {
-      let label = out.label()
-      out.jump(label, cond=skip)
-      Some((label, no))
-    }
+    Some(no) =>
+      if no.is_empty() {
+        if preserve_locals {
+          join_snap = Some(cache.snapshot_locals())
+        }
+        out.jump(end_label, cond=skip)
+        incoming = true
+        None
+      } else {
+        if preserve_locals {
+          entry_snap = Some(cache.snapshot_locals())
+        }
+        let label = out.label()
+        out.jump(label, cond=skip)
+        Some((label, no))
+      }
     None => None
   }
   let header = if loop_ {
-    // Also seed the leading local.get operands on first entry, so a
-    // parameter or zero-initialized accumulator can stay in its register.
-    if self.ctx.poll is None {
-      let mut mask = cache.dirty
-      for op in body {
-        guard op is LocalGet(i) else { break }
-        if cache.locals[i + 1] is Slot(slot) && cache.can_cache(slot) {
-          mask = mask | (1 << slot)
-        }
-      }
-      cache.merge_locals(mask)
-      cache.dirty = mask
+    if self.ctx.poll is None && self.handlers == 0 {
+      self.preseed_loop_locals(body)
     }
+    let snap = cache.snapshot_locals()
     let label = out.label()
     out.bind(label)
     let start = out.pc()
     if self.ctx.poll is Some(poll) {
       cache.poll(poll)
     }
-    Some((label, start, cache.dirty))
+    Some((label, start, snap))
   } else {
     None
   }
@@ -91,17 +235,36 @@ fn Compiler::enter(
     params,
     results,
     header,
+    entry_snap,
+    join_snap,
+    use_join_snap,
     ordinal: self.ordinal,
     osr_label: None,
     handler,
-    end_label: out.label(),
-    incoming: false,
+    end_label,
+    incoming,
   })
+  if loop_ {
+    self.refresh_loop_affinity()
+  }
+}
+
+///|
+fn Compiler::reconcile_to_join(self : Compiler, f : Control) -> Unit {
+  if !f.use_join_snap {
+    self.cache.sync()
+    return
+  }
+  match f.join_snap {
+    Some(snap) => self.cache.reconcile_locals_to(snap)
+    None => f.join_snap = Some(self.cache.snapshot_locals())
+  }
 }
 
 ///|
 fn Compiler::end_block(self : Compiler, f : Control) -> Unit {
   let cache = self.cache
+  let was_loop = f.header is Some(_)
   if f.handler is Some(id) {
     self.handlers -= 1
     if self.live {
@@ -110,22 +273,31 @@ fn Compiler::end_block(self : Compiler, f : Control) -> Unit {
     cache.out.bind(f.end_label)
     self.live = self.live || f.incoming
     if self.live {
-      cache.restore(f.base, f.results)
+      cache.restore(f.base, f.results[:])
       self.helper(ExceptionTryEnd, [Imm(id)])
     }
     ignore(self.frames.pop())
+    if was_loop {
+      self.refresh_loop_affinity()
+    }
     return
   }
   if f.alternative is None && !f.incoming {
-    cache.out.bind(f.end_label)
+    cache.out.bind_preserving_cache(f.end_label)
     ignore(self.frames.pop())
+    if was_loop {
+      self.refresh_loop_affinity()
+    }
     return
-  }
-  if self.live {
-    cache.sync()
   }
   if f.alternative is Some((label, no)) {
     if self.live {
+      if f.use_join_snap {
+        cache.sync(keep_locals=true)
+        self.reconcile_to_join(f)
+      } else {
+        cache.sync()
+      }
       cache.out.jump(f.end_label)
       f.incoming = true
     }
@@ -134,22 +306,44 @@ fn Compiler::end_block(self : Compiler, f : Control) -> Unit {
     f.body = no
     f.cursor = 0
     self.live = true
-    cache.restore(f.base, f.params)
+    if f.entry_snap is Some(snap) {
+      cache.restore_stack_only(f.base, f.params[:])
+      cache.restore_locals_snapshot(snap)
+    } else {
+      cache.restore(f.base, f.params[:])
+    }
   } else {
+    if self.live {
+      if f.use_join_snap {
+        cache.sync(keep_locals=true)
+        self.reconcile_to_join(f)
+      } else {
+        cache.sync()
+      }
+    }
     cache.out.bind(f.end_label)
     self.live = self.live || f.incoming
     if self.live {
-      cache.restore(f.base, f.results)
+      if f.use_join_snap && f.join_snap is Some(snap) {
+        cache.restore_stack_only(f.base, f.results[:])
+        cache.restore_locals_snapshot(snap)
+      } else {
+        cache.restore(f.base, f.results[:])
+      }
     }
     self.frames.pop() |> ignore
+    if was_loop {
+      self.refresh_loop_affinity()
+    }
   }
 }
 
 ///|
 fn Compiler::sync_branch(self : Compiler, depth : Int32) -> Unit {
   let dest = self.frames[self.frames.length() - 1 - depth]
-  // Handler cleanup calls helpers. Both paths must agree on stack homes.
-  self.cache.sync(keep_locals=dest.header is Some(_) && self.handlers == 0)
+  let keep = self.handlers == 0 &&
+    (dest.use_join_snap || dest.header is Some(_))
+  self.cache.sync(keep_locals=keep)
 }
 
 ///|
@@ -157,16 +351,19 @@ fn Compiler::branch(self : Compiler, depth : Int32) -> Unit raise Error {
   self.close_handlers(depth)
   let dest = self.frames[self.frames.length() - 1 - depth]
   match dest.header {
-    Some((loop_, start, mask)) => {
-      self.cache.merge_locals(mask)
+    Some((loop_, start, snap)) => {
+      self.cache.reconcile_locals_to(snap)
       self.cache.transfer(dest.base, dest.params.length())
       self.debit(
         loop_header=start,
-        osr=self.osr_label(depth, dest, loop_, mask),
+        osr=self.osr_label(depth, dest, loop_, snap),
       )
       self.cache.out.jump(loop_)
     }
     None => {
+      if dest.use_join_snap {
+        self.reconcile_to_join(dest)
+      }
       self.cache.transfer(dest.base, dest.results.length())
       dest.incoming = true
       self.cache.out.jump(dest.end_label)
@@ -184,20 +381,214 @@ fn value_kind(ty : @types.ValueType) -> @native.ValueType {
 }
 
 ///|
+fn single_arity(ty : @types.ValueType) -> ReadOnlyArray[@native.ValueType] {
+  match ty {
+    I32 | I64 | F32 | F64 => arity_single_i64
+    V128 => arity_single_v128
+    _ => arity_single_ref
+  }
+}
+
+///|
 fn Context::arity(
   self : Context,
   ty : @types.BlockType,
-) -> (Array[@native.ValueType], Array[@native.ValueType]) {
+) -> (ReadOnlyArray[@native.ValueType], ReadOnlyArray[@native.ValueType]) {
   match ty {
-    Empty => ([], [])
-    Value(t) => ([], [value_kind(t)])
-    MultiValue(ts) => ([], ts[:].map(value_kind))
-    InlineType(p, r) => (p[:].map(value_kind), r[:].map(value_kind))
+    Empty => (arity_empty, arity_empty)
+    Value(t) => (arity_empty, single_arity(t))
+    MultiValue(ts) =>
+      (arity_empty, ReadOnlyArray::from_array(ts[:].map(value_kind)))
+    InlineType(p, r) =>
+      (
+        ReadOnlyArray::from_array(p[:].map(value_kind)),
+        ReadOnlyArray::from_array(r[:].map(value_kind)),
+      )
     TypeIndex(i) => {
       let ft = self.module_.validated_func_type_at(i)
-      (ft.params[:].map(value_kind), ft.results[:].map(value_kind))
+      (
+        ReadOnlyArray::from_array(ft.params[:].map(value_kind)),
+        ReadOnlyArray::from_array(ft.results[:].map(value_kind)),
+      )
     }
   }
+}
+
+///|
+#valtype
+priv enum PinEffect {
+  PinNone
+  PinVmctx
+  PinMem0
+}
+
+///|
+#inline
+fn classify_pin_leaf(
+  op : @types.Instruction,
+  can_guard_mem0 : Bool,
+) -> PinEffect {
+  match op {
+    I32Load(m, _, _)
+    | I64Load(m, _, _)
+    | F32Load(m, _, _)
+    | F64Load(m, _, _)
+    | I32Load8S(m, _, _)
+    | I32Load8U(m, _, _)
+    | I32Load16S(m, _, _)
+    | I32Load16U(m, _, _)
+    | I64Load8S(m, _, _)
+    | I64Load8U(m, _, _)
+    | I64Load16S(m, _, _)
+    | I64Load16U(m, _, _)
+    | I64Load32S(m, _, _)
+    | I64Load32U(m, _, _)
+    | I32Store(m, _, _)
+    | I64Store(m, _, _)
+    | F32Store(m, _, _)
+    | F64Store(m, _, _)
+    | I32Store8(m, _, _)
+    | I32Store16(m, _, _)
+    | I64Store8(m, _, _)
+    | I64Store16(m, _, _)
+    | I64Store32(m, _, _)
+    | V128Load(m, _, _)
+    | V128Load8x8S(m, _, _)
+    | V128Load8x8U(m, _, _)
+    | V128Load16x4S(m, _, _)
+    | V128Load16x4U(m, _, _)
+    | V128Load32x2S(m, _, _)
+    | V128Load32x2U(m, _, _)
+    | V128Load8Splat(m, _, _)
+    | V128Load16Splat(m, _, _)
+    | V128Load32Splat(m, _, _)
+    | V128Load64Splat(m, _, _)
+    | V128Load32Zero(m, _, _)
+    | V128Load64Zero(m, _, _)
+    | V128Store(m, _, _)
+    | V128Load8Lane(m, _, _, _)
+    | V128Load16Lane(m, _, _, _)
+    | V128Load32Lane(m, _, _, _)
+    | V128Load64Lane(m, _, _, _)
+    | V128Store8Lane(m, _, _, _)
+    | V128Store16Lane(m, _, _, _)
+    | V128Store32Lane(m, _, _, _)
+    | V128Store64Lane(m, _, _, _) =>
+      if m == 0 && can_guard_mem0 {
+        PinMem0
+      } else {
+        PinVmctx
+      }
+    Atomic(_, _, _, _)
+    | Call(_)
+    | ReturnCall(_)
+    | CallIndirect(_, _)
+    | ReturnCallIndirect(_, _)
+    | CallRef(_)
+    | ReturnCallRef(_)
+    | GlobalGet(_)
+    | GlobalSet(_)
+    | MemoryGrow(_)
+    | MemorySize(_)
+    | MemoryCopy(_, _)
+    | MemoryFill(_)
+    | MemoryInit(_, _)
+    | DataDrop(_)
+    | TableGet(_)
+    | TableSet(_)
+    | TableSize(_)
+    | TableGrow(_)
+    | TableCopy(_, _)
+    | TableFill(_)
+    | TableInit(_)
+    | ElemDrop(_)
+    | RefFunc(_)
+    | RefTest(_)
+    | RefTestNull(_)
+    | RefCast(_)
+    | RefCastNull(_)
+    | BrOnCast(_, _, _)
+    | BrOnCastFail(_, _, _)
+    | StructNew(_)
+    | StructNewDefault(_)
+    | ArrayNew(_)
+    | ArrayNewDefault(_)
+    | ArrayNewFixed(_, _)
+    | ArrayNewData(_, _)
+    | ArrayNewElem(_)
+    | ArrayInitData(_, _)
+    | ArrayInitElem(_)
+    | Throw(_)
+    | ThrowRef => PinVmctx
+    _ => PinNone
+  }
+}
+
+///|
+fn Context::scan_pins(
+  self : Context,
+  body : ReadOnlyArray[@types.Instruction],
+  has_budget : Bool,
+  has_poll : Bool,
+  total_locals : Int32,
+) -> (Bool, Bool, Bool) {
+  let can_guard_mem0 = self.use_guard_pages(0)
+  let need_x64_loop_check = !self.arm && total_locals >= 4
+  let mut vmctx_score = (if has_budget { 1 } else { 0 }) +
+    (if has_poll { 1 } else { 0 })
+  let mut mem0_score = 0
+  let mut has_loop = false
+  let mut visited = 0
+  let stack = self.scratch.scan_stack
+  stack.clear()
+  stack.push((body, 0, 1))
+
+  while !stack.is_empty() {
+    if vmctx_score >= 2 &&
+      (!can_guard_mem0 || mem0_score >= 2) &&
+      (!need_x64_loop_check || has_loop || visited >= 20) {
+      break
+    }
+    let top = stack.length() - 1
+    let (ops, cursor, weight) = stack[top]
+    if cursor >= ops.length() {
+      ignore(stack.pop())
+      continue
+    }
+    stack[top] = (ops, cursor + 1, weight)
+    visited += 1
+    let op = ops[cursor]
+    match op {
+      Loop(_, inner) => {
+        has_loop = true
+        if has_budget || has_poll {
+          vmctx_score += 4
+        }
+        stack.push((inner, 0, 4))
+      }
+      Block(_, inner) => stack.push((inner, 0, weight))
+      TryTable(_, _, inner) => {
+        vmctx_score += weight
+        stack.push((inner, 0, weight))
+      }
+      If(_, yes, no) => {
+        if !no.is_empty() {
+          stack.push((no, 0, weight))
+        }
+        stack.push((yes, 0, weight))
+      }
+      _ =>
+        match classify_pin_leaf(op, can_guard_mem0) {
+          PinVmctx => vmctx_score += weight
+          PinMem0 => mem0_score += weight
+          PinNone => ()
+        }
+    }
+  }
+  let pin_mem0 = can_guard_mem0 && mem0_score >= 2
+  let pin_vmctx = vmctx_score >= 2 || (self.arm && pin_mem0 && vmctx_score >= 1)
+  let extra_x64_gprs = need_x64_loop_check && (has_loop || visited >= 20)
+  (pin_vmctx, pin_mem0, extra_x64_gprs)
 }
 
 ///|
@@ -214,21 +605,71 @@ pub fn Context::compile_function(
   }
   let code = self.module_.codes[index - self.imports]
   let (plan, sig) = self.plan(index)
-  let out = Asm::new(self.arm, mutable_callee~, symbol="wasm.func.\{index}")
+  let (pin_vmctx, pin_mem0, extra_x64_gprs) = self.scan_pins(
+    code.body,
+    budget is Some(_),
+    self.poll is Some(_),
+    sig.params.length() + code.locals.length(),
+  )
+  let vmctx_reg = phys_reg_if(pin_vmctx, if self.arm { 19 } else { 3 })
+  let mem0_reg = phys_reg_if(pin_mem0, if self.arm { 20 } else { 13 })
+  let saved_regs : ReadOnlyArray[Int32] = if self.arm {
+    match (pin_vmctx, pin_mem0) {
+      (true, true) => arm_saved_19_20
+      (true, false) => arm_saved_19
+      (false, true) => arm_saved_20
+      (false, false) => arm_saved_none
+    }
+  } else {
+    match (pin_vmctx, pin_mem0, extra_x64_gprs) {
+      (true, true, true) => x64_saved_3_13_14_15
+      (true, true, false) => x64_saved_3_13
+      (true, false, true) => x64_saved_3_14_15
+      (true, false, false) => x64_saved_3
+      (false, true, true) => x64_saved_13_14_15
+      (false, true, false) => x64_saved_13
+      (false, false, true) => x64_saved_14_15
+      (false, false, false) => x64_saved_none
+    }
+  }
+  let out = Asm::new(
+    self.arm,
+    mutable_callee~,
+    symbol="wasm.func.\{index}",
+    vmctx_reg~,
+    mem0_reg~,
+    mem0_base_offset=self.memory0_base_offset,
+    saved_regs~,
+  )
+  let scratch = self.scratch
   let cache = CacheState::new(
     out,
     sig.params,
     code.locals,
     plan.result_area_size > 0,
+    extra_x64_gprs~,
+    scratch~,
   )
-  cache.enter(plan)
+  cache.enter(plan, poll_at_entry=self.poll is Some(_))
   if self.poll is Some(poll) {
     cache.poll(poll)
+  }
+  scratch.frames_buf.clear()
+  scratch.slow_paths_buf.clear()
+  if !scratch.osr_signatures_buf.is_empty() {
+    scratch.osr_signatures_buf.clear()
+  }
+  let mut has_gc_root_local = false
+  for loc in cache.locals {
+    if loc is Root(_) {
+      has_gc_root_local = true
+      break
+    }
   }
   let c : Compiler = {
     ctx: self,
     cache,
-    frames: [],
+    frames: scratch.frames_buf,
     condition: None,
     handlers: 0,
     live: true,
@@ -236,15 +677,22 @@ pub fn Context::compile_function(
     index,
     budget,
     incoming: plan.stack_size,
-    osr: if budget is Some(_) && !cache.locals.iter().any(loc => loc is Root(_)) {
+    osr: if budget is Some(_) && !has_gc_root_local {
       osr
     } else {
       None
     },
-    slow_paths: [],
-    osr_signatures: {},
+    slow_paths: scratch.slow_paths_buf,
+    osr_signatures: scratch.osr_signatures_buf,
+    loop_g_seed: scratch.loop_g_seed,
+    loop_f_seed: scratch.loop_f_seed,
   }
-  c.enter(code.body, [], sig.results)
+  c.enter(
+    code.body,
+    arity_empty,
+    ReadOnlyArray::from_array(sig.results[:]),
+    root_frame=true,
+  )
   while !c.frames.is_empty() {
     let frame = c.frames[c.frames.length() - 1]
     if frame.cursor == frame.body.length() {
@@ -256,7 +704,6 @@ pub fn Context::compile_function(
     c.ordinal += 1
     c.check_osr(op)
     if !c.live {
-      // Count nested instructions for diagnostics even in dead regions.
       match op {
         Block(_, body) | Loop(_, body) | TryTable(_, _, body) =>
           c.ordinal += c.count_dead(body)

@@ -65,3 +65,66 @@ test "Nova checks shifted argument and result slots before emitting a call" {
     }
   }
 }
+
+///|
+test "Nova x64 frame saves and restores pinned callee-saved GPRs before asymmetric tail-frame overwrite" {
+  let out = Asm::new(
+    false,
+    vmctx_reg=OptPhysReg(3),
+    mem0_reg=OptPhysReg(13),
+    mem0_base_offset=8,
+    saved_regs=x64_saved_3_13_14_15,
+  )
+  out.tail_call(Some(1), 0, 32)
+  out.ret(0)
+  let (obj, total) = out.finish(18)
+  let code = obj.code()
+  let decoded : Array[String] = []
+  let mut off = 0
+  while off < code.length() {
+    let (len, text) = @x64.decode_instruction(code[off:], offset=off).unwrap()
+    decoded.push(text)
+    off += len
+  }
+  inspect(total, content="184")
+  inspect(
+    decoded.join("\n"),
+    content=(
+      #|push rbp
+      #|mov rbp, rsp
+      #|sub rsp, 176
+      #|mov qword ptr [rbp - 8], rbx
+      #|mov qword ptr [rbp - 16], r13
+      #|mov qword ptr [rbp - 24], r14
+      #|mov qword ptr [rbp - 32], r15
+      #|mov r13, qword ptr [rdi + 8]
+      #|mov rbx, rdi
+      #|mov rbx, qword ptr [rbp - 8]
+      #|mov r13, qword ptr [rbp - 16]
+      #|mov r14, qword ptr [rbp - 24]
+      #|mov r15, qword ptr [rbp - 32]
+      #|mov r10, qword ptr [rbp]
+      #|mov r11, qword ptr [rbp + 8]
+      #|lea rbp, [rbp - 24]
+      #|mov qword ptr [rbp], r11
+      #|mov r11, qword ptr [rsp]
+      #|mov qword ptr [rbp + 8], r11
+      #|mov r11, qword ptr [rsp + 8]
+      #|mov qword ptr [rbp + 16], r11
+      #|mov r11, qword ptr [rsp + 16]
+      #|mov qword ptr [rbp + 24], r11
+      #|mov r11, qword ptr [rsp + 24]
+      #|mov qword ptr [rbp + 32], r11
+      #|mov rsp, rbp
+      #|mov rbp, r10
+      #|jmp 0x70
+      #|mov rbx, qword ptr [rbp - 8]
+      #|mov r13, qword ptr [rbp - 16]
+      #|mov r14, qword ptr [rbp - 24]
+      #|mov r15, qword ptr [rbp - 32]
+      #|mov rsp, rbp
+      #|pop rbp
+      #|ret
+    ),
+  )
+}

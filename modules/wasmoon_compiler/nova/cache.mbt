@@ -9,8 +9,386 @@ priv enum Location {
 }
 
 ///|
+/// Unboxed 44-byte snapshot of local-to-register residency across up to 12 GPRs
+/// and 12 FPRs (4 signed 16-bit slot indices per Int64, 0xffff = -1).
+/// Zero heap allocation per Block, If, Loop, or OSR exit!
+#valtype
+priv struct LocalCacheSnapshot {
+  g0 : Int64
+  g1 : Int64
+  g2 : Int64
+  f0 : Int64
+  f1 : Int64
+  f2 : Int64
+  gpr_dirty : Int32
+  fpr_dirty : Int32
+  fpr_wide_mask : Int32
+}
+
+///|
+#inline
+fn pack_slot16(slot : Int32) -> Int64 {
+  (slot & 0xffff).to_int64()
+}
+
+///|
+#inline
+fn pack_slots4(a : Int32, b : Int32, c : Int32, d : Int32) -> Int64 {
+  pack_slot16(a) |
+  (pack_slot16(b) << 16) |
+  (pack_slot16(c) << 32) |
+  (pack_slot16(d) << 48)
+}
+
+///|
+#inline
+fn unpack_slot12(w0 : Int64, w1 : Int64, w2 : Int64, pid : Int32) -> Int32 {
+  let word = if pid < 4 { w0 } else if pid < 8 { w1 } else { w2 }
+  let raw = ((word >> ((pid & 3) * 16)) & 0xffffL).to_int()
+  if raw == 0xffff {
+    -1
+  } else {
+    raw
+  }
+}
+
+///|
+#inline
+fn LocalCacheSnapshot::gpr_slot(
+  self : LocalCacheSnapshot,
+  pid : Int32,
+) -> Int32 {
+  unpack_slot12(self.g0, self.g1, self.g2, pid)
+}
+
+///|
+#inline
+fn LocalCacheSnapshot::fpr_slot(
+  self : LocalCacheSnapshot,
+  pid : Int32,
+) -> Int32 {
+  unpack_slot12(self.f0, self.f1, self.f2, pid)
+}
+
+///|
+#inline
+fn LocalCacheSnapshot::fpr_is_wide(
+  self : LocalCacheSnapshot,
+  pid : Int32,
+) -> Bool {
+  (self.fpr_wide_mask & (1 << pid)) != 0
+}
+
+///|
+fn empty_locals_snapshot() -> LocalCacheSnapshot {
+  {
+    g0: -1L,
+    g1: -1L,
+    g2: -1L,
+    f0: -1L,
+    f1: -1L,
+    f2: -1L,
+    gpr_dirty: 0,
+    fpr_dirty: 0,
+    fpr_wide_mask: 0xfff,
+  }
+}
+
+///|
+/// Bounded deduplicated accumulator of loop-referenced local slots for one bank.
+priv struct LoopSeedSet {
+  slots : FixedArray[Int32]
+  mut len : Int32
+  mut written_mask : Int32
+}
+
+///|
+fn LoopSeedSet::new() -> LoopSeedSet {
+  { slots: FixedArray::make(16, -1), len: 0, written_mask: 0, }
+}
+
+///|
+#inline
+fn LoopSeedSet::reset(self : LoopSeedSet) -> Unit {
+  self.len = 0
+  self.written_mask = 0
+}
+
+///|
+#inline
+fn LoopSeedSet::contains(self : LoopSeedSet, slot : Int32) -> Bool {
+  for idx in 0..<self.len {
+    if self.slots[idx] == slot {
+      return true
+    }
+  }
+  false
+}
+
+///|
+fn LoopSeedSet::record(
+  self : LoopSeedSet,
+  slot : Int32,
+  is_write~ : Bool,
+  allow_new~ : Bool,
+) -> Unit {
+  for idx in 0..<self.len {
+    if self.slots[idx] == slot {
+      if is_write {
+        self.written_mask = self.written_mask | (1 << idx)
+      }
+      return
+    }
+  }
+  if allow_new && self.len < 16 {
+    self.slots[self.len] = slot
+    if is_write {
+      self.written_mask = self.written_mask | (1 << self.len)
+    }
+    self.len += 1
+  }
+}
+
+///|
+#valtype
+#derive(Eq)
+priv enum SlotKind {
+  IntSlot
+  F32Slot
+  F64Slot
+  V128Slot
+  RefSlot
+}
+
+///|
+const MAX_CACHEABLE_SLOT : Int32 = 32766
+
+///|
+let arm64_gpr_pool : ReadOnlyArray[Int32] = [
+  3, 4, 5, 6, 7, 8, 9, 10, 12, 13, 14, 15,
+]
+
+///|
+let x64_gpr_pool_base : ReadOnlyArray[Int32] = [6, 8, 9, 10, 7]
+
+///|
+let x64_gpr_pool_extended : ReadOnlyArray[Int32] = [6, 8, 9, 10, 14, 15, 7]
+
+///|
+let arm64_fpr_pool : ReadOnlyArray[Int32] = [
+  4, 5, 6, 7, 17, 18, 19, 20, 21, 22, 23, 24,
+]
+
+///|
+let x64_fpr_pool : ReadOnlyArray[Int32] = [4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
+
+///|
+fn build_reg_to_pid(pool : ReadOnlyArray[Int32]) -> ReadOnlyArray[Int32] {
+  let map = FixedArray::make(32, -1)
+  for pid, phys in pool {
+    map[phys] = pid
+  }
+  ReadOnlyArray::from_array(map[:])
+}
+
+///|
+let arm64_gpr_to_pid_map : ReadOnlyArray[Int32] = build_reg_to_pid(
+  arm64_gpr_pool,
+)
+
+///|
+let x64_gpr_base_to_pid_map : ReadOnlyArray[Int32] = build_reg_to_pid(
+  x64_gpr_pool_base,
+)
+
+///|
+let x64_gpr_ext_to_pid_map : ReadOnlyArray[Int32] = build_reg_to_pid(
+  x64_gpr_pool_extended,
+)
+
+///|
+let arm64_fpr_to_pid_map : ReadOnlyArray[Int32] = build_reg_to_pid(
+  arm64_fpr_pool,
+)
+
+///|
+let x64_fpr_to_pid_map : ReadOnlyArray[Int32] = build_reg_to_pid(x64_fpr_pool)
+
+///|
+/// Mutable state for one refcounted physical register bank (GPR or FPR).
+/// Owned by `CompileScratch` and reset in place per function.
+priv struct RegPool {
+  mut regs : ReadOnlyArray[Int32]
+  mut to_pid : ReadOnlyArray[Int32]
+  mut all_mask : Int32
+  use_count : FixedArray[Int32]
+  local_slot : FixedArray[Int32]
+  mut used_mask : Int32
+  mut local_mask : Int32
+  mut dirty : Int32
+  mut clock : Int32
+  loop_owner : FixedArray[Int32]
+  mut loop_mask : Int32
+}
+
+///|
+fn RegPool::new(
+  regs~ : ReadOnlyArray[Int32] = arm64_gpr_pool,
+  to_pid~ : ReadOnlyArray[Int32] = arm64_gpr_to_pid_map,
+) -> RegPool {
+  {
+    regs,
+    to_pid,
+    all_mask: (1 << regs.length()) - 1,
+    use_count: FixedArray::make(12, 0),
+    local_slot: FixedArray::make(12, -1),
+    used_mask: 0,
+    local_mask: 0,
+    dirty: 0,
+    clock: 0,
+    loop_owner: FixedArray::make(12, -1),
+    loop_mask: 0,
+  }
+}
+
+///|
+fn RegPool::reset(
+  self : RegPool,
+  regs : ReadOnlyArray[Int32],
+  to_pid : ReadOnlyArray[Int32],
+) -> Unit {
+  self.regs = regs
+  self.to_pid = to_pid
+  self.all_mask = (1 << regs.length()) - 1
+  for i in 0..<12 {
+    self.use_count[i] = 0
+    self.local_slot[i] = -1
+    self.loop_owner[i] = -1
+  }
+  self.used_mask = 0
+  self.local_mask = 0
+  self.dirty = 0
+  self.clock = 0
+  self.loop_mask = 0
+}
+
+///|
+#inline
+fn RegPool::inc(self : RegPool, pid : Int32) -> Unit {
+  self.use_count[pid] += 1
+  self.used_mask = self.used_mask | (1 << pid)
+}
+
+///|
+#inline
+fn RegPool::dec(self : RegPool, pid : Int32) -> Unit {
+  let u = self.use_count[pid] - 1
+  self.use_count[pid] = u
+  if u == 0 {
+    self.used_mask = self.used_mask & (1 << pid).lnot()
+  }
+}
+
+///|
+#inline
+fn RegPool::bind_local(
+  self : RegPool,
+  slot_reg : FixedArray[Int32],
+  slot : Int32,
+  pid : Int32,
+  dirty~ : Bool,
+) -> Unit {
+  let bit = 1 << pid
+  slot_reg[slot] = pid
+  self.local_slot[pid] = slot
+  self.local_mask = self.local_mask | bit
+  self.inc(pid)
+  if dirty {
+    self.dirty = self.dirty | bit
+  } else {
+    self.dirty = self.dirty & bit.lnot()
+  }
+}
+
+///|
+#inline
+fn RegPool::detach_local(
+  self : RegPool,
+  slot_reg : FixedArray[Int32],
+  pid : Int32,
+) -> Unit {
+  let slot = self.local_slot[pid]
+  if slot >= 0 {
+    let mask = (1 << pid).lnot()
+    slot_reg[slot] = -1
+    self.local_slot[pid] = -1
+    self.local_mask = self.local_mask & mask
+    self.dirty = self.dirty & mask
+    self.dec(pid)
+  }
+}
+
+///|
+#inline
+fn RegPool::pin_bit(self : RegPool, phys : Int32) -> Int32 {
+  if phys >= 0 {
+    let pid = self.to_pid[phys]
+    if pid >= 0 {
+      1 << pid
+    } else {
+      0
+    }
+  } else {
+    0
+  }
+}
+
+///|
+fn RegPool::evict_local(
+  self : RegPool,
+  bank : RegBank,
+  out : Asm,
+  slot_reg : FixedArray[Int32],
+  pid : Int32,
+) -> Unit {
+  let slot = self.local_slot[pid]
+  if slot >= 0 {
+    if (self.dirty & (1 << pid)) != 0 {
+      out.bank_slot(bank, self.regs[pid], slot * 8, true)
+    }
+    self.detach_local(slot_reg, pid)
+  }
+}
+
+///|
+fn RegPool::flush_all(
+  self : RegPool,
+  bank : RegBank,
+  out : Asm,
+  slot_reg : FixedArray[Int32],
+) -> Unit {
+  let mut m = self.local_mask
+  while m != 0 {
+    let pid = m.ctz()
+    m = m & (m - 1)
+    self.evict_local(bank, out, slot_reg, pid)
+  }
+}
+
+///|
+fn RegPool::clear_all(self : RegPool, slot_reg : FixedArray[Int32]) -> Unit {
+  let mut m = self.local_mask
+  while m != 0 {
+    let pid = m.ctz()
+    m = m & (m - 1)
+    self.detach_local(slot_reg, pid)
+  }
+}
+
+///|
 /// Locals occupy slots 1..base, operands above them. A validated body
-/// determines the width of each operation. Scalar slots hold raw bits.
+/// determines the width of each operation. Refcounted GPR and FPR pools
+/// cache arbitrary local slots as well as in-flight expression operands.
 priv struct CacheState {
   out : Asm
   base : Int32
@@ -18,10 +396,13 @@ priv struct CacheState {
   stack : Array[Location]
   // Prefix sum of operand widths, in words. The last item is the next home.
   homes : Array[Int32]
-  owners : FixedArray[Int32]
   mut peak : Int32
-  mut dirty : Int32
-  fp_owners : FixedArray[Int32]
+  slot_kind : FixedArray[SlotKind]
+  slot_reg : FixedArray[Int32]
+  gpr : RegPool
+  fpr : RegPool
+  mut fpr_wide_mask : Int32
+  reconcile_scratch : FixedArray[Int32]
 }
 
 ///|
@@ -34,10 +415,46 @@ fn location(ty : @native.ValueType, slot : Int32) -> Location {
 }
 
 ///|
+fn native_slot_kind(ty : @native.ValueType) -> SlotKind {
+  match ty {
+    F32 => F32Slot
+    F64 => F64Slot
+    V128 => V128Slot
+    GcRef64 => RefSlot
+    _ => IntSlot
+  }
+}
+
+///|
+fn wasm_slot_kind(ty : @types.ValueType) -> SlotKind {
+  match ty {
+    I32 | I64 => IntSlot
+    F32 => F32Slot
+    F64 => F64Slot
+    V128 => V128Slot
+    _ => RefSlot
+  }
+}
+
+///|
 fn Location::slot(self : Location) -> Int32 {
   match self {
     Slot(i) | Vector(i) | Root(i) => i
     _ => abort("expected a frame location")
+  }
+}
+
+///|
+fn Asm::fp_mov(self : Asm, dst : Int32, src : Int32) -> Unit {
+  if dst == src {
+    return
+  }
+  if self.arm {
+    self.a.emit_word(
+      0x1e604000U | (src.reinterpret_as_uint() << 5) | dst.reinterpret_as_uint(),
+    )
+  } else {
+    self.x.x86_emit_xmm(Movaps, dst, src)
   }
 }
 
@@ -47,30 +464,110 @@ fn CacheState::new(
   params : Array[@native.ValueType],
   locals : ReadOnlyArray[@types.ValueType],
   result_area : Bool,
+  extra_x64_gprs~ : Bool = false,
+  scratch? : CompileScratch,
 ) -> CacheState {
-  let slots : Array[Location] = [Slot(0)]
+  let mut total_slots = 1 + (if result_area { 1 } else { 0 })
+  for ty in params {
+    total_slots += if ty is V128 { 2 } else { 1 }
+  }
+  for ty in locals {
+    total_slots += if ty is V128 { 2 } else { 1 }
+  }
+  let (gpr_regs, gpr_to_pid) = if out.arm {
+    (arm64_gpr_pool, arm64_gpr_to_pid_map)
+  } else if extra_x64_gprs {
+    (x64_gpr_pool_extended, x64_gpr_ext_to_pid_map)
+  } else {
+    (x64_gpr_pool_base, x64_gpr_base_to_pid_map)
+  }
+  let (fpr_regs, fpr_to_pid) = if out.arm {
+    (arm64_fpr_pool, arm64_fpr_to_pid_map)
+  } else {
+    (x64_fpr_pool, x64_fpr_to_pid_map)
+  }
+  let (slots, stack, homes, slot_kind, slot_reg, gpr, fpr, reconcile_scratch) = match
+    scratch {
+    Some(s) => {
+      s.locals_buf.clear()
+      s.stack_buf.clear()
+      s.homes_buf.clear()
+      if s.slot_kind_buf.length() < total_slots {
+        let cap = (total_slots * 2).max(256)
+        s.slot_kind_buf = FixedArray::make(cap, IntSlot)
+        s.slot_reg_buf = FixedArray::make(cap, -1)
+      }
+      s.slot_kind_buf[0] = IntSlot
+      for i in 0..<total_slots {
+        s.slot_reg_buf[i] = -1
+      }
+      s.gpr_pool.reset(gpr_regs, gpr_to_pid)
+      s.fpr_pool.reset(fpr_regs, fpr_to_pid)
+      (
+        s.locals_buf,
+        s.stack_buf,
+        s.homes_buf,
+        s.slot_kind_buf,
+        s.slot_reg_buf,
+        s.gpr_pool,
+        s.fpr_pool,
+        s.reconcile_scratch,
+      )
+    }
+    None =>
+      (
+        Array(capacity=1 + params.length() + locals.length()),
+        [],
+        [],
+        FixedArray::make(total_slots, IntSlot),
+        FixedArray::make(total_slots, -1),
+        RegPool::new(regs=gpr_regs, to_pid=gpr_to_pid),
+        RegPool::new(regs=fpr_regs, to_pid=fpr_to_pid),
+        FixedArray::make(12, -1),
+      )
+  }
+  slots.push(Slot(0))
   let mut next = 1
   for ty in params {
     slots.push(location(ty, next))
-    next += if ty is V128 { 2 } else { 1 }
+    let k = native_slot_kind(ty)
+    slot_kind[next] = k
+    if ty is V128 {
+      slot_kind[next + 1] = k
+      next += 2
+    } else {
+      next += 1
+    }
   }
   for ty in locals {
     slots.push(location(value_kind(ty), next))
-    next += if ty is V128 { 2 } else { 1 }
+    let k = wasm_slot_kind(ty)
+    slot_kind[next] = k
+    if ty is V128 {
+      slot_kind[next + 1] = k
+      next += 2
+    } else {
+      next += 1
+    }
   }
   if result_area {
+    slot_kind[next] = IntSlot
     next += 1
   }
+  homes.push(next)
   {
     out,
     base: next,
     locals: slots,
-    stack: [],
-    homes: [next],
-    owners: FixedArray::make(if out.arm { 7 } else { 3 }, -1),
+    stack,
+    homes,
     peak: next,
-    dirty: 0,
-    fp_owners: FixedArray::make(4, -1),
+    slot_kind,
+    slot_reg,
+    gpr,
+    fpr,
+    fpr_wide_mask: 0xfff,
+    reconcile_scratch,
   }
 }
 
@@ -93,11 +590,243 @@ fn CacheState::push_home(self : CacheState, ty : @native.ValueType) -> Unit {
 }
 
 ///|
-/// Return the current integer register, or -1 without emitting a load.
+#inline
+fn CacheState::set_fpr_wide(
+  self : CacheState,
+  pid : Int32,
+  wide : Bool,
+) -> Unit {
+  if wide {
+    self.fpr_wide_mask = self.fpr_wide_mask | (1 << pid)
+  } else {
+    self.fpr_wide_mask = self.fpr_wide_mask & (1 << pid).lnot()
+  }
+}
+
+///|
+#inline
+fn CacheState::pool(self : CacheState, bank : RegBank) -> RegPool {
+  if bank == FprBank {
+    self.fpr
+  } else {
+    self.gpr
+  }
+}
+
+///|
+#inline
+fn CacheState::bind_local_bank(
+  self : CacheState,
+  bank : RegBank,
+  slot : Int32,
+  pid : Int32,
+  wide : Bool,
+  dirty~ : Bool,
+) -> Unit {
+  if bank == FprBank {
+    self.set_fpr_wide(pid, wide)
+    self.fpr.bind_local(self.slot_reg, slot, pid, dirty~)
+  } else {
+    self.gpr.bind_local(self.slot_reg, slot, pid, dirty~)
+  }
+}
+
+///|
+#inline
+fn CacheState::push_bank_reg(
+  self : CacheState,
+  bank : RegBank,
+  phys : Int32,
+  wide : Bool,
+) -> Unit {
+  if bank == FprBank {
+    self.push(FloatReg(phys, wide))
+  } else {
+    self.push(Reg(phys))
+  }
+}
+
+///|
+#inline
+fn CacheState::gpr_pin_mask(
+  self : CacheState,
+  r0 : Int32,
+  r1~ : Int32 = -1,
+) -> Int32 {
+  self.gpr.pin_bit(r0) | self.gpr.pin_bit(r1)
+}
+
+///|
+#inline
+fn CacheState::fpr_pin_mask(
+  self : CacheState,
+  r0 : Int32,
+  r1~ : Int32 = -1,
+) -> Int32 {
+  self.fpr.pin_bit(r0) | self.fpr.pin_bit(r1)
+}
+
+///|
+#inline
+fn pick_clock_bit(cand : Int32, clock : Int32, len : Int32) -> (Int32, Int32) {
+  let hi = cand & (-1 << clock)
+  let pid = (if hi != 0 { hi } else { cand }).ctz()
+  let next_clock = if pid + 1 >= len { 0 } else { pid + 1 }
+  (pid, next_clock)
+}
+
+///|
+/// Shared fast-path allocation stages 1 & 2 (free register or clean local-only
+/// register) for both GPR and FPR pools.
+fn RegPool::try_alloc_free_or_clean(
+  self : RegPool,
+  pinned_mask : Int32,
+  slot_reg : FixedArray[Int32],
+) -> Int32 {
+  let n = self.regs.length()
+  let avail = self.all_mask & pinned_mask.lnot()
+  let free = avail & self.used_mask.lnot()
+  if free != 0 {
+    let non_loop = free & self.loop_mask.lnot()
+    let cand = if non_loop != 0 { non_loop } else { free }
+    let (pid, next_clock) = pick_clock_bit(cand, self.clock, n)
+    self.clock = next_clock
+    return pid
+  }
+  let clean_locals = avail & self.local_mask & self.dirty.lnot()
+  if clean_locals != 0 {
+    for pass in 0..<2 {
+      let mut m = if pass == 0 {
+        clean_locals & self.loop_mask.lnot()
+      } else {
+        clean_locals
+      }
+      while m != 0 {
+        let (pid, next_clock) = pick_clock_bit(m, self.clock, n)
+        if self.use_count[pid] == 1 {
+          self.detach_local(slot_reg, pid)
+          self.clock = next_clock
+          return pid
+        }
+        m = m & (1 << pid).lnot()
+      }
+    }
+  }
+  -1
+}
+
+///|
+/// Shared stage-3 victim selection for dirty local-only registers (`use_count == 1`).
+fn RegPool::pick_dirty_local_victim(
+  self : RegPool,
+  pinned_mask : Int32,
+) -> Int32 {
+  let n = self.regs.length()
+  let dirty_locals = self.all_mask &
+    pinned_mask.lnot() &
+    self.local_mask &
+    self.dirty
+  if dirty_locals != 0 {
+    for pass in 0..<2 {
+      let mut m = if pass == 0 {
+        dirty_locals & self.loop_mask.lnot()
+      } else {
+        dirty_locals
+      }
+      while m != 0 {
+        let (pid, next_clock) = pick_clock_bit(m, self.clock, n)
+        if self.use_count[pid] == 1 {
+          self.clock = next_clock
+          return pid
+        }
+        m = m & (1 << pid).lnot()
+      }
+    }
+  }
+  -1
+}
+
+///|
+fn CacheState::alloc_pool(
+  self : CacheState,
+  bank : RegBank,
+  pinned_mask~ : Int32 = 0,
+) -> Int32 {
+  let pool = self.pool(bank)
+  let fast = pool.try_alloc_free_or_clean(pinned_mask, self.slot_reg)
+  if fast >= 0 {
+    return fast
+  }
+  let dirty_pid = pool.pick_dirty_local_victim(pinned_mask)
+  if dirty_pid >= 0 {
+    pool.evict_local(bank, self.out, self.slot_reg, dirty_pid)
+    return dirty_pid
+  }
+  let n = pool.regs.length()
+  for i in 0..<self.stack.length() {
+    let reg = match (bank, self.stack[i]) {
+      (GprBank, Reg(r)) | (FprBank, FloatReg(r, _)) => r
+      _ => -1
+    }
+    if reg >= 0 {
+      let pid = pool.to_pid[reg]
+      if pid >= 0 && (pinned_mask & (1 << pid)) == 0 {
+        self.spill(i)
+        if pool.use_count[pid] == 0 {
+          pool.clock = if pid + 1 >= n { 0 } else { pid + 1 }
+          return pid
+        }
+        if pool.use_count[pid] == 1 && pool.local_slot[pid] >= 0 {
+          pool.evict_local(bank, self.out, self.slot_reg, pid)
+          pool.clock = if pid + 1 >= n { 0 } else { pid + 1 }
+          return pid
+        }
+      }
+    }
+  }
+  abort("exhausted register pool")
+}
+
+///|
+#inline
+fn CacheState::alloc_gpr(self : CacheState, pinned_mask~ : Int32 = 0) -> Int32 {
+  self.alloc_pool(GprBank, pinned_mask~)
+}
+
+///|
+#inline
+fn CacheState::alloc_fpr(self : CacheState, pinned_mask~ : Int32 = 0) -> Int32 {
+  self.alloc_pool(FprBank, pinned_mask~)
+}
+
+///|
+fn CacheState::local_slot_of(self : CacheState, value : Location) -> Int32 {
+  match value {
+    Reg(r) => {
+      let pid = self.gpr.to_pid[r]
+      if pid >= 0 {
+        self.gpr.local_slot[pid]
+      } else {
+        -1
+      }
+    }
+    Slot(i) if i < self.base => i
+    _ => -1
+  }
+}
+
+///|
 fn CacheState::resident_reg(self : CacheState, value : Location) -> Int32 {
   match value {
     Reg(r) => r
-    Slot(i) if self.cached(i) => self.local_reg(i)
+    Slot(i) if i < self.base && self.slot_kind[i] == IntSlot => {
+      let pid = self.slot_reg[i]
+      if pid >= 0 {
+        self.gpr.regs[pid]
+      } else {
+        -1
+      }
+    }
     _ => -1
   }
 }
@@ -107,21 +836,20 @@ fn CacheState::read(self : CacheState, loc : Location, dst : Int32) -> Unit {
   match loc {
     Reg(r) => if r != dst { self.out.mov(dst, r) }
     Const(n) => self.out.imm(dst, n)
-    FloatReg(r, wide) =>
-      if self.out.arm {
-        self.out.a.emit_word(
-          (if wide { 0x9e660000U } else { 0x1e260000U }) |
-          (r * 32 + dst).reinterpret_as_uint(),
-        )
-      } else if wide {
-        self.out.x.x86_emit_movq_r64_xmm(dst, r)
+    FloatReg(r, wide) => self.out.fpr_to_gpr(dst, r, wide)
+    Slot(i) if i < self.base && self.slot_reg[i] >= 0 => {
+      let pid = self.slot_reg[i]
+      if self.slot_kind[i] == IntSlot {
+        let src = self.gpr.regs[pid]
+        if src != dst {
+          self.out.mov(dst, src)
+        }
       } else {
-        self.out.x.x86_emit_movd_r32_xmm(dst, r)
-      }
-    Slot(i) if self.cached(i) => {
-      let src = self.local_reg(i)
-      if src != dst {
-        self.out.mov(dst, src)
+        self.out.fpr_to_gpr(
+          dst,
+          self.fpr.regs[pid],
+          self.slot_kind[i] == F64Slot,
+        )
       }
     }
     Slot(i) | Root(i) => self.out.load(dst, self.out.sp, i * 8)
@@ -133,11 +861,20 @@ fn CacheState::read(self : CacheState, loc : Location, dst : Int32) -> Unit {
 fn CacheState::pop(self : CacheState) -> Location {
   ignore(self.homes.pop())
   let v = self.stack.pop().unwrap()
-  if v is FloatReg(r, _) {
-    self.fp_owners[r - 4] = -1
-  }
-  if v is Reg(r) {
-    self.owners[if r < 11 { r - 8 } else { r - 9 }] = -1
+  match v {
+    Reg(r) => {
+      let pid = self.gpr.to_pid[r]
+      if pid >= 0 {
+        self.gpr.dec(pid)
+      }
+    }
+    FloatReg(r, _) => {
+      let pid = self.fpr.to_pid[r]
+      if pid >= 0 {
+        self.fpr.dec(pid)
+      }
+    }
+    _ => ()
   }
   v
 }
@@ -153,7 +890,6 @@ fn CacheState::spill(self : CacheState, i : Int32) -> Unit {
   match self.stack[i] {
     Slot(j) | Root(j) | Vector(j) if j == home => return
     Vector(j) => {
-      // AAPCS64 preserves d8-d15. Nova has no callee-save area for them.
       let scratch = if self.out.arm { 16 } else { 15 }
       self.out.vector_slot(scratch, j * 8, false)
       self.out.vector_slot(scratch, home * 8, true)
@@ -168,11 +904,17 @@ fn CacheState::spill(self : CacheState, i : Int32) -> Unit {
     }
     FloatReg(r, _) => {
       self.out.fp_slot(r, home * 8, true)
-      self.fp_owners[r - 4] = -1
+      let pid = self.fpr.to_pid[r]
+      if pid >= 0 {
+        self.fpr.dec(pid)
+      }
     }
     Reg(r) => {
       self.out.store(r, home * 8)
-      self.owners[if r < 11 { r - 8 } else { r - 9 }] = -1
+      let pid = self.gpr.to_pid[r]
+      if pid >= 0 {
+        self.gpr.dec(pid)
+      }
     }
     loc => {
       self.read(loc, 2)
@@ -183,37 +925,21 @@ fn CacheState::spill(self : CacheState, i : Int32) -> Unit {
 }
 
 ///|
-fn CacheState::cached(self : CacheState, slot : Int32) -> Bool {
-  slot < 6 && (self.dirty & (1 << slot)) != 0
-}
-
-///|
-fn CacheState::can_cache(self : CacheState, slot : Int32) -> Bool {
-  slot <= (if self.out.arm { 5 } else { 2 })
-}
-
-///|
-fn CacheState::local_reg(self : CacheState, slot : Int32) -> Int32 {
-  slot + (if self.out.arm { 2 } else { 5 })
-}
-
-///|
-/// Each eligible scalar has a fixed register. Emit just the transfers
-/// needed by the destination, without changing the fallthrough state.
-fn CacheState::merge_locals(self : CacheState, target : Int32) -> Unit {
-  let changed = self.dirty ^ target
-  if changed == 0 {
+fn CacheState::flush_all_locals(self : CacheState) -> Unit {
+  if (self.gpr.local_mask | self.fpr.local_mask) == 0 {
     return
   }
-  for slot in 1..<6 {
-    if (changed & (1 << slot)) != 0 {
-      if self.cached(slot) {
-        self.out.store(self.local_reg(slot), slot * 8)
-      } else {
-        self.out.load(self.local_reg(slot), self.out.sp, slot * 8)
-      }
-    }
+  self.gpr.flush_all(GprBank, self.out, self.slot_reg)
+  self.fpr.flush_all(FprBank, self.out, self.slot_reg)
+}
+
+///|
+fn CacheState::clear_locals(self : CacheState) -> Unit {
+  if (self.gpr.local_mask | self.fpr.local_mask) == 0 {
+    return
   }
+  self.gpr.clear_all(self.slot_reg)
+  self.fpr.clear_all(self.slot_reg)
 }
 
 ///|
@@ -223,8 +949,7 @@ fn CacheState::sync(
   count~ : Int32 = self.stack.length(),
 ) -> Unit {
   if !keep_locals {
-    self.merge_locals(0)
-    self.dirty = 0
+    self.flush_all_locals()
   }
   for i in 0..<count {
     self.spill(i)
@@ -232,27 +957,394 @@ fn CacheState::sync(
 }
 
 ///|
-fn CacheState::reserve_result(self : CacheState) -> Int32 {
-  let slot = self.stack.length()
-  let mut id = slot % self.owners.length()
-  for i in 0..<self.owners.length() {
-    if self.owners[i] < 0 {
-      id = i
-      break
+fn CacheState::seed_incoming_param(
+  self : CacheState,
+  bank : RegBank,
+  slot : Int32,
+  src_reg : Int32,
+  wide : Bool,
+  incoming_mask : Int32,
+) -> Int32 {
+  let next_mask = incoming_mask & (1 << src_reg).lnot()
+  let pool = self.pool(bank)
+  let direct_pid = pool.to_pid[src_reg]
+  if direct_pid >= 0 && pool.use_count[direct_pid] == 0 {
+    self.bind_local_bank(bank, slot, direct_pid, wide, dirty=true)
+    return next_mask
+  }
+  for pid, phys in pool.regs {
+    if pool.use_count[pid] == 0 && (next_mask & (1 << phys)) == 0 {
+      self.out.bank_mov(bank, phys, src_reg)
+      self.bind_local_bank(bank, slot, pid, wide, dirty=true)
+      return next_mask
     }
   }
-  if self.owners[id] >= 0 {
-    self.spill(self.owners[id])
+  self.out.bank_slot(bank, src_reg, slot * 8, true)
+  next_mask
+}
+
+///|
+fn CacheState::reserve_result(
+  self : CacheState,
+  pinned_mask~ : Int32 = 0,
+  target_slot~ : SlotHint = no_slot_hint,
+) -> Int32 {
+  if target_slot.is_some() {
+    let slot = target_slot.slot()
+    if slot < self.base && self.slot_kind[slot] == IntSlot {
+      let pid = self.slot_reg[slot]
+      if pid >= 0 &&
+        self.gpr.use_count[pid] == 1 &&
+        (pinned_mask & (1 << pid)) == 0 {
+        self.gpr.inc(pid)
+        let r = self.gpr.regs[pid]
+        self.push(Reg(r))
+        return r
+      }
+    }
   }
-  self.owners[id] = slot
-  let r = if id < 3 { 8 + id } else { 9 + id }
+  let pid = self.alloc_gpr(pinned_mask~)
+  self.gpr.inc(pid)
+  let r = self.gpr.regs[pid]
   self.push(Reg(r))
   r
 }
 
 ///|
-fn CacheState::result(self : CacheState) -> Unit {
-  self.out.mov(self.reserve_result(), 0)
+fn CacheState::result(
+  self : CacheState,
+  target_slot~ : SlotHint = no_slot_hint,
+) -> Unit {
+  self.out.mov(self.reserve_result(target_slot~), 0)
+}
+
+///|
+fn CacheState::int_select_x64_dst(
+  self : CacheState,
+  lhs : Location,
+  rreg : Int32,
+  target_slot~ : SlotHint = no_slot_hint,
+) -> Int32 {
+  let l_reg = self.resident_reg(lhs)
+  let l_pid = if l_reg >= 0 { self.gpr.to_pid[l_reg] } else { -1 }
+  if l_pid >= 0 && self.gpr.use_count[l_pid] == 0 && l_reg != rreg {
+    self.gpr.inc(l_pid)
+    self.push(Reg(l_reg))
+    l_reg
+  } else {
+    let d = self.reserve_result(
+      pinned_mask=self.gpr.pin_bit(rreg),
+      target_slot~,
+    )
+    self.read(lhs, d)
+    d
+  }
+}
+
+///|
+fn CacheState::float_select_x64_dst(
+  self : CacheState,
+  wide : Bool,
+  lreg : Int32,
+  rreg : Int32,
+  target_slot~ : SlotHint = no_slot_hint,
+) -> Int32 {
+  let l_pid = self.fpr.to_pid[lreg]
+  if l_pid >= 0 && self.fpr.use_count[l_pid] == 0 && lreg != rreg {
+    self.fpr.inc(l_pid)
+    self.set_fpr_wide(l_pid, wide)
+    self.push(FloatReg(lreg, wide))
+    lreg
+  } else {
+    let d = self.float_result(
+      wide,
+      pinned_mask=self.fpr.pin_bit(rreg),
+      target_slot~,
+    )
+    self.out.fp_mov(d, lreg)
+    d
+  }
+}
+
+///|
+fn CacheState::float_unary_inplace_x64_dst(
+  self : CacheState,
+  wide : Bool,
+  sreg : Int32,
+  target_slot~ : SlotHint = no_slot_hint,
+) -> Int32 {
+  let s_pid = self.fpr.to_pid[sreg]
+  if s_pid >= 0 && self.fpr.use_count[s_pid] == 0 {
+    self.fpr.inc(s_pid)
+    self.set_fpr_wide(s_pid, wide)
+    self.push(FloatReg(sreg, wide))
+    sreg
+  } else {
+    let d = self.float_result(
+      wide,
+      pinned_mask=self.fpr.pin_bit(sreg),
+      target_slot~,
+    )
+    self.out.fp_mov(d, sreg)
+    d
+  }
+}
+
+///|
+fn CacheState::emit_zero_extend_32(
+  self : CacheState,
+  top : Location,
+  target_slot~ : SlotHint = no_slot_hint,
+) -> Unit {
+  if top is Const(n) {
+    self.push(Const(n & 0xffffffffL))
+    return
+  }
+  let out = self.out
+  if top is Reg(r) {
+    let pid = self.gpr.to_pid[r]
+    if pid >= 0 && self.gpr.use_count[pid] == 0 {
+      self.gpr.inc(pid)
+      self.push(Reg(r))
+      out.mov(r, r, wide=false)
+      return
+    }
+    let dst = self.reserve_result(pinned_mask=self.gpr.pin_bit(r), target_slot~)
+    out.mov(dst, r, wide=false)
+    return
+  }
+  let src = self.resident_reg(top)
+  if src >= 0 {
+    let dst = self.reserve_result(
+      pinned_mask=self.gpr.pin_bit(src),
+      target_slot~,
+    )
+    out.mov(dst, src, wide=false)
+    return
+  }
+  let dst = self.reserve_result(target_slot~)
+  match top {
+    Slot(i) if !out.arm || i < 2048 =>
+      if out.arm {
+        out.arm_mem(0xb9400000U, dst, out.sp, i * 2)
+      } else {
+        out.x.x86_emit_mov_r32_m32(dst, out.sp, i * 8)
+      }
+    _ => {
+      self.read(top, dst)
+      out.mov(dst, dst, wide=false)
+    }
+  }
+}
+
+///|
+fn CacheState::try_add_local_counter_imm(
+  self : CacheState,
+  local_index : Int32,
+  subtract : Bool,
+) -> Bool {
+  let n = self.stack.length()
+  guard n >= 2 && self.stack[n - 1] is Const(k) && k >= -4095L && k <= 4095L else {
+    return false
+  }
+  let slot = self.locals[local_index + 1].slot()
+  guard self.slot_kind[slot] == IntSlot else { return false }
+  let pid = self.slot_reg[slot]
+  guard pid >= 0 &&
+    self.stack[n - 2] is Reg(r) &&
+    r == self.gpr.regs[pid] &&
+    self.gpr.use_count[pid] == 2 else {
+    return false
+  }
+  ignore(self.pop())
+  ignore(self.pop())
+  if self.out.checked_local is Some((_, checked_slot, _)) &&
+    checked_slot == slot {
+    self.out.checked_local = None
+  }
+  self.gpr.dirty = self.gpr.dirty | (1 << pid)
+  self.out.add_immediate(
+    if subtract {
+      -k.to_int()
+    } else {
+      k.to_int()
+    },
+    false,
+    dst=r,
+    flags=true,
+  )
+  true
+}
+
+///|
+fn CacheState::local_get_bank(
+  self : CacheState,
+  bank : RegBank,
+  slot : Int32,
+  wide : Bool,
+) -> Unit {
+  let pool = self.pool(bank)
+  let pid = self.slot_reg[slot]
+  if pid >= 0 {
+    pool.inc(pid)
+    self.push_bank_reg(bank, pool.regs[pid], wide)
+    return
+  }
+  let new_pid = self.alloc_pool(bank)
+  let phys = pool.regs[new_pid]
+  self.out.bank_slot(bank, phys, slot * 8, false)
+  self.bind_local_bank(bank, slot, new_pid, wide, dirty=false)
+  pool.inc(new_pid)
+  self.push_bank_reg(bank, phys, wide)
+}
+
+///|
+fn CacheState::local_get(self : CacheState, index : Int32) -> Unit {
+  let target = self.locals[index + 1]
+  let slot = target.slot()
+  if slot > MAX_CACHEABLE_SLOT {
+    self.push(target)
+    return
+  }
+  let kind = self.slot_kind[slot]
+  if kind == IntSlot {
+    self.local_get_bank(GprBank, slot, true)
+  } else if kind == F32Slot || kind == F64Slot {
+    self.local_get_bank(FprBank, slot, kind == F64Slot)
+  } else {
+    self.push(target)
+  }
+}
+
+///|
+fn CacheState::load_const_fpr(
+  self : CacheState,
+  dst_fpr : Int32,
+  bits : Int64,
+  wide : Bool,
+) -> Unit {
+  let out = self.out
+  if bits == 0L {
+    if out.arm {
+      out.a.emit_word(
+        (if wide { 0x9e6703e0U } else { 0x1e2703e0U }) |
+        dst_fpr.reinterpret_as_uint(),
+      )
+    } else {
+      out.x.x86_emit_xmm(Xorps, dst_fpr, dst_fpr)
+    }
+    return
+  }
+  out.imm(0, bits)
+  out.gpr_to_fpr(dst_fpr, 0, wide)
+}
+
+///|
+fn CacheState::write_cached_local(
+  self : CacheState,
+  bank : RegBank,
+  slot : Int32,
+  wide : Bool,
+  keep : Bool,
+  value : Location,
+) -> Unit {
+  let pool = self.pool(bank)
+  let old_pid = self.slot_reg[slot]
+  let reg_val = match (bank, value) {
+    (GprBank, Reg(r)) | (FprBank, FloatReg(r, _)) => r
+    _ => -1
+  }
+  if reg_val >= 0 {
+    let val_pid = pool.to_pid[reg_val]
+    if val_pid >= 0 && val_pid == old_pid {
+      if bank == FprBank {
+        self.set_fpr_wide(val_pid, wide)
+      }
+      pool.dirty = pool.dirty | (1 << val_pid)
+      if keep {
+        pool.inc(val_pid)
+        self.push_bank_reg(bank, reg_val, wide)
+      }
+      return
+    }
+    if old_pid >= 0 &&
+      pool.use_count[old_pid] == 1 &&
+      pool.loop_owner[old_pid] == slot {
+      let dst_phys = pool.regs[old_pid]
+      self.out.bank_mov(bank, dst_phys, reg_val)
+      if bank == FprBank {
+        self.set_fpr_wide(old_pid, wide)
+      }
+      pool.dirty = pool.dirty | (1 << old_pid)
+      if keep {
+        pool.inc(old_pid)
+        self.push_bank_reg(bank, dst_phys, wide)
+      }
+      return
+    }
+    if val_pid >= 0 && pool.use_count[val_pid] == 0 {
+      if old_pid >= 0 {
+        pool.detach_local(self.slot_reg, old_pid)
+      }
+      self.bind_local_bank(bank, slot, val_pid, wide, dirty=true)
+      if keep {
+        pool.inc(val_pid)
+        self.push_bank_reg(bank, reg_val, wide)
+      }
+      return
+    }
+    let dst_pid = if old_pid >= 0 && pool.use_count[old_pid] == 1 {
+      old_pid
+    } else {
+      if old_pid >= 0 {
+        pool.detach_local(self.slot_reg, old_pid)
+      }
+      let p = self.alloc_pool(bank, pinned_mask=pool.pin_bit(reg_val))
+      self.bind_local_bank(bank, slot, p, wide, dirty=true)
+      p
+    }
+    let dst_phys = pool.regs[dst_pid]
+    self.out.bank_mov(bank, dst_phys, reg_val)
+    if bank == FprBank {
+      self.set_fpr_wide(dst_pid, wide)
+    }
+    pool.dirty = pool.dirty | (1 << dst_pid)
+    if keep {
+      pool.inc(dst_pid)
+      self.push_bank_reg(bank, dst_phys, wide)
+    }
+    return
+  }
+
+  let dst_pid = if old_pid >= 0 && pool.use_count[old_pid] == 1 {
+    old_pid
+  } else {
+    if old_pid >= 0 {
+      pool.detach_local(self.slot_reg, old_pid)
+    }
+    let p = self.alloc_pool(bank)
+    self.bind_local_bank(bank, slot, p, wide, dirty=true)
+    p
+  }
+  let dst_phys = pool.regs[dst_pid]
+  if bank == FprBank {
+    match value {
+      Const(bits) => self.load_const_fpr(dst_phys, bits, wide)
+      Slot(s) => self.out.fp_slot(dst_phys, s * 8, false)
+      _ => {
+        self.read(value, 0)
+        self.out.gpr_to_fpr(dst_phys, 0, wide)
+      }
+    }
+    self.set_fpr_wide(dst_pid, wide)
+  } else {
+    self.read(value, dst_phys)
+  }
+  pool.dirty = pool.dirty | (1 << dst_pid)
+  if keep {
+    pool.inc(dst_pid)
+    self.push_bank_reg(bank, dst_phys, wide)
+  }
 }
 
 ///|
@@ -262,27 +1354,33 @@ fn CacheState::write_local(
   keep : Bool,
 ) -> Unit {
   let target = self.locals[index + 1]
-  let dst = target.slot()
-  // An uncached local needs a store, but local.tee can leave its result
-  // in the original operand register, with the same owner and home.
-  if keep && !self.can_cache(dst) && self.stack.last() is Some(Reg(r)) {
-    self.spill_aliases(dst)
-    self.out.store(r, dst * 8)
+  let slot = target.slot()
+  if self.out.checked_local is Some((_, checked_slot, _)) &&
+    checked_slot == slot {
+    self.out.checked_local = None
+  }
+  let kind = self.slot_kind[slot]
+  if slot <= MAX_CACHEABLE_SLOT && kind == IntSlot {
+    self.write_cached_local(GprBank, slot, true, keep, self.pop())
     return
   }
+  if slot <= MAX_CACHEABLE_SLOT && (kind == F32Slot || kind == F64Slot) {
+    self.write_cached_local(FprBank, slot, kind == F64Slot, keep, self.pop())
+    return
+  }
+
   let value = self.pop()
-  self.spill_aliases(dst)
-  if target is Slot(_) && self.can_cache(dst) {
-    self.read(value, self.local_reg(dst))
-    self.dirty = self.dirty | (1 << dst)
-  } else if value is Vector(_) {
+  self.spill_aliases(slot)
+  if value is Vector(_) {
     self.read(value, 0)
-    self.out.vector_slot(0, dst * 8, true)
+    self.out.vector_slot(0, slot * 8, true)
   } else if value is Reg(r) {
-    self.out.store(r, dst * 8)
+    self.out.store(r, slot * 8)
+  } else if value is FloatReg(r, _) {
+    self.out.fp_slot(r, slot * 8, true)
   } else {
     self.read(value, 0)
-    self.out.store(0, dst * 8)
+    self.out.store(0, slot * 8)
   }
   if keep {
     self.push(target)
@@ -290,37 +1388,108 @@ fn CacheState::write_local(
 }
 
 ///|
-fn CacheState::binary(self : CacheState, op : Binary, wide : Bool) -> Unit {
+fn is_commutative_binary(op : Binary) -> Bool {
+  op is (Add | Mul | And | Or | Xor)
+}
+
+///|
+fn CacheState::binary(
+  self : CacheState,
+  op : Binary,
+  wide : Bool,
+  target_slot~ : SlotHint = no_slot_hint,
+) -> Unit {
   let rhs = self.pop()
   if op is Div(_, _) {
     self.take(0)
     self.read(rhs, 1)
     self.out.binary(op, wide)
-    self.result()
+    self.result(target_slot~)
     return
   }
-  // A register on the operand stack already owns the result slot.
-  let lhs = self.stack[self.stack.length() - 1]
-  let dst = if lhs is Reg(r) {
-    r
+  let lhs = self.pop()
+  let lhs_pid = if lhs is Reg(r) { self.gpr.to_pid[r] } else { -1 }
+  let rhs_pid = if rhs is Reg(r) { self.gpr.to_pid[r] } else { -1 }
+  let tgt_pid = if target_slot.is_some() &&
+    target_slot.slot() < self.base &&
+    self.slot_kind[target_slot.slot()] == IntSlot {
+    self.slot_reg[target_slot.slot()]
   } else {
-    ignore(self.pop())
-    self.reserve_result()
+    -1
   }
+
   if rhs is Const(k) {
-    let left = if self.out.arm {
-      self.read_reg(lhs, dst)
+    let dst_pid = if lhs_pid >= 0 &&
+      (
+        self.gpr.use_count[lhs_pid] == 0 ||
+        (lhs_pid == tgt_pid && self.gpr.use_count[lhs_pid] == 1)
+      ) {
+      lhs_pid
+    } else if tgt_pid >= 0 && self.gpr.use_count[tgt_pid] == 1 {
+      tgt_pid
     } else {
+      let pin = if lhs_pid >= 0 { 1 << lhs_pid } else { 0 }
+      self.alloc_gpr(pinned_mask=pin)
+    }
+    self.gpr.inc(dst_pid)
+    let dst = self.gpr.regs[dst_pid]
+    self.push(Reg(dst))
+    if self.out.arm {
+      let left = self.read_reg(lhs, dst)
+      if !self.out.binary_immediate(op, wide, dst, left, k) {
+        self.out.imm(1, k)
+        self.out.binary(op, wide, dst~, left~)
+      }
+    } else {
+      let left = self.resident_reg(lhs)
+      if left >= 0 &&
+        left != dst &&
+        (op is Add || op is Sub) &&
+        k >= -2147483647L &&
+        k <= 2147483647L {
+        let delta = if op is Add { k.to_int() } else { -k.to_int() }
+        self.out.x.x86_emit_lea_disp(
+          if wide {
+            R64
+          } else {
+            R32
+          },
+          dst,
+          left,
+          delta,
+        )
+        return
+      }
       self.read(lhs, dst)
-      dst
+      if !self.out.binary_immediate(op, wide, dst, dst, k) {
+        self.out.imm(1, k)
+        self.out.binary(op, wide, dst~)
+      }
     }
-    if !self.out.binary_immediate(op, wide, dst, left, k) {
-      self.out.imm(1, k)
-      self.out.binary(op, wide, dst~, left~)
+    return
+  }
+
+  if self.out.arm {
+    let dst_pid = if tgt_pid >= 0 &&
+      (
+        self.gpr.use_count[tgt_pid] == 1 ||
+        (
+          lhs_pid == tgt_pid &&
+          rhs_pid == tgt_pid &&
+          self.gpr.use_count[tgt_pid] == 1
+        )
+      ) &&
+      !(op is Rol && rhs_pid == tgt_pid) {
+      tgt_pid
+    } else if lhs_pid >= 0 && self.gpr.use_count[lhs_pid] == 0 {
+      lhs_pid
+    } else if rhs_pid >= 0 && self.gpr.use_count[rhs_pid] == 0 && !(op is Rol) {
+      rhs_pid
+    } else {
+      let pin = (if lhs_pid >= 0 { 1 << lhs_pid } else { 0 }) |
+        (if rhs_pid >= 0 { 1 << rhs_pid } else { 0 })
+      self.alloc_gpr(pinned_mask=pin)
     }
-  } else if self.out.arm {
-    // The destination may alias the right operand. Use distinct scratch
-    // registers for uncached inputs. ROL negates its count in place.
     let left = self.read_reg(lhs, 0)
     let src = if op is Rol {
       self.read(rhs, 1)
@@ -328,9 +1497,50 @@ fn CacheState::binary(self : CacheState, op : Binary, wide : Bool) -> Unit {
     } else {
       self.read_reg(rhs, 1)
     }
+    self.gpr.inc(dst_pid)
+    let dst = self.gpr.regs[dst_pid]
+    self.push(Reg(dst))
     self.out.binary(op, wide, dst~, left~, src~)
   } else {
-    // x64 overwrites the left input, and shifts require CL.
+    let can_overwrite_lhs = lhs_pid >= 0 &&
+      (
+        self.gpr.use_count[lhs_pid] == 0 ||
+        (
+          lhs_pid == tgt_pid &&
+          self.gpr.use_count[lhs_pid] == 1 &&
+          rhs_pid != lhs_pid
+        )
+      )
+    let can_overwrite_rhs = is_commutative_binary(op) &&
+      rhs_pid >= 0 &&
+      (
+        self.gpr.use_count[rhs_pid] == 0 ||
+        (
+          rhs_pid == tgt_pid &&
+          self.gpr.use_count[rhs_pid] == 1 &&
+          lhs_pid != rhs_pid
+        )
+      )
+    if !can_overwrite_lhs && can_overwrite_rhs {
+      let dst = self.gpr.regs[rhs_pid]
+      let src = self.read_reg(lhs, 1)
+      self.gpr.inc(rhs_pid)
+      self.push(Reg(dst))
+      self.out.binary(op, wide, dst~, src~)
+      return
+    }
+    let dst_pid = if can_overwrite_lhs {
+      lhs_pid
+    } else if tgt_pid >= 0 &&
+      self.gpr.use_count[tgt_pid] == 1 &&
+      rhs_pid != tgt_pid {
+      tgt_pid
+    } else {
+      let pin = (if lhs_pid >= 0 { 1 << lhs_pid } else { 0 }) |
+        (if rhs_pid >= 0 { 1 << rhs_pid } else { 0 })
+      self.alloc_gpr(pinned_mask=pin)
+    }
+    let dst = self.gpr.regs[dst_pid]
     let src = if op is (Add | Sub | Mul | And | Or | Xor) &&
       !(rhs is Reg(r) && r == dst) {
       self.read_reg(rhs, 1)
@@ -339,13 +1549,13 @@ fn CacheState::binary(self : CacheState, op : Binary, wide : Bool) -> Unit {
       1
     }
     self.read(lhs, dst)
+    self.gpr.inc(dst_pid)
+    self.push(Reg(dst))
     self.out.binary(op, wide, dst~, src~)
   }
 }
 
 ///|
-/// All incoming values have canonical homes. A branch can only move
-/// arguments downwards, so copying in increasing order breaks no cycles.
 fn CacheState::transfer(self : CacheState, base : Int32, n : Int32) -> Unit {
   let first = self.stack.length() - n
   if first == base {
@@ -367,16 +1577,25 @@ fn CacheState::truncate(self : CacheState, base : Int32) -> Unit {
 }
 
 ///|
-fn CacheState::restore(
+fn CacheState::restore_stack_only(
   self : CacheState,
   base : Int32,
-  types : Array[@native.ValueType],
+  types : ArrayView[@native.ValueType],
 ) -> Unit {
-  self.dirty = 0
   self.truncate(base)
   for ty in types {
     self.push_home(ty)
   }
+}
+
+///|
+fn CacheState::restore(
+  self : CacheState,
+  base : Int32,
+  types : ArrayView[@native.ValueType],
+) -> Unit {
+  self.clear_locals()
+  self.restore_stack_only(base, types)
 }
 
 ///|
@@ -390,10 +1609,412 @@ fn CacheState::spill_aliases(self : CacheState, dst : Int32) -> Unit {
   if self.out.checked_local is Some((_, slot, _)) && slot == dst {
     self.out.checked_local = None
   }
-  // A preceding local.get can still name this home across a local.set.
   for i, loc in self.stack {
     if loc is (Slot(_) | Root(_) | Vector(_)) && loc.slot() == dst {
       self.spill(i)
+    }
+  }
+}
+
+///|
+#inline
+fn LocalCacheSnapshot::has_gprs(self : LocalCacheSnapshot) -> Bool {
+  (self.g0 & self.g1 & self.g2) != -1L
+}
+
+///|
+#inline
+fn LocalCacheSnapshot::has_fprs(self : LocalCacheSnapshot) -> Bool {
+  (self.f0 & self.f1 & self.f2) != -1L
+}
+
+///|
+#inline
+fn LocalCacheSnapshot::bank_has_locals(
+  self : LocalCacheSnapshot,
+  bank : RegBank,
+) -> Bool {
+  if bank == FprBank {
+    self.has_fprs()
+  } else {
+    self.has_gprs()
+  }
+}
+
+///|
+#inline
+fn LocalCacheSnapshot::bank_slot(
+  self : LocalCacheSnapshot,
+  bank : RegBank,
+  pid : Int32,
+) -> Int32 {
+  if bank == FprBank {
+    self.fpr_slot(pid)
+  } else {
+    self.gpr_slot(pid)
+  }
+}
+
+///|
+#inline
+fn LocalCacheSnapshot::bank_dirty(
+  self : LocalCacheSnapshot,
+  bank : RegBank,
+) -> Int32 {
+  if bank == FprBank {
+    self.fpr_dirty
+  } else {
+    self.gpr_dirty
+  }
+}
+
+///|
+fn CacheState::snapshot_locals(self : CacheState) -> LocalCacheSnapshot {
+  if (self.gpr.local_mask | self.fpr.local_mask) == 0 {
+    return empty_locals_snapshot()
+  }
+  let g = self.gpr.local_slot
+  let (g0, g1, g2) = if self.gpr.local_mask == 0 {
+    (-1L, -1L, -1L)
+  } else {
+    (
+      pack_slots4(g[0], g[1], g[2], g[3]),
+      pack_slots4(g[4], g[5], g[6], g[7]),
+      pack_slots4(g[8], g[9], g[10], g[11]),
+    )
+  }
+  let f = self.fpr.local_slot
+  let (f0, f1, f2) = if self.fpr.local_mask == 0 {
+    (-1L, -1L, -1L)
+  } else {
+    (
+      pack_slots4(f[0], f[1], f[2], f[3]),
+      pack_slots4(f[4], f[5], f[6], f[7]),
+      pack_slots4(f[8], f[9], f[10], f[11]),
+    )
+  }
+  {
+    g0,
+    g1,
+    g2,
+    f0,
+    f1,
+    f2,
+    gpr_dirty: self.gpr.dirty,
+    fpr_dirty: self.fpr.dirty,
+    fpr_wide_mask: self.fpr_wide_mask,
+  }
+}
+
+///|
+fn CacheState::restore_pool_snapshot(
+  self : CacheState,
+  bank : RegBank,
+  snap : LocalCacheSnapshot,
+) -> Unit {
+  if !snap.bank_has_locals(bank) {
+    return
+  }
+  let dirty_mask = snap.bank_dirty(bank)
+  for pid in 0..<self.pool(bank).regs.length() {
+    let slot = snap.bank_slot(bank, pid)
+    if slot >= 0 {
+      self.bind_local_bank(
+        bank,
+        slot,
+        pid,
+        bank == GprBank || snap.fpr_is_wide(pid),
+        dirty=(dirty_mask & (1 << pid)) != 0,
+      )
+    }
+  }
+}
+
+///|
+fn CacheState::restore_locals_snapshot(
+  self : CacheState,
+  snap : LocalCacheSnapshot,
+) -> Unit {
+  self.clear_locals()
+  self.restore_pool_snapshot(GprBank, snap)
+  self.restore_pool_snapshot(FprBank, snap)
+}
+
+///|
+#inline
+fn CacheState::matches_locals_snapshot(
+  self : CacheState,
+  snap : LocalCacheSnapshot,
+) -> Bool {
+  let cur = self.snapshot_locals()
+  cur.g0 == snap.g0 &&
+  cur.g1 == snap.g1 &&
+  cur.g2 == snap.g2 &&
+  cur.f0 == snap.f0 &&
+  cur.f1 == snap.f1 &&
+  cur.f2 == snap.f2 &&
+  cur.gpr_dirty == snap.gpr_dirty &&
+  cur.fpr_dirty == snap.fpr_dirty
+}
+
+///|
+/// Emit cycle-safe, flag-preserving register moves (using register 0 of the
+/// corresponding GPR/FPR bank to break cycles) for `scratch[dst] = src`.
+fn Asm::resolve_reg_moves(
+  self : Asm,
+  bank : RegBank,
+  regs : ReadOnlyArray[Int32],
+  scratch : FixedArray[Int32],
+  n : Int32,
+) -> Unit {
+  let mut progress = true
+  while progress {
+    progress = false
+    for dst_pid in 0..<n {
+      let src_pid = scratch[dst_pid]
+      if src_pid >= 0 {
+        let mut needed_as_src = false
+        for other in 0..<n {
+          if scratch[other] == dst_pid {
+            needed_as_src = true
+            break
+          }
+        }
+        if !needed_as_src {
+          self.bank_mov(bank, regs[dst_pid], regs[src_pid])
+          scratch[dst_pid] = -1
+          progress = true
+        }
+      }
+    }
+  }
+  for start in 0..<n {
+    if scratch[start] >= 0 {
+      self.bank_mov(bank, 0, regs[start])
+      let mut cur = start
+      while scratch[cur] != start {
+        let next = scratch[cur]
+        self.bank_mov(bank, regs[cur], regs[next])
+        scratch[cur] = -1
+        cur = next
+      }
+      self.bank_mov(bank, regs[cur], 0)
+      scratch[cur] = -1
+    }
+  }
+}
+
+///|
+fn CacheState::reconcile_pool_to(
+  self : CacheState,
+  bank : RegBank,
+  target : LocalCacheSnapshot,
+) -> Unit {
+  let pool = self.pool(bank)
+  let target_has = target.bank_has_locals(bank)
+  if pool.local_mask == 0 && !target_has {
+    return
+  }
+  let out = self.out
+  let n = pool.regs.length()
+  let target_dirty = target.bank_dirty(bank)
+  if pool.dirty != 0 {
+    for cur_pid in 0..<n {
+      let slot = pool.local_slot[cur_pid]
+      if slot >= 0 && (pool.dirty & (1 << cur_pid)) != 0 {
+        let mut keep_dirty = false
+        for tgt_pid in 0..<n {
+          if target.bank_slot(bank, tgt_pid) == slot {
+            keep_dirty = (target_dirty & (1 << tgt_pid)) != 0
+            break
+          }
+        }
+        if !keep_dirty {
+          out.bank_slot(bank, pool.regs[cur_pid], slot * 8, true)
+        }
+      }
+    }
+  }
+  if target_has {
+    let scratch = self.reconcile_scratch
+    let mut has_move = false
+    for dst_pid in 0..<n {
+      let slot = target.bank_slot(bank, dst_pid)
+      let mut s = -1
+      if slot >= 0 {
+        let cur_pid = self.slot_reg[slot]
+        if cur_pid >= 0 && cur_pid != dst_pid {
+          s = cur_pid
+          has_move = true
+        }
+      }
+      scratch[dst_pid] = s
+    }
+    if has_move {
+      out.resolve_reg_moves(bank, pool.regs, scratch, n)
+    }
+    for dst_pid in 0..<n {
+      let slot = target.bank_slot(bank, dst_pid)
+      if slot >= 0 && self.slot_reg[slot] < 0 {
+        out.bank_slot(bank, pool.regs[dst_pid], slot * 8, false)
+      }
+    }
+  }
+}
+
+///|
+fn CacheState::reconcile_locals_to(
+  self : CacheState,
+  target : LocalCacheSnapshot,
+) -> Unit {
+  if self.matches_locals_snapshot(target) {
+    return
+  }
+  self.reconcile_pool_to(GprBank, target)
+  self.reconcile_pool_to(FprBank, target)
+}
+
+///|
+fn CacheState::spill_dirty_pool_snapshot(
+  self : CacheState,
+  bank : RegBank,
+  snap : LocalCacheSnapshot,
+) -> Unit {
+  let dirty = snap.bank_dirty(bank)
+  if dirty == 0 {
+    return
+  }
+  let regs = self.pool(bank).regs
+  for pid in 0..<regs.length() {
+    let slot = snap.bank_slot(bank, pid)
+    if slot >= 0 && (dirty & (1 << pid)) != 0 {
+      self.out.bank_slot(bank, regs[pid], slot * 8, true)
+    }
+  }
+}
+
+///|
+fn CacheState::spill_dirty_snapshot(
+  self : CacheState,
+  snap : LocalCacheSnapshot,
+) -> Unit {
+  self.spill_dirty_pool_snapshot(GprBank, snap)
+  self.spill_dirty_pool_snapshot(FprBank, snap)
+}
+
+///|
+fn CacheState::reload_pool_snapshot(
+  self : CacheState,
+  bank : RegBank,
+  snap : LocalCacheSnapshot,
+) -> Unit {
+  if !snap.bank_has_locals(bank) {
+    return
+  }
+  let regs = self.pool(bank).regs
+  for pid in 0..<regs.length() {
+    let slot = snap.bank_slot(bank, pid)
+    if slot >= 0 {
+      self.out.bank_slot(bank, regs[pid], slot * 8, false)
+    }
+  }
+}
+
+///|
+fn CacheState::reload_snapshot(
+  self : CacheState,
+  snap : LocalCacheSnapshot,
+) -> Unit {
+  self.reload_pool_snapshot(GprBank, snap)
+  self.reload_pool_snapshot(FprBank, snap)
+}
+
+///|
+fn CacheState::clear_loop_affinity(self : CacheState) -> Unit {
+  self.gpr.loop_mask = 0
+  self.fpr.loop_mask = 0
+  for i in 0..<12 {
+    self.gpr.loop_owner[i] = -1
+    self.fpr.loop_owner[i] = -1
+  }
+}
+
+///|
+fn CacheState::apply_pool_loop_affinity(
+  self : CacheState,
+  bank : RegBank,
+  snap : LocalCacheSnapshot,
+) -> Unit {
+  let pool = self.pool(bank)
+  let mut mask = 0
+  for pid in 0..<pool.regs.length() {
+    let s = snap.bank_slot(bank, pid)
+    pool.loop_owner[pid] = s
+    if s >= 0 {
+      mask = mask | (1 << pid)
+    }
+  }
+  pool.loop_mask = mask
+}
+
+///|
+fn CacheState::apply_loop_affinity(
+  self : CacheState,
+  snap : LocalCacheSnapshot,
+) -> Unit {
+  self.apply_pool_loop_affinity(GprBank, snap)
+  self.apply_pool_loop_affinity(FprBank, snap)
+}
+
+///|
+fn CacheState::preseed_loop_pool(
+  self : CacheState,
+  bank : RegBank,
+  seed : LoopSeedSet,
+) -> Unit {
+  if seed.len == 0 {
+    return
+  }
+  let pool = self.pool(bank)
+  let max_regs = (pool.regs.length() - 2).max(2)
+  let mut cur_regs = pool.local_mask.popcnt()
+  let mut needed_new = 0
+  for idx in 0..<seed.len {
+    if self.slot_reg[seed.slots[idx]] < 0 {
+      needed_new += 1
+    }
+  }
+  if cur_regs + needed_new > max_regs {
+    let mut m = pool.local_mask
+    while m != 0 && (cur_regs + needed_new > max_regs || cur_regs > max_regs) {
+      let pid = m.ctz()
+      m = m & (m - 1)
+      if !seed.contains(pool.local_slot[pid]) {
+        pool.evict_local(bank, self.out, self.slot_reg, pid)
+        cur_regs -= 1
+      }
+    }
+  }
+  for idx in 0..<seed.len {
+    let slot = seed.slots[idx]
+    let written = (seed.written_mask & (1 << idx)) != 0
+    let wide = bank == GprBank || self.slot_kind[slot] == F64Slot
+    let cur_pid = self.slot_reg[slot]
+    if cur_pid >= 0 {
+      if bank == FprBank {
+        self.set_fpr_wide(cur_pid, wide)
+      }
+      if written {
+        pool.dirty = pool.dirty | (1 << cur_pid)
+      }
+    } else if cur_regs < max_regs {
+      let free = pool.all_mask & pool.used_mask.lnot()
+      if free != 0 {
+        let free_pid = free.ctz()
+        self.out.bank_slot(bank, pool.regs[free_pid], slot * 8, false)
+        self.bind_local_bank(bank, slot, free_pid, wide, dirty=written)
+        cur_regs += 1
+      }
     }
   }
 }

@@ -2,7 +2,7 @@
 priv struct OsrExit {
   label : Int32
   header : Int32
-  mask : Int32
+  snapshot : LocalCacheSnapshot
   ordinal : Int32
   signature : @types.FuncType
 }
@@ -65,7 +65,7 @@ fn Compiler::osr_label(
   depth : Int32,
   dest : Control,
   header : Int32,
-  mask : Int32,
+  snapshot : LocalCacheSnapshot,
 ) -> Int32? raise Error {
   guard self.osr is Some(_) else { return None }
   if dest.osr_label is Some(_) {
@@ -96,7 +96,7 @@ fn Compiler::osr_label(
   self.slow_paths.push({
     label,
     header,
-    mask,
+    snapshot,
     ordinal: dest.ordinal,
     signature,
   })
@@ -105,7 +105,7 @@ fn Compiler::osr_label(
 }
 
 ///|
-/// Keep only the spill mask and ordinal specific to each cold edge.
+/// Keep only the header local snapshot and ordinal specific to each cold edge.
 /// A zero result means the resolver promoted the ordinary entry with a
 /// grace budget, so reload the header's cached locals and resume the loop.
 fn Compiler::emit_osr(self : Compiler) -> Unit {
@@ -113,9 +113,6 @@ fn Compiler::emit_osr(self : Compiler) -> Unit {
   let cache = self.cache
   let out = cache.out
   guard self.osr is Some(points) else {
-    // A later allocation or try_table ruled out the pending exits. The
-    // branch ran before storing the exhausted debit. Saturate the ordinary
-    // counter here, preserving -1 if a recursive call already promoted it.
     for exit in self.slow_paths {
       out.bind(exit.label)
       out.debit(self.index, self.budget.unwrap(), None)
@@ -127,20 +124,20 @@ fn Compiler::emit_osr(self : Compiler) -> Unit {
   for exit in self.slow_paths {
     points[(self.index, exit.ordinal)] = exit.signature
     out.bind(exit.label)
-    cache.dirty = exit.mask
-    cache.merge_locals(0)
-    out.load(if out.arm { 0 } else { 7 }, out.sp, 0)
+    let snap = exit.snapshot
+    cache.spill_dirty_snapshot(snap)
+    out.load_vmctx_to(if out.arm { 0 } else { 7 })
     out.imm(if out.arm { 1 } else { 6 }, self.index.to_int64())
     out.imm(2, exit.ordinal.to_int64())
     out.call(External(ExternalSymbol("nova.bridge")))
     out.test_zero(0, wide=true)
     out.jump(enter_osr, cond=RawNe)
-    cache.dirty = 0
-    cache.merge_locals(exit.mask)
+    cache.reload_snapshot(snap)
     out.jump(exit.header)
   }
-  cache.dirty = 0
+  cache.clear_locals()
   out.bind(enter_osr)
+  out.emit_callee_saves(false)
   if out.arm {
     out.a.emit_word(@a64.encode_register_branch(0))
   } else {

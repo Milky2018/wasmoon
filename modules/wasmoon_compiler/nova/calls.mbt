@@ -1,4 +1,46 @@
 ///|
+/// Reusable per-context compiler scratch buffers avoiding 18+ heap allocations
+/// per compiled function across large modules.
+priv struct CompileScratch {
+  mut slot_kind_buf : FixedArray[SlotKind]
+  mut slot_reg_buf : FixedArray[Int32]
+  gpr_pool : RegPool
+  fpr_pool : RegPool
+  reconcile_scratch : FixedArray[Int32]
+  loop_g_seed : LoopSeedSet
+  loop_f_seed : LoopSeedSet
+  locals_buf : Array[Location]
+  stack_buf : Array[Location]
+  homes_buf : Array[Int32]
+  frames_buf : Array[Control]
+  slow_paths_buf : Array[OsrExit]
+  osr_signatures_buf : Map[Array[@types.ValueType], @types.FuncType?]
+  scan_stack : Array[(ReadOnlyArray[@types.Instruction], Int32, Int32)]
+  preseed_stack : Array[(ReadOnlyArray[@types.Instruction], Int32, Bool)]
+}
+
+///|
+fn CompileScratch::new() -> CompileScratch {
+  {
+    slot_kind_buf: FixedArray::make(256, IntSlot),
+    slot_reg_buf: FixedArray::make(256, -1),
+    gpr_pool: RegPool::new(),
+    fpr_pool: RegPool::new(),
+    reconcile_scratch: FixedArray::make(12, -1),
+    loop_g_seed: LoopSeedSet::new(),
+    loop_f_seed: LoopSeedSet::new(),
+    locals_buf: Array(capacity=64),
+    stack_buf: Array(capacity=32),
+    homes_buf: Array(capacity=32),
+    frames_buf: Array(capacity=16),
+    slow_paths_buf: [],
+    osr_signatures_buf: {},
+    scan_stack: Array(capacity=8),
+    preseed_stack: Array(capacity=8),
+  }
+}
+
+///|
 pub struct Context {
   module_ : @types.Module
   signatures : Array[@native.Signature]
@@ -10,16 +52,21 @@ pub struct Context {
   poll : @native.ExternalSymbol?
   memory64 : Array[Bool]
   shared : Array[Bool]
+  page_size_log2 : Array[Int32]
   memory0_offset : Int32
+  memory0_base_offset : Int32
   memories_offset : Int32
   table_sizes_offset : Int32
   globals : Array[@types.ValueType]
   globals_offset : Int32
+  inline_globals_offset : Int32
+  global_value_stride : Int32
   table64 : Array[Bool]
   tags : Array[Int32]
   symbols : @runtime.RuntimeSymbols
   signature : (@types.FuncType) -> @native.Signature
   canonical : Bool
+  priv scratch : CompileScratch
 }
 
 ///|
@@ -31,9 +78,12 @@ pub fn Context::new(
   imports~ : Int32,
   poll~ : @native.ExternalSymbol?,
   memory0_offset~ : Int32,
+  memory0_base_offset~ : Int32 = -1,
   memories_offset~ : Int32,
   table_sizes_offset~ : Int32,
   globals_offset~ : Int32,
+  inline_globals_offset~ : Int32 = -1,
+  global_value_stride~ : Int32 = 8,
   symbols~ : @runtime.RuntimeSymbols,
   signature~ : (@types.FuncType) -> @native.Signature,
   canonical~ : Bool,
@@ -43,6 +93,7 @@ pub fn Context::new(
   let tags = []
   let memory64 = []
   let shared = []
+  let page_size_log2 = []
   let func_types = FixedArray::make(imports + module_.funcs.length(), -1)
   let mut func_import_cursor = 0
   for imp in module_.imports {
@@ -58,6 +109,7 @@ pub fn Context::new(
       Memory(m) => {
         memory64.push(m.is_memory64)
         shared.push(m.is_shared)
+        page_size_log2.push(m.page_size_log2)
       }
       Table(t) => table64.push(t.is_table64)
     }
@@ -77,6 +129,7 @@ pub fn Context::new(
   for m in module_.memories {
     memory64.push(m.is_memory64)
     shared.push(m.is_shared)
+    page_size_log2.push(m.page_size_log2)
   }
   for t in module_.tables {
     table64.push(t.type_.is_table64)
@@ -92,17 +145,35 @@ pub fn Context::new(
     poll,
     memory64,
     shared,
+    page_size_log2,
     memory0_offset,
+    memory0_base_offset,
     memories_offset,
     table_sizes_offset,
     globals,
     globals_offset,
+    inline_globals_offset,
+    global_value_stride,
     table64,
     tags,
     symbols,
     signature,
     canonical,
+    scratch: CompileScratch::new(),
   }
+}
+
+///|
+/// Hardware guard-page reservation (`8 GiB + 64 KiB`) backs every non-shared
+/// 32-bit `memory 0` with standard 64 KiB Wasm pages (`page_size_log2 == 16`).
+#inline
+fn Context::use_guard_pages(self : Context, index : Int32) -> Bool {
+  index == 0 &&
+  !self.memory64.is_empty() &&
+  !self.memory64[0] &&
+  !self.shared[0] &&
+  self.page_size_log2[0] == 16 &&
+  self.memory0_base_offset >= 0
 }
 
 ///|
@@ -154,35 +225,120 @@ fn Context::call_layout(
 }
 
 ///|
-fn CacheState::enter(self : CacheState, plan : @abi.InternalCallPlan) -> Unit {
+fn CacheState::enter(
+  self : CacheState,
+  plan : @abi.InternalCallPlan,
+  poll_at_entry~ : Bool = false,
+) -> Unit {
   let out = self.out
-  for i, arg in plan.arguments {
-    let dst = self.locals[i].slot() * 8
-    let vector = self.locals[i] is Vector(_)
-    match arg {
-      CallRegister(r) =>
-        if r.class is Int {
-          out.store(r.id, dst)
-        } else if vector {
-          out.vector_slot(r.id, dst, true)
-        } else {
-          out.fp_slot(r.id, dst, true)
-        }
-      CallStack(offset) => {
+  // Save hidden result pointer first before x8 can be allocated on AArch64.
+  if plan.result_area_register() is Some(r) {
+    out.store(r.id, (self.base - 1) * 8)
+  }
+  // Keep slot 0 populated with VMContext for GC root frames and OSR transfers.
+  match plan.arguments[0] {
+    CallRegister(r) => out.store(r.id, 0)
+    CallStack(offset) => {
+      out.load(11, out.fp, 16 + offset)
+      out.store(11, 0)
+    }
+  }
+  // On x64, `zero_locals` uses `rep stosq` (`rax, rcx, rdi`) when zeroing > 8
+  // words. Stage any incoming `rcx (1)` parameter in `r11 (11)` and zero first.
+  let local_end = if plan.result_area_register() is Some(_) {
+    self.base - 1
+  } else {
+    self.base
+  }
+  let has_extra_locals = self.locals.length() > plan.arguments.length()
+  let first_local_slot = if has_extra_locals {
+    self.locals[plan.arguments.length()].slot()
+  } else {
+    local_end
+  }
+  let mut rcx_in_r11 = false
+  let mut zeroed = false
+  if has_extra_locals && !out.arm && local_end - first_local_slot > 8 {
+    for i in 1..<plan.arguments.length() {
+      if plan.arguments[i] is CallRegister(r) && r.class is Int && r.id == 1 {
+        out.mov(11, 1)
+        rcx_in_r11 = true
+        break
+      }
+    }
+    out.zero_locals(first_local_slot, local_end)
+    zeroed = true
+  }
+
+  let mut incoming_gpr_mask = 0
+  let mut incoming_fpr_mask = 0
+  for i in 1..<plan.arguments.length() {
+    if plan.arguments[i] is CallRegister(r) {
+      if r.class is Int {
+        let r_id = if rcx_in_r11 && r.id == 1 { 11 } else { r.id }
+        incoming_gpr_mask = incoming_gpr_mask | (1 << r_id)
+      } else {
+        incoming_fpr_mask = incoming_fpr_mask | (1 << r.id)
+      }
+    }
+  }
+
+  // Process all register-passed parameters before `CallStack` parameters so
+  // `r11` (holding a staged `rcx` parameter across `rep stosq` on x64) can
+  // never be overwritten by an earlier stack-passed FP/SIMD parameter copy.
+  for i in 1..<plan.arguments.length() {
+    if plan.arguments[i] is CallRegister(r) {
+      let slot = self.locals[i].slot()
+      let dst = slot * 8
+      let kind = self.slot_kind[slot]
+      if !poll_at_entry && kind == IntSlot && r.class is Int {
+        let src_reg = if rcx_in_r11 && r.id == 1 { 11 } else { r.id }
+        incoming_gpr_mask = self.seed_incoming_param(
+          GprBank,
+          slot,
+          src_reg,
+          true,
+          incoming_gpr_mask,
+        )
+      } else if !poll_at_entry &&
+        (kind == F32Slot || kind == F64Slot) &&
+        !(r.class is Int) {
+        incoming_fpr_mask = self.seed_incoming_param(
+          FprBank,
+          slot,
+          r.id,
+          kind == F64Slot,
+          incoming_fpr_mask,
+        )
+      } else if r.class is Int {
+        let src_reg = if rcx_in_r11 && r.id == 1 { 11 } else { r.id }
+        incoming_gpr_mask = incoming_gpr_mask & (1 << src_reg).lnot()
+        out.store(src_reg, dst)
+      } else if kind == V128Slot {
+        incoming_fpr_mask = incoming_fpr_mask & (1 << r.id).lnot()
+        out.vector_slot(r.id, dst, true)
+      } else {
+        incoming_fpr_mask = incoming_fpr_mask & (1 << r.id).lnot()
+        out.fp_slot(r.id, dst, true)
+      }
+    }
+  }
+  if plan.stack_size > 0 {
+    for i in 1..<plan.arguments.length() {
+      if plan.arguments[i] is CallStack(offset) {
+        let slot = self.locals[i].slot()
+        let dst = slot * 8
         out.load(11, out.fp, 16 + offset)
         out.store(11, dst)
-        if vector {
+        if self.slot_kind[slot] == V128Slot {
           out.load(11, out.fp, 24 + offset)
           out.store(11, dst + 8)
         }
       }
     }
   }
-  if self.locals.length() > plan.arguments.length() {
-    out.zero_locals(self.locals[plan.arguments.length()].slot(), self.base)
-  }
-  if plan.result_area_register() is Some(r) {
-    out.store(r.id, (self.base - 1) * 8)
+  if has_extra_locals && !zeroed {
+    out.zero_locals(first_local_slot, local_end)
   }
 }
 
@@ -227,20 +383,32 @@ fn CacheState::prepare_arguments(
   plan : @abi.InternalCallPlan,
 ) -> Unit {
   self.sync(count=first)
-  let mut written = 0
+  let mut int_written = 0
+  let mut fp_written = 0
   for i, arg in plan.arguments {
     let slot = first + i - 1
-    if arg is CallRegister(r) && r.class is Int {
-      if i > 0 {
-        match self.stack[slot] {
-          Reg(src) if (written & (1 << src)) == 0 => ()
-          Slot(_) | Const(_) => ()
-          _ => self.spill(slot)
+    match arg {
+      CallRegister(r) if r.class is Int => {
+        if i > 0 {
+          match self.stack[slot] {
+            Reg(src) if (int_written & (1 << src)) == 0 => ()
+            Slot(_) | Const(_) => ()
+            _ => self.spill(slot)
+          }
         }
+        int_written = int_written | (1 << r.id)
       }
-      written = written | (1 << r.id)
-    } else {
-      self.spill(slot)
+      CallRegister(r) => {
+        if i > 0 {
+          match self.stack[slot] {
+            FloatReg(src, _) if (fp_written & (1 << src)) == 0 => ()
+            Vector(_) | Slot(_) => ()
+            _ => self.spill(slot)
+          }
+        }
+        fp_written = fp_written | (1 << r.id)
+      }
+      CallStack(_) => if i > 0 { self.spill(slot) }
     }
   }
 }
@@ -269,15 +437,32 @@ fn CacheState::pass_arguments(
     let src = total + (if i == 0 { 0 } else { 8 * homes[i - 1] })
     match arg {
       CallRegister(r) =>
-        if r.class is Int && i > 0 && first is Some(first) {
+        if i == 0 && out.vmctx_reg.is_some() {
+          out.mov(r.id, out.vmctx_reg.id())
+        } else if r.class is Int && i > 0 && first is Some(first) {
           match self.stack[first + i - 1] {
             Slot(j) | Root(j) => out.load(r.id, out.sp, total + j * 8)
             loc => self.read(loc, r.id)
           }
+        } else if !(r.class is Int) &&
+          i > 0 &&
+          first is Some(first) &&
+          !(sig.params[i - 1] is V128) {
+          match self.stack[first + i - 1] {
+            FloatReg(src_fpr, _) => out.fp_mov(r.id, src_fpr)
+            Slot(j) => out.fp_slot(r.id, total + j * 8, false)
+            _ => out.fp_slot(r.id, src, false)
+          }
         } else if r.class is Int {
           out.load(r.id, out.sp, src)
         } else if sig.params[i - 1] is V128 {
-          out.vector_slot(r.id, src, false)
+          if i > 0 &&
+            first is Some(first) &&
+            self.stack[first + i - 1] is Vector(j) {
+            out.vector_slot(r.id, total + j * 8, false)
+          } else {
+            out.vector_slot(r.id, src, false)
+          }
         } else {
           out.fp_slot(r.id, src, false)
         }
@@ -367,7 +552,14 @@ fn CacheState::invoke(
     out.mutable_callee is Some(is_mutable) &&
     is_mutable(i) {
     let target = if out.arm { 16 } else { 0 }
-    out.load_table(target, if out.arm { 0 } else { 7 }, NovaTargets)
+    let ctx_reg = if out.vmctx_reg.is_some() {
+      out.vmctx_reg.id()
+    } else if out.arm {
+      0
+    } else {
+      7
+    }
+    out.load_table(target, ctx_reg, NovaTargets)
     if out.arm && i >= 4096 {
       out.imm(11, i.to_int64() * 8L)
       out.binary(Add, true, dst=target, src=11)
@@ -393,16 +585,22 @@ fn CacheState::invoke(
   if save_r12 {
     out.load(12, out.sp, plan.result_area_size)
   }
-  // A single integer needs no result area. Keep it out of the frame
-  // unless the root teardown below will call back into the runtime.
-  if roots is None &&
-    sig.results is [I32 | I64] &&
-    plan.results is [CallResultRegister(r)] {
-    self.truncate(first)
-    out.mov(self.reserve_result(), r.id)
-    return
+  // A single integer or float result needs no result area. Keep it in a
+  // register unless root teardown below will call back into the runtime.
+  if roots is None && plan.results is [CallResultRegister(r)] {
+    if sig.results is [I32 | I64] {
+      self.truncate(first)
+      out.mov(self.reserve_result(), r.id)
+      return
+    }
+    if sig.results is [F32 | F64] {
+      let wide = sig.results[0] is F64
+      self.truncate(first)
+      out.fp_mov(self.float_result(wide), r.id)
+      return
+    }
   }
-  self.restore(first, sig.results)
+  self.restore(first, sig.results[:])
   for i, res in plan.results {
     let dest = area + self.homes[first + i] * 8
     if res is CallResultRegister(r) {
@@ -430,10 +628,26 @@ fn CacheState::invoke(
 
 ///|
 fn CacheState::leave(self : CacheState, plan : @abi.InternalCallPlan) -> Unit {
-  if plan.results is [CallResultRegister(r)] && r.class is Int {
-    self.take(r.id)
-    self.out.ret(plan.stack_size)
-    return
+  if plan.results is [CallResultRegister(r)] {
+    if r.class is Int {
+      self.take(r.id)
+      self.out.ret(plan.stack_size)
+      return
+    }
+    if !(self.stack[0] is Vector(_)) {
+      let val = self.pop()
+      match val {
+        FloatReg(src_fpr, _) => self.out.fp_mov(r.id, src_fpr)
+        Const(bits) => self.load_const_fpr(r.id, bits, true)
+        Slot(s) => self.out.fp_slot(r.id, s * 8, false)
+        _ => {
+          self.read(val, 0)
+          self.out.gpr_to_fpr(r.id, 0, true)
+        }
+      }
+      self.out.ret(plan.stack_size)
+      return
+    }
   }
   self.sync()
   if plan.result_area_size > 0 {
@@ -528,7 +742,7 @@ fn CacheState::runtime_call(
     }
   }
   if context {
-    out.load(regs[0], out.sp, 0)
+    out.load_vmctx_to(regs[0])
   }
   if extra {
     out.adjust(16, true)
