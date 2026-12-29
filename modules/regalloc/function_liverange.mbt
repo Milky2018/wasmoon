@@ -224,6 +224,23 @@ fn[F : FunctionView] build_function_range_fragments(
           open_values,
         )
       }
+      // Between Late and Early, open values cross the call. A nonlocal
+      // return can resume here after a path that appears disjoint in the CFG.
+      if function.instruction_returns_twice(instruction) {
+        let private_spills = match ranges.private_spills {
+          Some(values) => values
+          None => {
+            let values = FixedArray::make(function.value_count(), false)
+            ranges.private_spills = Some(values)
+            values
+          }
+        }
+        for value in open_values {
+          if open_ends[value] is Some(_) {
+            private_spills[value] = true
+          }
+        }
+      }
       record_phase_fragments(
         ranges,
         operands,

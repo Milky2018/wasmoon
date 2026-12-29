@@ -602,8 +602,21 @@ test "spill-home groups follow spillset lineage after layout sorting" {
       spill_sets,
       plan.segment_to_bundle,
       [None, None, None],
+      None,
     ),
     content="([0, 0, -1], [[{ id: 0, class: Int }, { id: 1, class: Int }]])",
+  )
+  // A value live across a second return cannot share even within a spill set.
+  debug_inspect(
+    build_spill_home_groups(
+      function,
+      segments,
+      spill_sets,
+      plan.segment_to_bundle,
+      [None, None, None],
+      Some([true, false, false]),
+    ),
+    content="([-1, -1, -1], [])",
   )
   debug_inspect(
     build_spill_home_groups(
@@ -612,6 +625,7 @@ test "spill-home groups follow spillset lineage after layout sorting" {
       spill_sets,
       plan.segment_to_bundle,
       [None, None, None],
+      None,
     ),
     content="([-1, -1, -1], [])",
   )

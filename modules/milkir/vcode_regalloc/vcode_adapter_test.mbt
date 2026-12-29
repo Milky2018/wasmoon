@@ -522,3 +522,40 @@ test "allocation preserves a live value across a clobber in a reordered block" {
   )
   assert_true(allocation.operand_location(last, 0) is Some(Register(_)))
 }
+
+///|
+test "returns-twice calls protect spill homes on the second return" {
+  let b : @vcode.Builder[Bool] = Builder("second_return", [])
+  let entry = b.entry_block()
+  let body = b.create_block([])
+  let handler = b.create_block([])
+  let meta = @vcode.InstructionMetadata::empty()
+  let r0 = @vcode.PhysicalReg(0, Int)
+  let output = @vcode.Output::any(I64)
+  let (_, saved) = b.append_body(entry, false, [], [output], [], meta)
+  b.append_body(entry, true, [], [], [r0], meta) |> ignore
+  b.set_terminator(
+    entry,
+    false,
+    [],
+    [Edge(handler, []), Edge(body, [])],
+    [],
+    meta,
+  )
+  |> ignore
+  let (_, temp) = b.append_body(body, false, [], [output], [], meta)
+  b.append_body(body, false, [], [], [r0], meta) |> ignore
+  for (block, value) in [(handler, saved[0]), (body, temp[0])] {
+    b.set_terminator(block, false, [@vcode.Input::any(value)], [], [], meta)
+    |> ignore
+  }
+  let function = b.finish()
+  let env = @vcode_regalloc.VCodeAllocationEnvironment([r0], [
+    PhysicalReg(1, Int),
+  ])
+  let ordinary = @vcode_regalloc.allocate_vcode(function, env)
+  inspect(ordinary.stack_slot_count(), content="1")
+  let allocation = @vcode_regalloc.allocate_vcode(function, env, returns_twice=op =>
+    op)
+  inspect(allocation.stack_slot_count(), content="2")
+}
