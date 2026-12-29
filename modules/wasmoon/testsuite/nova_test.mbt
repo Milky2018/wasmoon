@@ -875,3 +875,210 @@ test "OSR enters a deeply nested loop and exits to an enclosing block" {
     content="matched",
   )
 }
+
+///|
+test "Nova and OSR preserve high-slot integer and float cached locals across post-increment aliases and nested branches" {
+  let wat =
+    #|(module
+    #|  (memory 1)
+    #|  (func (export "run") (param $n i32) (result i64 f64 f32)
+    #|    (local $pad0 i64) (local $pad1 i64) (local $pad2 i64) (local $pad3 i64)
+    #|    (local $pad4 i64) (local $pad5 i64) (local $p i32) (local $acc i64)
+    #|    (local $dacc f64) (local $facc f32)
+    #|    i32.const 0 local.set $p
+    #|    i64.const 11 local.set $acc
+    #|    f64.const 1.25 local.set $dacc
+    #|    f32.const 0.5 local.set $facc
+    #|    (loop $init
+    #|      ;; Post-increment store: old `$p` remains live on the stack across `local.set $p`!
+    #|      local.get $p
+    #|      local.get $p i32.const 8 i32.add local.set $p
+    #|      local.get $p i64.extend_i32_u i64.store
+    #|      local.get $p i32.const 512 i32.lt_u br_if $init)
+    #|    i32.const 0 local.set $p
+    #|    (loop $outer
+    #|      (block $step
+    #|        local.get $p
+    #|        local.get $p i32.const 8 i32.add i32.const 504 i32.and local.set $p
+    #|        i64.load
+    #|        local.get $acc i64.add local.set $acc
+    #|        local.get $n i32.const 1 i32.and
+    #|        (if (result f64)
+    #|          (then
+    #|            local.get $dacc
+    #|            local.get $dacc f64.const 1.5 f64.add local.set $dacc)
+    #|          (else
+    #|            local.get $dacc f64.const 0.25 f64.sub local.tee $dacc))
+    #|        f32.demote_f64
+    #|        local.get $facc f32.add local.set $facc
+    #|        local.get $n i32.const 1 i32.sub local.tee $n
+    #|        i32.eqz br_if $step
+    #|        br $outer))
+    #|    local.get $acc local.get $dacc local.get $facc))
+  for mode in [@testsuite.Nova, Jit, Osr] {
+    inspect(
+      @testsuite.compare_jit_interp(wat, "run", [I32(120)], mode~),
+      content="matched",
+    )
+  }
+}
+
+///|
+test "Nova guarded memory 0 prevents 32-bit address+offset wraparound and traps at exact boundary" {
+  let wat =
+    #|(module
+    #|  (memory 1)
+    #|  (data (i32.const 16) "\2a\00\00\00")
+    #|  (func (export "read_off32") (param i32) (result i32)
+    #|    local.get 0 i32.load offset=32)
+    #|  (func (export "store_off32") (param i32 i32)
+    #|    local.get 0 local.get 1 i32.store offset=32)
+    #|  (func (export "f64_off16") (param i32) (result f64)
+    #|    local.get 0 f64.load offset=16))
+  // Valid boundary reads/writes right up to 65536.
+  inspect(
+    @testsuite.compare_jit_interp(wat, "read_off32", [I32(65500)], mode=Nova),
+    content="matched",
+  )
+  inspect(
+    @testsuite.compare_jit_interp(
+      wat,
+      "store_off32",
+      [I32(65500), I32(99)],
+      mode=Nova,
+    ),
+    content="matched",
+  )
+  inspect(
+    @testsuite.compare_jit_interp(wat, "f64_off16", [I32(65512)], mode=Nova),
+    content="matched",
+  )
+  // 1 byte past end (65501 + 32 + 4 = 65537) must trap in the guard page.
+  let oob1 = @testsuite.compare_jit_interp(
+    wat,
+    "read_off32",
+    [I32(65501)],
+    mode=Nova,
+  )
+  assert_true(@testsuite.compare_result_errors_contain(oob1, "out of bounds"))
+  // 0xFFFF_FFF0 + 32 would wrap to 16 (where 42 lives!) in 32-bit arithmetic;
+  // 64-bit zero-extended base+offset reaches 0x1_0000_0010 in the 4+ GiB guard region and traps!
+  let wrap_read = @testsuite.compare_jit_interp(
+    wat,
+    "read_off32",
+    [I32(-16)],
+    mode=Nova,
+  )
+  assert_true(
+    @testsuite.compare_result_errors_contain(wrap_read, "out of bounds"),
+  )
+  let wrap_store = @testsuite.compare_jit_interp(
+    wat,
+    "store_off32",
+    [I32(-16), I32(77)],
+    mode=Nova,
+  )
+  assert_true(
+    @testsuite.compare_result_errors_contain(wrap_store, "out of bounds"),
+  )
+  let oob_f64 = @testsuite.compare_jit_interp(
+    wat,
+    "f64_off16",
+    [I32(65513)],
+    mode=Nova,
+  )
+  assert_true(
+    @testsuite.compare_result_errors_contain(oob_f64, "out of bounds"),
+  )
+}
+
+///|
+test "Nova restores pinned callee-saved registers across asymmetric tail calls and exception unwinding" {
+  let wat =
+    #|(module
+    #|  (memory 1)
+    #|  (global $g (mut i64) (i64.const 100))
+    #|  (tag $boom (param i64))
+    #|  ;; Pins VMContext, memory0_base, and extended GPRs (has loop + >=4 locals), then tail-calls $unpinned_big!
+    #|  (func $pinned_small (param $n i32) (result i64)
+    #|    (local i64 i64 i64 i64 i64)
+    #|    i32.const 0 i32.const 0 i64.load i64.const 1 i64.add i64.store
+    #|    global.get $g i64.const 2 i64.add global.set $g
+    #|    (loop $t
+    #|      local.get 1 i64.const 1 i64.add local.set 1
+    #|      i32.const 0 br_if $t)
+    #|    local.get $n i32.eqz
+    #|    (if
+    #|      (then
+    #|        i32.const 0 i64.load global.get $g i64.add return))
+    #|    i64.const 1 i64.const 2 i64.const 3 i64.const 4
+    #|    i64.const 5 i64.const 6 i64.const 7 i64.const 8
+    #|    local.get $n i32.const 1 i32.sub
+    #|    return_call $unpinned_big)
+    #|  ;; Pure scalar leaf with 9 args (stack args!) and no VMContext/memory0 pins, tail-calling back to $pinned_small!
+    #|  (func $unpinned_big
+    #|    (param i64 i64 i64 i64 i64 i64 i64 i64 i32) (result i64)
+    #|    local.get 8 return_call $pinned_small)
+    #|  ;; Pins VMContext + memory0_base, mutates memory/global, then throws `$boom`!
+    #|  (func $pinned_thrower (param i64) (result i64)
+    #|    (local i64 i64 i64 i64)
+    #|    i32.const 8 local.get 0 i64.store
+    #|    i32.const 8 i64.load global.get $g i64.add
+    #|    throw $boom)
+    #|  ;; Outer caller holds pinned memory0_base, VMContext, and cached high-slot locals across both calls.
+    #|  (func (export "run") (param $steps i32) (result i64)
+    #|    (local $a i64) (local $b i64) (local $c i64) (local $d i64)
+    #|    (local $e i64) (local $f i64) (local $h i64)
+    #|    i32.const 16 i64.const 777 i64.store
+    #|    i64.const 10 local.set $e
+    #|    i64.const 20 local.set $f
+    #|    i64.const 30 local.set $h
+    #|    local.get $steps call $pinned_small local.set $a
+    #|    (block $caught (result i64)
+    #|      (try_table (catch $boom $caught)
+    #|        i64.const 55 call $pinned_thrower return)
+    #|      i64.const 0)
+    #|    local.set $b
+    #|    ;; Verify caller's pinned memory0_base, VMContext, and locals are intact after tail-call + unwind!
+    #|    i32.const 16 i64.load
+    #|    global.get $g i64.add
+    #|    local.get $a i64.add
+    #|    local.get $b i64.add
+    #|    local.get $e i64.add
+    #|    local.get $f i64.add
+    #|    local.get $h i64.add))
+  for mode in [@testsuite.Nova, Jit] {
+    inspect(
+      @testsuite.compare_jit_interp(wat, "run", [I32(250)], mode~),
+      content="matched",
+    )
+  }
+}
+
+///|
+test "Nova forwards unspilled v128 parameter and local slots directly to register call arguments" {
+  let wat =
+    #|(module
+    #|  (global $g0 (mut v128) (v128.const i32x4 0 0 0 0))
+    #|  (global $g1 (mut v128) (v128.const i32x4 0 0 0 0))
+    #|  (global $g2 (mut v128) (v128.const i32x4 0 0 0 0))
+    #|  (func $set_g0 (param v128) local.get 0 global.set $g0)
+    #|  (func $set_g1_g2 (param v128 v128)
+    #|    local.get 0 global.set $g1
+    #|    local.get 1 global.set $g2)
+    #|  (func $forward (param v128 v128 v128)
+    #|    local.get 0 call $set_g0
+    #|    local.get 1 local.get 2 call $set_g1_g2)
+    #|  (func (export "run") (result i32 i32 i32)
+    #|    v128.const i32x4 11 12 13 14
+    #|    v128.const i32x4 21 22 23 24
+    #|    v128.const i32x4 31 32 33 34
+    #|    call $forward
+    #|    global.get $g0 i32x4.extract_lane 0
+    #|    global.get $g1 i32x4.extract_lane 1
+    #|    global.get $g2 i32x4.extract_lane 3))
+  inspect(
+    @testsuite.compare_jit_interp(wat, "run", [], mode=Nova),
+    content="matched",
+  )
+}

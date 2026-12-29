@@ -12,7 +12,7 @@ fn Asm::zero_locals(self : Asm, first : Int32, end : Int32) -> Unit {
     self.stack_address(0, first * 8)
     self.imm(1, count.to_int64())
     let again = self.label()
-    self.bind(again)
+    self.bind_internal(again)
     self.a.emit_word(0xf800841fU) // str xzr, [x0], #8
     self.add_immediate(-1, true, dst=1, flags=true)
     self.jump(again, cond=RawNe)
@@ -27,8 +27,88 @@ fn Asm::zero_locals(self : Asm, first : Int32, end : Int32) -> Unit {
 }
 
 ///|
+/// Saved callee-saved GPRs occupy fixed slots `[fp - 8 * (k + 1)]` at the top
+/// of `[sp .. fp)`, keeping `slots 0 .. cache.peak` invariant for GC roots and OSR.
+fn Asm::emit_callee_saves(
+  self : Asm,
+  store : Bool,
+  unwind? : Array[@obj.UnwindDirective],
+) -> Unit {
+  let n = self.saved_regs.length()
+  if n == 0 {
+    return
+  }
+  if self.arm {
+    let mut i = 0
+    while i + 1 < n {
+      let r1 = self.saved_regs[i]
+      let r2 = self.saved_regs[i + 1]
+      let pair_off = -(i + 2) // in 8-byte units from fp: -2, -4, ...
+      let imm7 = (pair_off & 0x7f).reinterpret_as_uint()
+      let op = if store { 0xa9000000U } else { 0xa9400000U }
+      self.a.emit_word(
+        op |
+        (imm7 << 15) |
+        (r2.reinterpret_as_uint() << 10) |
+        (29U << 5) |
+        r1.reinterpret_as_uint(),
+      )
+      if unwind is Some(u) {
+        let pc = self.pc()
+        u.push(
+          UnwindDirective(
+            pc,
+            SaveRegister(Int, r2, cfa_offset=-16 - 8 * (i + 1)),
+          ),
+        )
+        u.push(
+          UnwindDirective(
+            pc,
+            SaveRegister(Int, r1, cfa_offset=-16 - 8 * (i + 2)),
+          ),
+        )
+      }
+      i += 2
+    }
+    if i < n {
+      let r = self.saved_regs[i]
+      let byte_off = -8 * (i + 1)
+      let imm9 = (byte_off & 0x1ff).reinterpret_as_uint()
+      let op = if store { 0xf8000000U } else { 0xf8400000U }
+      self.a.emit_word(op | (imm9 << 12) | (29U << 5) | r.reinterpret_as_uint())
+      if unwind is Some(u) {
+        u.push(
+          UnwindDirective(
+            self.pc(),
+            SaveRegister(Int, r, cfa_offset=-16 - 8 * (i + 1)),
+          ),
+        )
+      }
+    }
+  } else {
+    for i, r in self.saved_regs {
+      let disp = -8 * (i + 1)
+      if store {
+        self.x.x86_emit_mov_m64_r64(5, disp, r)
+        if unwind is Some(u) {
+          u.push(
+            UnwindDirective(
+              self.pc(),
+              SaveRegister(Int, r, cfa_offset=-16 - 8 * (i + 1)),
+            ),
+          )
+        }
+      } else {
+        self.x.x86_emit_mov_r64_m64(r, 5, disp)
+      }
+    }
+  }
+}
+
+///|
 /// Slot 0 holds VMContext. The callee removes its aligned stack arguments.
 fn Asm::ret(self : Asm, pop : Int32) -> Unit {
+  self.emit_callee_saves(false)
   if self.arm {
     self.a.emit_word(0x910003bfU) // mov sp, fp
     self.a.emit_word(0xa8c17bfdU) // ldp fp, lr, [sp], #16
@@ -85,8 +165,11 @@ fn Asm::finish(
   self : Asm,
   slots : Int32,
 ) -> (@obj.UnlinkedCodeObject, Int32) raise Error {
-  let (bytes, total) = frame_sizes(slots, arm=self.arm)
-  let head = Asm::new(self.arm)
+  let (bytes, total) = frame_sizes(
+    slots + self.saved_regs.length(),
+    arm=self.arm,
+  )
+  let head = Asm::new(self.arm, saved_regs=self.saved_regs)
   let unwind : Array[@obj.UnwindDirective] = []
   if self.arm {
     head.a.emit_word(0xa9bf7bfdU)
@@ -115,6 +198,14 @@ fn Asm::finish(
       head.store(if self.arm { 31 } else { 0 }, 0)
     }
     left -= step
+  }
+  head.emit_callee_saves(true, unwind~)
+  let incoming_vmctx = if self.arm { 0 } else { 7 }
+  if self.mem0_reg >= 0 {
+    head.load(self.mem0_reg, incoming_vmctx, self.mem0_base_offset)
+  }
+  if self.vmctx_reg >= 0 {
+    head.mov(self.vmctx_reg, incoming_vmctx)
   }
   let delta = head.pc()
   let code = head.code
@@ -163,7 +254,12 @@ fn CacheState::poll(self : CacheState, symbol : @native.ExternalSymbol) -> Unit 
   // yield snapshots the root chain before transferring control to the host.
   let frame = self.enter_roots(self.next())
   let out = self.out
-  out.load(if out.arm { 0 } else { 7 }, out.sp, 0)
+  let vmctx_arg = if out.arm { 0 } else { 7 }
+  if out.vmctx_reg >= 0 {
+    out.mov(vmctx_arg, out.vmctx_reg)
+  } else {
+    out.load(vmctx_arg, out.sp, 0)
+  }
   out.polls.push(out.pc())
   out.call(External(symbol))
   if frame is Some(slot) {
@@ -179,6 +275,7 @@ fn Asm::prepare_tail_frame(
   incoming : Int32,
   outgoing : Int32,
 ) -> Unit {
+  self.emit_callee_saves(false)
   if self.arm {
     self.load(14, 29, 0)
     self.load(30, 29, 8)

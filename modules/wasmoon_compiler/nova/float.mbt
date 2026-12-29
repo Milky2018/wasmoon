@@ -51,8 +51,44 @@ fn Asm::fp_output(self : Asm, wide : Bool, canonical : Bool) -> Unit {
     self.mov(0, 2)
     self.jump(done, cond=RawLs)
     self.imm(0, if wide { 0x7ff8000000000000L } else { 0x7fc00000L })
-    self.bind(done)
+    self.bind_internal(done)
   }
+}
+
+///|
+/// Read a float operand into an FPR for a memory store without unnecessary
+/// XMM-to-XMM copies when the value is already in `FloatReg`.
+fn CacheState::float_store_reg(
+  self : CacheState,
+  scratch : Int32,
+  wide : Bool,
+) -> Int32 {
+  let loc = self.pop()
+  let out = self.out
+  if loc is FloatReg(r, _) {
+    return r
+  }
+  if loc is Slot(i) && (i >= self.base || self.slot_reg[i] < 0) {
+    out.fp_slot(scratch, i * 8, false)
+  } else if loc is Slot(i) &&
+    i < self.base &&
+    self.slot_reg[i] >= 0 &&
+    (self.slot_kind[i] == SLOT_KIND_F32 || self.slot_kind[i] == SLOT_KIND_F64) {
+    return self.fpr_regs[self.slot_reg[i]]
+  } else if loc is Const(bits) {
+    self.load_const_fpr(scratch, bits, wide)
+  } else {
+    self.read(loc, scratch)
+    if out.arm {
+      out.a.emit_word(
+        (if wide { 0x9e670000U } else { 0x1e270000U }) |
+        (scratch * 33).reinterpret_as_uint(),
+      )
+    } else {
+      out.x.x86_emit_movq_xmm_r64(scratch, scratch)
+    }
+  }
+  scratch
 }
 
 ///|
@@ -68,8 +104,19 @@ fn CacheState::float_input(
       return r
     }
     out.x.x86_emit_xmm(Movaps, dst, r)
-  } else if loc is Slot(i) && !self.cached(i) {
+  } else if loc is Const(bits) {
+    self.load_const_fpr(dst, bits, wide)
+  } else if loc is Slot(i) && (i >= self.base || self.slot_reg[i] < 0) {
     out.fp_slot(dst, i * 8, false)
+  } else if loc is Slot(i) &&
+    i < self.base &&
+    self.slot_reg[i] >= 0 &&
+    (self.slot_kind[i] == SLOT_KIND_F32 || self.slot_kind[i] == SLOT_KIND_F64) {
+    let r = self.fpr_regs[self.slot_reg[i]]
+    if out.arm {
+      return r
+    }
+    out.x.x86_emit_xmm(Movaps, dst, r)
   } else {
     self.read(loc, dst)
     if out.arm {
@@ -85,18 +132,40 @@ fn CacheState::float_input(
 }
 
 ///|
-fn CacheState::float_result(self : CacheState, wide : Bool) -> Int32 {
-  let i = self.stack.length() % 4
-  if self.fp_owners[i] >= 0 {
-    self.spill(self.fp_owners[i])
+fn CacheState::float_result(
+  self : CacheState,
+  wide : Bool,
+  pinned_mask~ : Int32 = 0,
+  target_slot~ : Int32 = -1,
+) -> Int32 {
+  if target_slot > 0 && target_slot < self.base {
+    let kind = self.slot_kind[target_slot]
+    if (wide && kind == SLOT_KIND_F64) || (!wide && kind == SLOT_KIND_F32) {
+      let pid = self.slot_reg[target_slot]
+      if pid >= 0 && self.fpr_use[pid] == 1 && (pinned_mask & (1 << pid)) == 0 {
+        self.inc_fpr(pid)
+        self.set_fpr_wide(pid, wide)
+        let r = self.fpr_regs[pid]
+        self.push(FloatReg(r, wide))
+        return r
+      }
+    }
   }
-  self.fp_owners[i] = self.stack.length()
-  self.push(FloatReg(i + 4, wide))
-  i + 4
+  let pid = self.alloc_fpr(pinned_mask~)
+  self.inc_fpr(pid)
+  self.set_fpr_wide(pid, wide)
+  let r = self.fpr_regs[pid]
+  self.push(FloatReg(r, wide))
+  r
 }
 
 ///|
-fn Compiler::float_op(self : Compiler, op : FloatOp, wide : Bool) -> Unit {
+fn Compiler::float_op(
+  self : Compiler,
+  op : FloatOp,
+  wide : Bool,
+  target_slot~ : Int32 = -1,
+) -> Unit {
   let out = self.cache.out
   let compare = match op {
     Eq | Ne | Lt | Le | Gt | Ge => true
@@ -123,7 +192,39 @@ fn Compiler::float_op(self : Compiler, op : FloatOp, wide : Bool) -> Unit {
     let dst = if compare || self.ctx.canonical {
       0
     } else {
-      self.cache.float_result(wide)
+      let lhs_pid = self.cache.fpr_to_pid[lhs]
+      let rhs_pid = if op is Root { -1 } else { self.cache.fpr_to_pid[rhs] }
+      let tgt_pid = if target_slot > 0 && target_slot < self.cache.base {
+        let k = self.cache.slot_kind[target_slot]
+        if (wide && k == SLOT_KIND_F64) || (!wide && k == SLOT_KIND_F32) {
+          self.cache.slot_reg[target_slot]
+        } else {
+          -1
+        }
+      } else {
+        -1
+      }
+      if tgt_pid >= 0 && self.cache.fpr_use[tgt_pid] == 1 {
+        self.cache.inc_fpr(tgt_pid)
+        self.cache.set_fpr_wide(tgt_pid, wide)
+        let r = self.cache.fpr_regs[tgt_pid]
+        self.cache.push(FloatReg(r, wide))
+        r
+      } else if lhs_pid >= 0 && self.cache.fpr_use[lhs_pid] == 0 {
+        self.cache.inc_fpr(lhs_pid)
+        self.cache.set_fpr_wide(lhs_pid, wide)
+        self.cache.push(FloatReg(lhs, wide))
+        lhs
+      } else if rhs_pid >= 0 && self.cache.fpr_use[rhs_pid] == 0 {
+        self.cache.inc_fpr(rhs_pid)
+        self.cache.set_fpr_wide(rhs_pid, wide)
+        self.cache.push(FloatReg(rhs, wide))
+        rhs
+      } else {
+        let pin = (if lhs_pid >= 0 { 1 << lhs_pid } else { 0 }) |
+          (if rhs_pid >= 0 { 1 << rhs_pid } else { 0 })
+        self.cache.float_result(wide, pinned_mask=pin, target_slot~)
+      }
     }
     let base = if op is Root {
       word
@@ -162,10 +263,10 @@ fn Compiler::float_op(self : Compiler, op : FloatOp, wide : Bool) -> Unit {
     out.jump(unordered, cond=RawPs)
     out.x.x86_emit_xmm(if op is Min { Orps } else { Andps }, 0, 1)
     out.jump(done)
-    out.bind(unordered)
+    out.bind_internal(unordered)
     out.x.x86_emit_xmm(if wide { Addsd } else { Addss }, 0, 1)
     out.jump(done)
-    out.bind(ordered)
+    out.bind_internal(ordered)
     out.x.x86_emit_xmm(
       if op is Min {
         if wide {
@@ -181,7 +282,7 @@ fn Compiler::float_op(self : Compiler, op : FloatOp, wide : Bool) -> Unit {
       0,
       1,
     )
-    out.bind(done)
+    out.bind_internal(done)
   } else {
     // SSE2 scalar arithmetic with fixed xmm0 and xmm1.
     out.x.emit_byte(if wide { 0xf2 } else { 0xf3 })
@@ -211,11 +312,11 @@ fn Compiler::float_op(self : Compiler, op : FloatOp, wide : Bool) -> Unit {
     }
   }
   if compare {
-    self.cache.result()
+    self.cache.result(target_slot~)
   } else if self.ctx.canonical {
     out.fp_output(wide, true)
-    self.cache.result()
+    self.cache.result(target_slot~)
   } else {
-    out.x.x86_emit_xmm(Movaps, self.cache.float_result(wide), 0)
+    out.x.x86_emit_xmm(Movaps, self.cache.float_result(wide, target_slot~), 0)
   }
 }

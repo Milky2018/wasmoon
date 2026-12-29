@@ -313,8 +313,8 @@ test "Nova passes cached integers directly and uses single immediate instruction
   for target in [NativeTarget::AArch64, X64] {
     let body = NovaCompiler::prepare(validated, target).compile_function(1)
     let call = body.sources.iter().find_first(s => s.source.line == 4).unwrap()
-    // Load VMContext, move argument, call, move result.
-    assert_eq(call.length, if target is AArch64 { 16 } else { 15 })
+    // Lazily spill dirty parameter, load VMContext, move argument, call, move result.
+    assert_eq(call.length, 20)
     for line in [6, 8, 10] {
       let op = body.sources
         .iter()
@@ -326,11 +326,37 @@ test "Nova passes cached integers directly and uses single immediate instruction
 }
 
 ///|
-test "Nova skips a fixed trap and reuses the checked memory32 address" {
+test "Nova elides software bounds checks on guarded memory 0 and pins memory0_base" {
   let source =
     #|(module (memory 1) (func (param i32)
     #|  local.get 0 i32.const 1 i32.add local.tee 0
     #|  local.get 0 i64.load i64.const 1 i64.add i64.store))
+  let validated = @validator.ValidatedModule::new(@core_wat.parse(source))
+  for target in [NativeTarget::AArch64, X64] {
+    let body = NovaCompiler::prepare(validated, target).compile_function(0)
+    let traps = body.traps.filter(t => t.reason is MemoryOutOfBounds)
+    assert_eq(traps.length(), 0)
+    if target is AArch64 {
+      for line in [6, 9] {
+        let access = body.sources
+          .iter()
+          .find_first(s => s.source.line == line)
+          .unwrap()
+        // Pinned X20 holds memory0_base; both load and store take 1 instruction.
+        assert_eq(access.length, 4)
+        let end = access.offset + access.length
+        assert_eq(body.code[end - 3].to_int() & 0xfc, 0x48)
+      }
+    }
+  }
+}
+
+///|
+test "Nova skips a fixed trap and reuses the checked memory32 address on unguarded secondary memories" {
+  let source =
+    #|(module (memory 0) (memory 1) (func (param i32)
+    #|  local.get 0 i32.const 1 i32.add local.tee 0
+    #|  local.get 0 i64.load 1 i64.const 1 i64.add i64.store 1))
   let validated = @validator.ValidatedModule::new(@core_wat.parse(source))
   for target in [NativeTarget::AArch64, X64] {
     let body = NovaCompiler::prepare(validated, target).compile_function(0)
@@ -360,20 +386,20 @@ test "Nova skips a fixed trap and reuses the checked memory32 address" {
 }
 
 ///|
-test "Nova skips only proven scalar memory checks on both targets" {
+test "Nova skips only proven scalar memory checks on unguarded memories on both targets" {
   let source =
-    #|(module (memory 1) (memory 1 2 shared)
+    #|(module (memory 0) (memory 1) (memory 1 2 shared)
     #| (func $barrier)
     #| (func (param i32) (result i32)
-    #|   local.get 0 i32.load offset=4 drop
-    #|   local.get 0 i32.load8_s offset=7 drop
-    #|   local.get 0 i32.load offset=5 drop
+    #|   local.get 0 i32.load 1 offset=4 drop
+    #|   local.get 0 i32.load8_s 1 offset=7 drop
+    #|   local.get 0 i32.load 1 offset=5 drop
     #|   call $barrier
-    #|   local.get 0 i32.load drop
-    #|   i32.const 65532 i32.load drop
-    #|   i32.const 65533 i32.load drop
     #|   local.get 0 i32.load 1 drop
-    #|   local.get 0 i32.load 1))
+    #|   i32.const 65532 i32.load 1 drop
+    #|   i32.const 65533 i32.load 1 drop
+    #|   local.get 0 i32.load 2 drop
+    #|   local.get 0 i32.load 2))
   let validated = @validator.ValidatedModule::new(@core_wat.parse(source))
   for target in [NativeTarget::AArch64, X64] {
     let body = NovaCompiler::prepare(validated, target).compile_function(1)
@@ -381,11 +407,11 @@ test "Nova skips only proven scalar memory checks on both targets" {
     assert_eq(checks.map(t => t.source.unwrap().line), [2, 8, 12, 18, 21, 24])
     let load = body.sources.iter().find_first(s => s.source.line == 5).unwrap()
     let end = load.offset + load.length
-    // LDURSB X8, [X0, #-1] or MOVSX R8, byte ptr [RCX + RAX - 1].
+    // LDURSB X5, [X0, #-1] or MOVSX R9, byte ptr [RCX + RAX - 1].
     let expected : Array[Byte] = if target is AArch64 {
-      [0x08, 0xf0, 0x9f, 0x38]
+      [0x05, 0xf0, 0x9f, 0x38]
     } else {
-      [0x4c, 0x0f, 0xbe, 0x44, 0x01, 0xff]
+      [0x4c, 0x0f, 0xbe, 0x4c, 0x01, 0xff]
     }
     assert_eq(body.code[end - expected.length():end].to_owned(), expected)
   }
@@ -893,5 +919,81 @@ test "Nova encodes return-mark debits and resumable multi-loop OSR exits on both
       .filter(r => r.target is External(sym) && sym.name == "nova.bridge")
       .count()
     assert_eq(bridge_calls, 2)
+  }
+}
+
+///|
+test "Nova pre-seeds high-slot integer and float loop locals past leading blocks on both targets" {
+  let source =
+    #|(module
+    #|  (func (param i32) (result i64 f64)
+    #|    (local i64 i64 i64 i64 i64 i64 i64 i64 f64)
+    #|    i64.const 0 local.set 8
+    #|    f64.const 1.5 local.set 9
+    #|    loop $l
+    #|      block $b
+    #|        local.get 8 i64.const 3 i64.add local.set 8
+    #|        local.get 9 f64.const 0.5 f64.add local.set 9
+    #|        local.get 0 i32.const 1 i32.sub local.tee 0
+    #|        i32.eqz br_if $b
+    #|        br $l
+    #|      end
+    #|    end
+    #|    local.get 8 local.get 9))
+  let validated = @validator.ValidatedModule::new(@core_wat.parse(source))
+  for target in [NativeTarget::AArch64, X64] {
+    let compiler = NovaCompiler::prepare(validated, target)
+    let (obj, _) = compiler.context.compile_function(0)
+    let body = compiler.compile_function(0)
+    // Line 10 is `local.set 8` and line 14 is `local.set 9` inside `(loop (block ...))`.
+    // In-place target-register updates emit 0 bytes for `local.set` itself!
+    let set_i64 = body.sources.iter().find_first(s => s.source.line == 10)
+    let set_f64 = body.sources.iter().find_first(s => s.source.line == 14)
+    inspect(set_i64 is None, content="true")
+    inspect(set_f64 is None, content="true")
+    // Ensure unwind metadata records R14/R15 when x64 extends its GPR pool for loops with >=4 locals.
+    if target is X64 {
+      inspect(
+        obj
+        .unwind()
+        .iter()
+        .any(d => d.operation is SaveRegister(_, 14, cfa_offset=_)) &&
+        obj
+        .unwind()
+        .iter()
+        .any(d => d.operation is SaveRegister(_, 15, cfa_offset=_)),
+        content="true",
+      )
+    }
+  }
+}
+
+///|
+test "Nova lowers branchless select, 32-bit zero-extension, and inline globals compactly" {
+  let source =
+    #|(module
+    #|  (global $g (mut i64) (i64.const 7))
+    #|  (func (param i64 i64 i32) (result i64)
+    #|    local.get 0 i32.wrap_i64 i64.extend_i32_u
+    #|    local.get 1
+    #|    local.get 2 i32.const 0 i32.gt_s
+    #|    select
+    #|    global.get $g
+    #|    i64.add
+    #|    local.tee 0
+    #|    global.set $g
+    #|    local.get 0))
+  let validated = @validator.ValidatedModule::new(@core_wat.parse(source))
+  for target in [NativeTarget::AArch64, X64] {
+    let body = NovaCompiler::prepare(validated, target).compile_function(0)
+    // `i64.extend_i32_u` (line 3) is at most 1 instruction (4 bytes on AArch64, <=3 bytes on x64).
+    let ext = body.sources.iter().find_first(s => s.source.line == 3).unwrap()
+    assert_true(ext.length <= 4)
+    // Comparison-fused scalar `select` (line 8) is branchless (4 bytes `csel` on AArch64, <=8 bytes `mov+cmovg` on x64).
+    let sel = body.sources.iter().find_first(s => s.source.line == 8).unwrap()
+    assert_true(sel.length <= (if target is AArch64 { 4 } else { 8 }))
+    // Inline `global.get 0` (line 9) loads cell pointer from VMContext + dereferences directly into result register (8 bytes on AArch64, <=10 bytes on x64).
+    let gget = body.sources.iter().find_first(s => s.source.line == 9).unwrap()
+    assert_true(gget.length <= (if target is AArch64 { 8 } else { 10 }))
   }
 }

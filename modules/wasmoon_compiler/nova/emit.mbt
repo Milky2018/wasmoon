@@ -8,6 +8,21 @@ fn index_arg(wide : Bool) -> HelperArg {
 }
 
 ///|
+/// Return the local slot written by an immediately following `local.set` in
+/// the current block, allowing ALU/FPU/load instructions to target the local's
+/// resident register directly in place without an intermediate move.
+#inline
+fn Compiler::next_target_slot(self : Compiler) -> Int32 {
+  let frame = self.frames[self.frames.length() - 1]
+  if frame.cursor < frame.body.length() &&
+    frame.body[frame.cursor] is LocalSet(i) {
+    self.cache.locals[i + 1].slot()
+  } else {
+    -1
+  }
+}
+
+///|
 fn Compiler::emit(self : Compiler, op : @types.Instruction) -> Unit raise Error {
   let cache = self.cache
   let out = cache.out
@@ -46,7 +61,7 @@ fn Compiler::emit(self : Compiler, op : @types.Instruction) -> Unit raise Error 
       self.live = false
     }
     Return => {
-      cache.sync()
+      self.sync_branch(self.frames.length() - 1)
       self.branch(self.frames.length() - 1)
       self.live = false
     }
@@ -56,8 +71,8 @@ fn Compiler::emit(self : Compiler, op : @types.Instruction) -> Unit raise Error 
       let dest = self.frames[self.frames.length() - 1 - d]
       if self.budget is None &&
         self.handlers == 0 &&
-        dest.header is Some((label, _, mask)) &&
-        mask == cache.dirty &&
+        dest.header is Some((label, _, snap)) &&
+        cache.matches_locals_snapshot(snap) &&
         dest.base + dest.params.length() == cache.stack.length() {
         out.jump(label, cond=invert_condition(cond))
         return
@@ -65,10 +80,12 @@ fn Compiler::emit(self : Compiler, op : @types.Instruction) -> Unit raise Error 
       let skip = out.label()
       out.jump(skip, cond~)
       self.branch(d)
-      out.bind(skip)
+      out.bind_internal(skip)
     }
     BrTable(targets, default_) => {
       cache.take(0)
+      // Flush cached locals once upfront so N-way switch tables do not
+      // emit duplicate per-target reconciliation sequences.
       cache.sync()
       for i, d in targets {
         let next = out.label()
@@ -76,7 +93,7 @@ fn Compiler::emit(self : Compiler, op : @types.Instruction) -> Unit raise Error 
         out.cmp(0, 1, wide=false)
         out.jump(next, cond=RawNe)
         self.branch(d)
-        out.bind(next)
+        out.bind_internal(next)
       }
       self.branch(default_)
       self.live = false
@@ -138,8 +155,8 @@ fn Compiler::emit(self : Compiler, op : @types.Instruction) -> Unit raise Error 
         Imm(1),
       ])
     TableSize(t) => {
-      out.load(0, out.sp, 0)
-      out.load(0, 0, self.ctx.table_sizes_offset)
+      let vmctx = out.vmctx_source(0)
+      out.load(0, vmctx, self.ctx.table_sizes_offset)
       out.indexed_load(0, t)
       cache.result()
     }
@@ -211,7 +228,7 @@ fn Compiler::emit(self : Compiler, op : @types.Instruction) -> Unit raise Error 
     }
     ExternConvertAny | AnyConvertExtern => ()
     BrOnNull(d) | BrOnNonNull(d) => {
-      cache.sync()
+      self.sync_branch(d)
       let value = cache.pop()
       cache.read(value, 0)
       let skip = out.label()
@@ -222,7 +239,7 @@ fn Compiler::emit(self : Compiler, op : @types.Instruction) -> Unit raise Error 
         cache.push(value)
       }
       self.branch(d)
-      out.bind(skip)
+      out.bind_internal(skip)
       if null {
         cache.push(value)
       } else {
@@ -327,36 +344,80 @@ fn Compiler::emit(self : Compiler, op : @types.Instruction) -> Unit raise Error 
       out.test_zero(0)
       out.jump(skip, cond=if op is BrOnCast(_, _, _) { RawEq } else { RawNe })
       self.branch(d)
-      out.bind(skip)
+      out.bind_internal(skip)
     }
     DataDrop(data) => self.helper(DataDrop, [Imm(data)])
     Drop => cache.pop() |> ignore
     Select | SelectTyped(_) => {
-      cache.take(2)
+      let false_cond = self.false_condition()
       let rhs = cache.pop()
       let lhs = cache.pop()
-      if !(rhs is Vector(_)) {
-        cache.read(rhs, 1)
-      }
-      cache.read(lhs, 0)
-      let done = out.label()
-      out.test_zero(2)
-      out.jump(done, cond=RawNe)
-      if lhs is Vector(_) {
-        cache.read(rhs, 0)
-        out.bind(done)
-        cache.vector_result(0)
-      } else {
-        out.mov(0, 1)
-        out.bind(done)
-        if lhs is Root(_) || rhs is Root(_) {
-          cache.root_result()
+      if !(lhs is Vector(_)) &&
+        !(lhs is Root(_)) &&
+        !(rhs is Root(_)) &&
+        !(lhs is FloatReg(_, _)) &&
+        !(rhs is FloatReg(_, _)) {
+        let rreg = cache.read_reg(rhs, 1)
+        let r_pid = cache.gpr_to_pid[rreg]
+        if out.arm {
+          let lreg = cache.read_reg(lhs, 0)
+          let l_pid = cache.gpr_to_pid[lreg]
+          let pin = (if r_pid >= 0 { 1 << r_pid } else { 0 }) |
+            (if l_pid >= 0 { 1 << l_pid } else { 0 })
+          let dst = cache.reserve_result(
+            pinned_mask=pin,
+            target_slot=self.next_target_slot(),
+          )
+          let true_cond = arm_condition(invert_condition(false_cond))
+          // csel x_dst, x_lreg, x_rreg, true_cond
+          out.a.emit_word(
+            0x9a800000U |
+            (rreg.reinterpret_as_uint() << 16) |
+            (true_cond << 12) |
+            (lreg.reinterpret_as_uint() << 5) |
+            dst.reinterpret_as_uint(),
+          )
         } else {
-          cache.result()
+          let l_reg = cache.resident_reg(lhs)
+          let l_pid = if l_reg >= 0 { cache.gpr_to_pid[l_reg] } else { -1 }
+          let dst = if l_pid >= 0 && cache.gpr_use[l_pid] == 0 && l_reg != rreg {
+            cache.inc_gpr(l_pid)
+            cache.push(Reg(l_reg))
+            l_reg
+          } else {
+            let pin = if r_pid >= 0 { 1 << r_pid } else { 0 }
+            let d = cache.reserve_result(
+              pinned_mask=pin,
+              target_slot=self.next_target_slot(),
+            )
+            cache.read(lhs, d)
+            d
+          }
+          out.x.x86_emit_cmovcc_rr(false_cond, dst, rreg)
+        }
+      } else {
+        if !(rhs is Vector(_)) {
+          cache.read(rhs, 1)
+        }
+        cache.read(lhs, 0)
+        let done = out.label()
+        out.jump(done, cond=invert_condition(false_cond))
+        if lhs is Vector(_) {
+          cache.read(rhs, 0)
+          out.bind_internal(done)
+          cache.vector_result(0)
+        } else {
+          out.mov(0, 1)
+          out.bind_internal(done)
+          if lhs is Root(_) || rhs is Root(_) {
+            cache.root_result()
+          } else {
+            cache.result()
+          }
         }
       }
     }
-    LocalGet(i) => cache.push(cache.locals[i + 1])
+    LocalGet(i) => cache.local_get(i)
     LocalSet(i) => cache.write_local(i, false)
     LocalTee(i) => cache.write_local(i, true)
     I32Const(n) => cache.push(Const(n.to_int64()))
@@ -408,59 +469,82 @@ fn Compiler::emit(self : Compiler, op : @types.Instruction) -> Unit raise Error 
     F64ConvertI64U => self.to_float(true, true, true)
     I64TruncF64U => self.trunc_float(true, true, true, false)
     I64TruncSatF64U => self.trunc_float(true, true, true, true)
-    F32Eq => self.float_op(Eq, false)
-    F32Ne => self.float_op(Ne, false)
-    F32Lt => self.float_op(Lt, false)
-    F32Le => self.float_op(Le, false)
-    F32Gt => self.float_op(Gt, false)
-    F32Ge => self.float_op(Ge, false)
-    F32Add => self.float_op(Plus, false)
-    F32Sub => self.float_op(Minus, false)
-    F32Mul => self.float_op(Times, false)
-    F32Div => self.float_op(Divide, false)
-    F32Min => self.float_op(Min, false)
-    F32Max => self.float_op(Max, false)
-    F32Sqrt => self.float_op(Root, false)
-    F64Eq => self.float_op(Eq, true)
-    F64Ne => self.float_op(Ne, true)
-    F64Lt => self.float_op(Lt, true)
-    F64Le => self.float_op(Le, true)
-    F64Gt => self.float_op(Gt, true)
-    F64Ge => self.float_op(Ge, true)
-    F64Add => self.float_op(Plus, true)
-    F64Sub => self.float_op(Minus, true)
-    F64Mul => self.float_op(Times, true)
-    F64Div => self.float_op(Divide, true)
-    F64Min => self.float_op(Min, true)
-    F64Max => self.float_op(Max, true)
-    F64Sqrt => self.float_op(Root, true)
+    F32Eq => self.float_op(Eq, false, target_slot=self.next_target_slot())
+    F32Ne => self.float_op(Ne, false, target_slot=self.next_target_slot())
+    F32Lt => self.float_op(Lt, false, target_slot=self.next_target_slot())
+    F32Le => self.float_op(Le, false, target_slot=self.next_target_slot())
+    F32Gt => self.float_op(Gt, false, target_slot=self.next_target_slot())
+    F32Ge => self.float_op(Ge, false, target_slot=self.next_target_slot())
+    F32Add => self.float_op(Plus, false, target_slot=self.next_target_slot())
+    F32Sub => self.float_op(Minus, false, target_slot=self.next_target_slot())
+    F32Mul => self.float_op(Times, false, target_slot=self.next_target_slot())
+    F32Div => self.float_op(Divide, false, target_slot=self.next_target_slot())
+    F32Min => self.float_op(Min, false, target_slot=self.next_target_slot())
+    F32Max => self.float_op(Max, false, target_slot=self.next_target_slot())
+    F32Sqrt => self.float_op(Root, false, target_slot=self.next_target_slot())
+    F64Eq => self.float_op(Eq, true, target_slot=self.next_target_slot())
+    F64Ne => self.float_op(Ne, true, target_slot=self.next_target_slot())
+    F64Lt => self.float_op(Lt, true, target_slot=self.next_target_slot())
+    F64Le => self.float_op(Le, true, target_slot=self.next_target_slot())
+    F64Gt => self.float_op(Gt, true, target_slot=self.next_target_slot())
+    F64Ge => self.float_op(Ge, true, target_slot=self.next_target_slot())
+    F64Add => self.float_op(Plus, true, target_slot=self.next_target_slot())
+    F64Sub => self.float_op(Minus, true, target_slot=self.next_target_slot())
+    F64Mul => self.float_op(Times, true, target_slot=self.next_target_slot())
+    F64Div => self.float_op(Divide, true, target_slot=self.next_target_slot())
+    F64Min => self.float_op(Min, true, target_slot=self.next_target_slot())
+    F64Max => self.float_op(Max, true, target_slot=self.next_target_slot())
+    F64Sqrt => self.float_op(Root, true, target_slot=self.next_target_slot())
     F32Neg | F64Neg | F32Abs | F64Abs | F32Copysign | F64Copysign => {
       let wide = op is F64Neg || op is F64Abs || op is F64Copysign
-      let sign = if wide { -9223372036854775808L } else { 0x80000000L }
       let copy = op is F32Copysign || op is F64Copysign
-      if copy {
-        cache.push(Const(sign))
-        cache.binary(And, wide)
-        cache.take(2)
-      }
-      if op is F32Neg || op is F64Neg {
-        cache.push(Const(sign))
-        cache.binary(Xor, wide)
-      } else {
-        cache.take(0)
-        out.imm(1, sign.lnot())
-        out.binary(And, wide)
-        if copy {
-          out.mov(1, 2)
-          out.binary(Or, wide)
+      if !copy && out.arm {
+        let src = cache.float_input(0, wide)
+        let src_pid = cache.fpr_to_pid[src]
+        let pin = if src_pid >= 0 { 1 << src_pid } else { 0 }
+        let dst = cache.float_result(
+          wide,
+          pinned_mask=pin,
+          target_slot=self.next_target_slot(),
+        )
+        let base = if op is F32Neg || op is F64Neg {
+          0x1e214000U
+        } else {
+          0x1e20c000U
         }
-        cache.result()
+        out.a.emit_word(
+          base |
+          (if wide { 0x400000U } else { 0U }) |
+          (src * 32 + dst).reinterpret_as_uint(),
+        )
+      } else {
+        let sign = if wide { -9223372036854775808L } else { 0x80000000L }
+        if copy {
+          cache.push(Const(sign))
+          cache.binary(And, wide)
+          cache.take(2)
+        }
+        if op is F32Neg || op is F64Neg {
+          cache.push(Const(sign))
+          cache.binary(Xor, wide, target_slot=self.next_target_slot())
+        } else {
+          cache.take(0)
+          out.imm(1, sign.lnot())
+          out.binary(And, wide)
+          if copy {
+            out.mov(1, 2)
+            out.binary(Or, wide)
+          }
+          cache.result(target_slot=self.next_target_slot())
+        }
       }
     }
-    F32Load(m, _, k) => cache.access(self.ctx, m, k, 4)
-    F64Load(m, _, k) => cache.access(self.ctx, m, k, 8)
-    F32Store(m, _, k) => cache.access(self.ctx, m, k, 4, store=true)
-    F64Store(m, _, k) => cache.access(self.ctx, m, k, 8, store=true)
+    F32Load(m, _, k) =>
+      cache.float_access(self.ctx, m, k, 4, target_slot=self.next_target_slot())
+    F64Load(m, _, k) =>
+      cache.float_access(self.ctx, m, k, 8, target_slot=self.next_target_slot())
+    F32Store(m, _, k) => cache.float_access(self.ctx, m, k, 4, store=true)
+    F64Store(m, _, k) => cache.float_access(self.ctx, m, k, 8, store=true)
     I32Eqz | I64Eqz => {
       let reg = cache.read_reg(cache.pop(), 0)
       out.test_zero(reg, wide=op is I64Eqz)
@@ -468,21 +552,37 @@ fn Compiler::emit(self : Compiler, op : @types.Instruction) -> Unit raise Error 
     }
     I32Add | I32Sub =>
       if !self.counter_update(op is I32Sub) {
-        cache.binary(if op is I32Add { Add } else { Sub }, false)
+        cache.binary(
+          if op is I32Add {
+            Add
+          } else {
+            Sub
+          },
+          false,
+          target_slot=self.next_target_slot(),
+        )
       }
-    I32Mul => cache.binary(Mul, false)
-    I32DivS => cache.binary(Div(true, false), false)
-    I32DivU => cache.binary(Div(false, false), false)
-    I32RemS => cache.binary(Div(true, true), false)
-    I32RemU => cache.binary(Div(false, true), false)
-    I32And => cache.binary(And, false)
-    I32Or => cache.binary(Or, false)
-    I32Xor => cache.binary(Xor, false)
-    I32Shl => cache.binary(Shl, false)
-    I32ShrS => cache.binary(Sar, false)
-    I32ShrU => cache.binary(Shr, false)
-    I32Rotl => cache.binary(Rol, false)
-    I32Rotr => cache.binary(Ror, false)
+    I32Mul => cache.binary(Mul, false, target_slot=self.next_target_slot())
+    I32DivS =>
+      cache.binary(Div(true, false), false, target_slot=self.next_target_slot())
+    I32DivU =>
+      cache.binary(
+        Div(false, false),
+        false,
+        target_slot=self.next_target_slot(),
+      )
+    I32RemS =>
+      cache.binary(Div(true, true), false, target_slot=self.next_target_slot())
+    I32RemU =>
+      cache.binary(Div(false, true), false, target_slot=self.next_target_slot())
+    I32And => cache.binary(And, false, target_slot=self.next_target_slot())
+    I32Or => cache.binary(Or, false, target_slot=self.next_target_slot())
+    I32Xor => cache.binary(Xor, false, target_slot=self.next_target_slot())
+    I32Shl => cache.binary(Shl, false, target_slot=self.next_target_slot())
+    I32ShrS => cache.binary(Sar, false, target_slot=self.next_target_slot())
+    I32ShrU => cache.binary(Shr, false, target_slot=self.next_target_slot())
+    I32Rotl => cache.binary(Rol, false, target_slot=self.next_target_slot())
+    I32Rotr => cache.binary(Ror, false, target_slot=self.next_target_slot())
     I32Eq => self.compare(RawEq, false)
     I32Ne => self.compare(RawNe, false)
     I32LtS => self.compare(RawLt, false)
@@ -531,21 +631,25 @@ fn Compiler::emit(self : Compiler, op : @types.Instruction) -> Unit raise Error 
       cache.result()
       out.mov(cache.reserve_result(), 2)
     }
-    I64Add => cache.binary(Add, true)
-    I64Sub => cache.binary(Sub, true)
-    I64Mul => cache.binary(Mul, true)
-    I64DivS => cache.binary(Div(true, false), true)
-    I64DivU => cache.binary(Div(false, false), true)
-    I64RemS => cache.binary(Div(true, true), true)
-    I64RemU => cache.binary(Div(false, true), true)
-    I64And => cache.binary(And, true)
-    I64Or => cache.binary(Or, true)
-    I64Xor => cache.binary(Xor, true)
-    I64Shl => cache.binary(Shl, true)
-    I64ShrS => cache.binary(Sar, true)
-    I64ShrU => cache.binary(Shr, true)
-    I64Rotl => cache.binary(Rol, true)
-    I64Rotr => cache.binary(Ror, true)
+    I64Add => cache.binary(Add, true, target_slot=self.next_target_slot())
+    I64Sub => cache.binary(Sub, true, target_slot=self.next_target_slot())
+    I64Mul => cache.binary(Mul, true, target_slot=self.next_target_slot())
+    I64DivS =>
+      cache.binary(Div(true, false), true, target_slot=self.next_target_slot())
+    I64DivU =>
+      cache.binary(Div(false, false), true, target_slot=self.next_target_slot())
+    I64RemS =>
+      cache.binary(Div(true, true), true, target_slot=self.next_target_slot())
+    I64RemU =>
+      cache.binary(Div(false, true), true, target_slot=self.next_target_slot())
+    I64And => cache.binary(And, true, target_slot=self.next_target_slot())
+    I64Or => cache.binary(Or, true, target_slot=self.next_target_slot())
+    I64Xor => cache.binary(Xor, true, target_slot=self.next_target_slot())
+    I64Shl => cache.binary(Shl, true, target_slot=self.next_target_slot())
+    I64ShrS => cache.binary(Sar, true, target_slot=self.next_target_slot())
+    I64ShrU => cache.binary(Shr, true, target_slot=self.next_target_slot())
+    I64Rotl => cache.binary(Rol, true, target_slot=self.next_target_slot())
+    I64Rotr => cache.binary(Ror, true, target_slot=self.next_target_slot())
     I64Eq => self.compare(RawEq, true)
     I64Ne => self.compare(RawNe, true)
     I64LtS => self.compare(RawLt, true)
@@ -557,9 +661,46 @@ fn Compiler::emit(self : Compiler, op : @types.Instruction) -> Unit raise Error 
     I64GeS => self.compare(RawGe, true)
     I64GeU => self.compare(RawHs, true)
     I32WrapI64 | I64ExtendI32U => {
-      cache.take(0)
-      out.mov(0, 0, wide=false)
-      cache.result()
+      let top = cache.pop()
+      if top is Const(n) {
+        cache.push(Const(n & 0xffffffffL))
+      } else {
+        let tgt = self.next_target_slot()
+        if top is Reg(r) {
+          let pid = cache.gpr_to_pid[r]
+          if pid >= 0 && cache.gpr_use[pid] == 0 {
+            cache.inc_gpr(pid)
+            cache.push(Reg(r))
+            out.mov(r, r, wide=false)
+            return
+          }
+          let pin = if pid >= 0 { 1 << pid } else { 0 }
+          let dst = cache.reserve_result(pinned_mask=pin, target_slot=tgt)
+          out.mov(dst, r, wide=false)
+        } else {
+          let src = cache.resident_reg(top)
+          if src >= 0 {
+            let pid = cache.gpr_to_pid[src]
+            let pin = if pid >= 0 { 1 << pid } else { 0 }
+            let dst = cache.reserve_result(pinned_mask=pin, target_slot=tgt)
+            out.mov(dst, src, wide=false)
+          } else {
+            let dst = cache.reserve_result(target_slot=tgt)
+            match top {
+              Slot(i) if !out.arm || i < 2048 =>
+                if out.arm {
+                  out.arm_mem(0xb9400000U, dst, out.sp, i * 2)
+                } else {
+                  out.x.x86_emit_mov_r32_m32(dst, out.sp, i * 8)
+                }
+              _ => {
+                cache.read(top, dst)
+                out.mov(dst, dst, wide=false)
+              }
+            }
+          }
+        }
+      }
     }
     I32Extend8S
     | I64Extend8S
@@ -574,17 +715,43 @@ fn Compiler::emit(self : Compiler, op : @types.Instruction) -> Unit raise Error 
       }
       cache.take(0)
       out.sign_extend(bits, true)
-      cache.result()
+      cache.result(target_slot=self.next_target_slot())
     }
-    I32Load(m, _, k) | I64Load32U(m, _, k) => cache.access(self.ctx, m, k, 4)
-    I64Load(m, _, k) => cache.access(self.ctx, m, k, 8)
-    I32Load8U(m, _, k) | I64Load8U(m, _, k) => cache.access(self.ctx, m, k, 1)
+    I32Load(m, _, k) | I64Load32U(m, _, k) =>
+      cache.access(self.ctx, m, k, 4, target_slot=self.next_target_slot())
+    I64Load(m, _, k) =>
+      cache.access(self.ctx, m, k, 8, target_slot=self.next_target_slot())
+    I32Load8U(m, _, k) | I64Load8U(m, _, k) =>
+      cache.access(self.ctx, m, k, 1, target_slot=self.next_target_slot())
     I32Load8S(m, _, k) | I64Load8S(m, _, k) =>
-      cache.access(self.ctx, m, k, 1, signed=true)
-    I32Load16U(m, _, k) | I64Load16U(m, _, k) => cache.access(self.ctx, m, k, 2)
+      cache.access(
+        self.ctx,
+        m,
+        k,
+        1,
+        signed=true,
+        target_slot=self.next_target_slot(),
+      )
+    I32Load16U(m, _, k) | I64Load16U(m, _, k) =>
+      cache.access(self.ctx, m, k, 2, target_slot=self.next_target_slot())
     I32Load16S(m, _, k) | I64Load16S(m, _, k) =>
-      cache.access(self.ctx, m, k, 2, signed=true)
-    I64Load32S(m, _, k) => cache.access(self.ctx, m, k, 4, signed=true)
+      cache.access(
+        self.ctx,
+        m,
+        k,
+        2,
+        signed=true,
+        target_slot=self.next_target_slot(),
+      )
+    I64Load32S(m, _, k) =>
+      cache.access(
+        self.ctx,
+        m,
+        k,
+        4,
+        signed=true,
+        target_slot=self.next_target_slot(),
+      )
     I32Store(m, _, k) | I64Store32(m, _, k) =>
       cache.access(self.ctx, m, k, 4, store=true)
     I64Store(m, _, k) => cache.access(self.ctx, m, k, 8, store=true)

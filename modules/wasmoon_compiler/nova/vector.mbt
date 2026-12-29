@@ -35,7 +35,7 @@ fn Asm::vector_slot(
     if offset % 16 == 0 {
       self.arm_mem(op, reg, 31, offset / 16)
     } else {
-      self.cached_memory = -1
+      self.cached_memory_has_len = false
       self.stack_address(17, offset)
       self.arm_mem(op, reg, 17, 0)
     }
@@ -201,7 +201,7 @@ fn Compiler::vector_access(
     cache.take(0)
   }
   cache.take(0)
-  out.checked_address(self.ctx, m, k, bytes)
+  out.checked_address(self.ctx, m, k, bytes, allow_guard=true)
   if bytes == 16 {
     out.vector_memory(store)
     if !store {

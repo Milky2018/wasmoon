@@ -103,7 +103,7 @@ fn Asm::arm_atomic(self : Asm, op : @types.AtomicOpcode) -> Unit {
       }
       let retry = self.label()
       let done = self.label()
-      self.bind(retry)
+      self.bind_internal(retry)
       self.a.emit_word(size | 0x085ffc40U) // ldaxr r0, [x2]
       if op.operation is Rmw(update) {
         self.atomic_update(update, op.width == 8)
@@ -113,9 +113,10 @@ fn Asm::arm_atomic(self : Asm, op : @types.AtomicOpcode) -> Unit {
         self.mov(1, 11)
       }
       self.a.emit_word(size | 0x0811fc41U) // stlxr w17, r1, [x2]
+      self.cached_memory_has_len = false
       self.test_zero(17)
       self.jump(retry, cond=RawNe)
-      self.bind(done)
+      self.bind_internal(done)
     }
     _ => abort("expected a memory operation")
   }
@@ -142,7 +143,7 @@ fn Asm::x64_atomic(self : Asm, op : @types.AtomicOpcode) -> Unit {
     Rmw(update) => {
       self.scalar_memory(op.width, false)
       let retry = self.label()
-      self.bind(retry)
+      self.bind_internal(retry)
       self.atomic_update(update, op.width == 8)
       self.x.x86_emit_lock_cmpxchg(width, 2, 1)
       self.jump(retry, cond=RawNe)

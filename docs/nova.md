@@ -176,18 +176,31 @@ Calls, symbols and diagnostics use absolute indices.
 ## Code generation
 
 Walk the decoded body once in source order. Emit directly into a private
-buffer, bypassing MilkIR, Target VCode and global register allocation.
+buffer, bypassing MilkIR, Target VCode and global register allocation, while
+reusing per-context scratch buffers across functions.
 
 - [CacheState](../modules/wasmoon_compiler/nova/cache.mbt) tracks constants,
-  registers and frame slots. Validated instructions supply operand widths.
-  A write spills live aliases of the old local. A scalar `local.tee` can
-  store a register into a frame slot and keep the register as its result.
-  Integer operands use seven registers on AArch64 and three on x64.
-  AArch64 arithmetic can read cached locals directly into a separate result.
-  Constant shifts and rotates use masked immediate counts.
-  Bitwise operations use immediate masks when the target can encode them.
-  Both targets cache four floating-point results. Adjacent integer
-  comparisons and branches share flags.
+  frame slots, and refcounted integer (`12` GPRs on AArch64, `5`–`7` on x64)
+  and floating-point (`12` FPRs on AArch64, `10` on x64) register pools that
+  cache arbitrary scalar local slots (`1..32766`) alongside in-flight operands.
+  Register-passed parameters seed the cache directly at entry without eager
+  frame spills; `local.get` populates a register on read and shares it by
+  reference count; `local.set` and `local.tee` rebind or update the local's
+  register without spilling live stack aliases of the previous value; and
+  single-instruction `local.set` lookahead targets the destination local's
+  register in place.
+  Functions that touch `VMContext` or guarded `memory 0` repeatedly pin
+  `VMContext` (`X19` on AArch64, `RBX` on x64) and `memory0_base` (`X20` on
+  AArch64, `R13` on x64) in callee-saved registers saved at `[FP - 8 * (k + 1)]`
+  and restored on returns, tail-call frame preparation, and OSR transfers.
+  AArch64 arithmetic and x64 `LEA` displacements read cached locals
+  non-destructively into separate destination registers; constant shifts,
+  rotates, and target-encodable bitwise masks use immediate forms; `i32.wrap_i64`
+  and `i64.extend_i32_u` use zero-extending 32-bit moves; scalar `select` uses
+  branchless `csel`/`cmov`; inline globals load and store directly from
+  `VMContext`; and scalar `f32`/`f64` memory accesses, conversions, and
+  rounding operations stay in floating-point registers. Adjacent integer and
+  floating-point comparisons fuse directly with conditional branches and selects.
 - The [assembler](../modules/wasmoon_compiler/nova/assembler.mbt) handles immediates, fixed registers, labels and fixups
   through the [AArch64](../modules/aarch64_target/README.mbt.md) and
   [x64](../modules/x64_target/README.mbt.md) encoders. Patch the prologue
@@ -198,12 +211,19 @@ buffer, bypassing MilkIR, Target VCode and global register allocation.
 
 ### Control flow
 
-Track stack height, arities, labels and destination slots on a control stack.
-Choose fixed frame slots at joins and establish loop headers before emitting
-their bodies. Each loop records which scalar locals live in fixed registers.
-A taken backedge passes loop parameters and spills or reloads only locals
-whose locations differ from the header. A cancellation poll requires all
-locals in stack slots. Block exits pass results.
+Track stack height, arities, labels, and unboxed local-residency snapshots
+(`LocalCacheSnapshot`) on a control stack. Outside active `try_table` handlers,
+`block` and `if`/`else` edges preserve cached locals across control-flow
+splits and joins, adopting a block's join snapshot lazily from its first
+incoming edge and eliding empty `else` branches (`br_table` flushes cached
+locals once upfront before dispatching). Before binding a `loop` header (when
+cancellation polling and exception handlers are inactive), a bounded
+64-instruction scan looks past leading `block` and `if` wrappers to pre-load
+hot integer and floating-point locals into registers while keeping free
+operand registers available. Taken backedges and joins emit cycle-safe,
+flag-preserving register and stack reconciliations only for slots whose
+residency or dirty bits differ from the target snapshot. Cancellation polls and
+`try_table` regions materialize canonical frame slots. Block exits pass results.
 
 Resolve branch depth at compile time. At a branch, operands already have
 canonical slots. Branch arguments move only towards lower slots, so copying
@@ -212,7 +232,8 @@ in increasing order preserves live inputs. A false `br_if` skips these moves.
 ### Runtime contracts
 
 - Both tiers use the [Wasm calling convention](jit-abi.md).
-  Nova spills live values across calls and forwards integer arguments
+  Nova flushes dirty cached locals and live stack temporaries across calls and
+  forwards integer arguments
   directly to ABI registers, spilling sources that an earlier move would
   overwrite. A single integer result stays in a register. Calls that
   publish GC roots use frame slots across the runtime helpers. On x64,
@@ -225,16 +246,19 @@ in increasing order preserves live inputs. A false `br_if` skips these moves.
   and instruction ordinal. Each code version owns its symbol and prologue
   size. Trap lookup expands a single range. Artifact export expands the full
   table into the existing source format.
-- [Scalar accesses](../modules/wasmoon_compiler/nova/memory.mbt) check the
-  exclusive end. AArch64 caches one unshared memory's base and length in
-  X16 and X17 until a call, control-flow join or scratch register clobber.
-  Zero-offset memory32 operations can index the base directly with the
-  zero-extended address register. For unshared memory32,
-  a constant within a defined memory's minimum or a covering check on the
-  same local can prove the access safe. Local writes, calls and control
-  flow joins invalidate the proof. Memory64 checks both offset overflow
-  and address carry. Atomics check alignment first. Wait and notify use
-  the runtime queues.
+- [Scalar and vector accesses](../modules/wasmoon_compiler/nova/memory.mbt) on
+  32-bit unshared `memory 0` with standard 64 KiB pages and virtual-memory
+  guard regions elide software bounds checks, zero-extending the 32-bit index
+  to 64 bits before adding the static offset against `memory0_base` so
+  `addr + offset` cannot wrap in 32 bits and out-of-bounds accesses trap in the
+  guard region. Secondary, 64-bit, shared, and custom-page-size memories check
+  the exclusive end in software: AArch64 caches one unshared memory's base and
+  length in X16 and X17 across internal non-join labels until a call,
+  control-flow join, or scratch register clobber, and unshared memory32
+  accesses skip redundant traps when a constant fits within the memory's
+  minimum size or a prior check on the same unmodified local already covers the
+  range. Memory64 checks both offset overflow and address carry. Atomics check
+  alignment first. Wait and notify use the runtime queues.
 - Cancellation polling is off by default. With `enable_cancellation=true`,
   both tiers poll at function entries and loop headers independently of heat.
 - [GC root frames](../modules/wasmoon_compiler/nova/roots.mbt) identify

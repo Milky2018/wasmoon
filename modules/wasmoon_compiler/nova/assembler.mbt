@@ -11,6 +11,10 @@ priv struct Asm {
   x : @x64.CodeBuffer
   sp : Int32
   fp : Int32
+  vmctx_reg : Int32
+  mem0_reg : Int32
+  mem0_base_offset : Int32
+  saved_regs : ReadOnlyArray[Int32]
   labels : Array[Int32]
   branches : Array[(Int32, Int32)]
   relocations : Array[@obj.Relocation]
@@ -22,8 +26,9 @@ priv struct Asm {
   mut byte_offset : Int32
   // Last successful memory32 check (memory, local slot, exclusive end offset).
   mut checked_local : (Int32, Int32, Int64)?
-  // AArch64 IP0/IP1 hold one unshared memory's base and length within a block.
+  // AArch64 IP0/IP1 hold one unshared memory's base (and optionally length) within a block.
   mut cached_memory : Int32
+  mut cached_memory_has_len : Bool
 }
 
 ///|
@@ -31,6 +36,10 @@ fn Asm::new(
   arm : Bool,
   mutable_callee~ : ((Int32) -> Bool)? = None,
   symbol~ : String = "",
+  vmctx_reg~ : Int32 = -1,
+  mem0_reg~ : Int32 = -1,
+  mem0_base_offset~ : Int32 = -1,
+  saved_regs~ : ReadOnlyArray[Int32] = [],
 ) -> Asm {
   let code = []
   {
@@ -50,6 +59,10 @@ fn Asm::new(
     } else {
       5
     },
+    vmctx_reg,
+    mem0_reg,
+    mem0_base_offset,
+    saved_regs,
     labels: [],
     branches: [],
     relocations: [],
@@ -61,6 +74,18 @@ fn Asm::new(
     byte_offset: -1,
     checked_local: None,
     cached_memory: -1,
+    cached_memory_has_len: false,
+  }
+}
+
+///|
+#inline
+fn Asm::vmctx_source(self : Asm, scratch : Int32) -> Int32 {
+  if self.vmctx_reg >= 0 {
+    self.vmctx_reg
+  } else {
+    self.load(scratch, self.sp, 0)
+    scratch
   }
 }
 
@@ -86,16 +111,22 @@ fn Asm::label(self : Asm) -> Int32 {
 fn Asm::invalidate_memory_cache(self : Asm) -> Unit {
   self.checked_local = None
   self.cached_memory = -1
+  self.cached_memory_has_len = false
 }
 
 ///|
-fn Asm::bind(self : Asm, label : Int32) -> Unit {
-  self.invalidate_memory_cache()
+fn Asm::bind_internal(self : Asm, label : Int32) -> Unit {
   if self.arm {
     self.a.bind_label(label)
   } else {
     self.labels[label] = self.pc()
   }
+}
+
+///|
+fn Asm::bind(self : Asm, label : Int32) -> Unit {
+  self.invalidate_memory_cache()
+  self.bind_internal(label)
 }
 
 ///|
@@ -234,7 +265,7 @@ fn Asm::arm_mem(
   if offset >= 4096 {
     // Use [base, x17, LSL #size] with the same scaled slot index.
     // IP1 no longer holds the cached memory length.
-    self.cached_memory = -1
+    self.cached_memory_has_len = false
     self.imm(17, offset.to_int64())
     self.a.emit_word(
       (opcode & 0xfeffffffU) |

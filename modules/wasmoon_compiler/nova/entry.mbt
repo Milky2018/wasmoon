@@ -196,8 +196,8 @@ fn Asm::debit(
   osr : Int32?,
   mark_return~ : Bool = false,
 ) -> Unit {
-  self.load(11, self.sp, 0)
-  self.load_table(11, 11, NovaCells)
+  let vmctx = self.vmctx_source(11)
+  self.load_table(11, vmctx, NovaCells)
   let offset = if self.arm && index >= 2048 {
     self.imm(0, index.to_int64() * 16L)
     self.binary(Add, true, dst=11, src=0)
@@ -229,12 +229,12 @@ fn Asm::debit(
     let save = self.label()
     self.jump(save, cond=RawGe)
     self.imm(0, 0L)
-    self.bind(save)
+    self.bind_internal(save)
   }
   if self.arm {
     self.arm_mem(0xf9000000U, 0, 11, offset / 8)
   } else {
     self.x.x86_emit_mov_m64_r64(11, offset, 0)
   }
-  self.bind(skip)
+  self.bind_internal(skip)
 }
