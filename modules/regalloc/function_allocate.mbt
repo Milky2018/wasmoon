@@ -188,7 +188,7 @@ fn RegisterClobberIndex::reset(
 fn[F : FunctionView] build_register_clobber_index(
   function : F,
   environment : MachineEnv,
-  block_order : Array[Int32],
+  ranges : LiveRangeSet,
   register_indexes : PhysicalRegisterIndex,
   index~ : RegisterClobberIndex,
 ) -> RegisterClobberIndex {
@@ -196,11 +196,8 @@ fn[F : FunctionView] build_register_clobber_index(
   let timings : FixedArray[OperandTiming] = [Early, Late]
   // Record events in allocation order to avoid sorting each register's list.
   // At the same point, clobbers precede fixed Early operands.
-  let blocks = FixedArray::make(function.block_count(), 0)
-  for block, order in block_order {
-    blocks[order] = block
-  }
-  for block in blocks {
+  let block_order = ranges.block_order
+  for block in ranges.blocks_by_order {
     for instruction_index in 0..<function.block_instruction_count(block) {
       let instruction = function.block_instruction_at(block, instruction_index)
       let early = ProgramPoint(block, instruction_index * 2)

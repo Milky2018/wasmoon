@@ -111,7 +111,7 @@ fn[F : FunctionView] collect_function_liveness(
       // Only Late reads need to see Early definitions from this instruction.
       if late_read {
         for operand in operands {
-          if operand.timing is Early && !(operand.role is Use) {
+          if operand_writes_early(operand) {
             definitions.set(operand.vreg.id, true)
           }
         }
@@ -146,23 +146,45 @@ fn[F : FunctionView] collect_function_liveness(
     }
   }
   let cfg = DenseCfgEdges::{ preds: predecessors, succs: successors, }
-  let reachable = @allocation_types.verification_block_order(
-    successors,
-    Array::make(block_count, true),
+  let rpo = ranges.compute_block_order(cfg)
+  propagate_live_sets(rpo, cfg, block_defs, live_in)
+}
+
+///|
+fn LiveRangeSet::compute_block_order(
+  self : LiveRangeSet,
+  cfg : DenseCfgEdges,
+) -> Array[Int32] {
+  let count = cfg.succs.length()
+  if count == 0 {
+    return []
+  }
+  // Seed every unvisited block, including cycles without an entry edge.
+  // DFS visits block 0 first, so its reachable region is the suffix of RPO.
+  let rpo = @allocation_types.verification_block_order(
+    cfg.succs,
+    Array::make(count, false),
     include_unreachable=false,
   )
-  for order, block in reachable {
-    ranges.block_order[block] = order
+  let entry = rpo.search(0).unwrap()
+  self.blocks_by_order.reserve_capacity(count)
+  for block in rpo[entry:] {
+    self.block_order[block] = self.blocks_by_order.length()
+    self.blocks_by_order.push(block)
   }
-  ranges.loop_depths.append(cfg.loop_depths(reachable, ranges.block_order))
-  ranges.blocks_by_order.append(reachable)
-  for block, order in ranges.block_order {
-    if order < 0 {
-      ranges.block_order[block] = ranges.blocks_by_order.length()
-      ranges.blocks_by_order.push(block)
+  self.loop_depths.append(
+    cfg.loop_depths(self.blocks_by_order, self.block_order),
+  )
+  // Allocation keeps unreachable blocks cold and in their original ID order.
+  if entry > 0 {
+    for block, order in self.block_order {
+      if order < 0 {
+        self.block_order[block] = self.blocks_by_order.length()
+        self.blocks_by_order.push(block)
+      }
     }
   }
-  propagate_live_sets(ranges.blocks_by_order, cfg, block_defs, live_in)
+  rpo
 }
 
 ///|
@@ -248,7 +270,7 @@ fn[F : FunctionView] build_function_range_fragments(
       }
       if early_def {
         for operand in operands {
-          if operand.timing is Early && !(operand.role is Use) {
+          if operand_writes_early(operand) {
             close_fragment(
               ranges,
               operand.vreg,

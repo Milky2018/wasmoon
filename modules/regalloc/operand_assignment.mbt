@@ -233,11 +233,6 @@ fn[F : FunctionView, S : AllocationSink] borrow_allocatable_register(
 }
 
 ///|
-fn operand_reads_late(operand : Operand) -> Bool {
-  operand.timing is Late && !(operand.role is Def)
-}
-
-///|
 /// An all-home register assignment cannot require an operand transfer.
 /// Check the complete function before changing the sink so a complex
 /// instruction can still use the general assignment path.
@@ -269,7 +264,7 @@ fn[F : FunctionView, S : AllocationSink] try_assign_home_operands(
         if operand.constraint is FixedReg(required) && required != reg {
           return false
         }
-        if operand.timing is Early && !(operand.role is Use) {
+        if operand_writes_early(operand) {
           early_def = true
         }
         if operand_reads_late(operand) {
@@ -311,7 +306,7 @@ fn[S : AllocationSink] prepare_instruction_home_operands(
     if operand.tie_id >= 0 {
       return false
     }
-    if operand.timing is Early && !(operand.role is Use) {
+    if operand_writes_early(operand) {
       early_def = true
     }
     if operand_reads_late(operand) {
@@ -847,13 +842,19 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
         }
         for operand_index, operand in operands {
           let home = plan.sink.value_location(operand.vreg.id).unwrap()
-          let segment = segment_at(
-            segments,
-            segments_by_value,
-            operand.vreg,
-            operand_program_point(block, instruction_index, operand.timing),
-            block_order,
-          )
+          // Even in a mixed instruction, only spill homes can have a
+          // different natural location or need reload tracking.
+          let segment = if home.is_spill() {
+            segment_at(
+              segments,
+              segments_by_value,
+              operand.vreg,
+              operand_program_point(block, instruction_index, operand.timing),
+              block_order,
+            )
+          } else {
+            None
+          }
           operand_segments.push(segment)
           let natural = match segment {
             Some(segment) =>

@@ -1533,7 +1533,7 @@ fn[F : FunctionView] allocate_bundles(
   let clobbers = build_register_clobber_index(
     function,
     environment,
-    ranges.block_order,
+    ranges,
     register_indexes,
     index=session.clobber_index,
   )

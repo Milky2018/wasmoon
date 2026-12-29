@@ -431,6 +431,63 @@ test "liveness orders repeated definitions across out-of-order blocks" {
 }
 
 ///|
+test "mixed operands keep a spill resident across a redirected register definition" {
+  let spilled : VirtualReg = { id: 0, class: Int, }
+  let result : VirtualReg = { id: 1, class: Int, }
+  let r0 : PhysicalReg = { id: 0, class: Int, }
+  let r1 : PhysicalReg = { id: 1, class: Int, }
+  let r2 : PhysicalReg = { id: 2, class: Int, }
+  let function : VerifierCfgView = {
+    value_count: 2,
+    blocks: [[0, 1]],
+    operands: [
+      [
+        Operand::use_reg(spilled),
+        Operand::def(result).with_constraint(FixedReg(r2)),
+      ],
+      [Operand::use_reg(result), Operand::use_reg(spilled)],
+    ],
+    successors: [[]],
+    entry_values: [spilled],
+    parameters: [[]],
+    edge_arguments: [[]],
+    successor_queries: Ref(0),
+    block_visits: Ref(0),
+  }
+  let plan = AllocationPlan(2)
+  let slot = spill_location(plan.create_spill_slot(8, 8))
+  plan.assign_value(spilled, slot)
+  plan.assign_value(result, reg_location(r0))
+  let (segments, by_value) = build_allocation_segments(
+    build_function_live_ranges(function),
+  )
+  for id, segment in segments {
+    let reg = if segment.value == spilled { r1 } else { r0 }
+    segments[id] = { ..segment, location: SegmentReg(reg), }
+  }
+  let env = MachineEnv([r0, r1, r2], [])
+  assign_segment_operands(
+    { sink: plan, edits: plan.edits, },
+    function,
+    env,
+    segments,
+    by_value,
+  )
+  verify_function_allocation(function, env, plan)
+  assert_eq(plan.operand_location(1, 0), Some(reg_location(r0)))
+  assert_eq(plan.operand_location(1, 1), Some(reg_location(r1)))
+  assert_eq(plan.edits(), [
+    { value: spilled, from: slot, to: reg_location(r1), position: Before(0), },
+    {
+      value: result,
+      from: reg_location(r2),
+      to: reg_location(r0),
+      position: After(0),
+    },
+  ])
+}
+
+///|
 test "operand assignment reuses a tied group's resident register" {
   let spilled : VirtualReg = { id: 0, class: Int, }
   let resident : VirtualReg = { id: 1, class: Int, }
@@ -1188,6 +1245,27 @@ test "ordered segment identities retain a shallow allocation index" {
     assert_eq(index.roots[0], -1)
     assert_eq(index.seek(0, ProgramPoint(0, -1)), -1)
   }
+}
+
+///|
+test "liveness visits disconnected chains and cycles without changing allocation order" {
+  // Only 0 and 4 are reachable. The disconnected chain also enters 4.
+  let cfg : DenseCfgEdges = {
+    succs: [[4], [4], [1], [2], [], [6], [5]],
+    preds: [[], [2], [3], [], [0, 1], [6], [5]],
+  }
+  let ranges = LiveRangeSet(Array::make(7, -1))
+  let rpo = ranges.compute_block_order(cfg)
+  assert_eq(rpo, [5, 6, 3, 2, 1, 0, 4])
+  assert_eq(ranges.blocks_by_order, [0, 4, 1, 2, 3, 5, 6])
+  assert_eq(ranges.loop_depths, Array::make(7, 0))
+  let defs = new_liveness_sets(7, Some(1))
+  let live_in = new_liveness_sets(7, Some(1))
+  live_in[4].set(0, true)
+  live_in[5].set(1, true)
+  let live_out = propagate_live_sets(rpo, cfg, defs, live_in)
+  assert_true(live_out[3].contains(0))
+  assert_true(live_out[5].contains(1))
 }
 
 ///|

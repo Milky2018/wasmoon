@@ -32,7 +32,7 @@ fn LivenessWorklist::pop(self : LivenessWorklist) -> Int32? {
 
 ///|
 fn propagate_live_sets(
-  blocks_by_order : Array[Int32],
+  rpo : Array[Int32],
   cfg : DenseCfgEdges,
   block_defs : Array[SparseVRegSet],
   live_in : Array[SparseVRegSet],
@@ -41,11 +41,11 @@ fn propagate_live_sets(
     Some(Dense(words)) => Some(words.length())
     _ => None
   }
-  let live_out = new_liveness_sets(blocks_by_order.length(), width)
+  let live_out = new_liveness_sets(rpo.length(), width)
   // The worklist pops in postorder, so forward edges see their successor's
   // final live-in set on the first pass through an acyclic region.
-  let worklist = LivenessWorklist(blocks_by_order.length())
-  for block in blocks_by_order {
+  let worklist = LivenessWorklist(rpo.length())
+  for block in rpo {
     if !cfg.succs[block].is_empty() {
       worklist.push(block)
     }
