@@ -91,6 +91,8 @@ priv struct Asm {
 ///|
 fn Asm::new(
   arm : Bool,
+  code~ : Array[Byte] = [],
+  sources~ : Array[@obj.CompactSourceSite] = [],
   mutable_callee~ : ((Int32) -> Bool)? = None,
   symbol~ : String = "",
   vmctx_reg~ : OptPhysReg = no_phys_reg,
@@ -99,7 +101,6 @@ fn Asm::new(
   mem0_base_offset~ : Int32 = -1,
   saved_regs~ : ReadOnlyArray[Int32] = [],
 ) -> Asm {
-  let code = []
   {
     arm,
     code,
@@ -127,7 +128,7 @@ fn Asm::new(
     relocations: [],
     traps: [],
     polls: [],
-    sources: [],
+    sources,
     symbol,
     ordinal: 0,
     byte_offset: -1,

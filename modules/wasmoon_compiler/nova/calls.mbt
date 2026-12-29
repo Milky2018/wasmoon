@@ -2,6 +2,8 @@
 /// Reusable per-context compiler scratch buffers avoiding 18+ heap allocations
 /// per compiled function across large modules.
 priv struct CompileScratch {
+  code_buf : Array[Byte]
+  source_buf : Array[@obj.CompactSourceSite]
   mut slot_kind_buf : FixedArray[SlotKind]
   mut slot_reg_buf : FixedArray[Int32]
   gpr_pool : RegPool
@@ -15,13 +17,15 @@ priv struct CompileScratch {
   frames_buf : Array[Control]
   slow_paths_buf : Array[OsrExit]
   osr_signatures_buf : Map[Array[@types.ValueType], @types.FuncType?]
-  scan_stack : Array[(ReadOnlyArray[@types.Instruction], Int32, Int32)]
-  preseed_stack : Array[(ReadOnlyArray[@types.Instruction], Int32, Bool)]
+  scan_stack : Array[ScanFrame[Int32]]
+  preseed_stack : Array[ScanFrame[Bool]]
 }
 
 ///|
 fn CompileScratch::new() -> CompileScratch {
   {
+    code_buf: [],
+    source_buf: [],
     slot_kind_buf: FixedArray::make(256, IntSlot),
     slot_reg_buf: FixedArray::make(256, -1),
     gpr_pool: RegPool::new(),

@@ -2,7 +2,11 @@
 test "Nova compact ranges match exported sites and exclude synthetic code on both targets" {
   let bytes = @encoder.encode_bytes(
     @core_wat.parse(
-      "(module (func (param i32) (result i32) local.get 0 if unreachable end i32.const 42))",
+      (
+        #|(module
+        #|  (func (param i32) (result i32) local.get 0 if unreachable end i32.const 42)
+        #|  (func unreachable))
+      ),
     ),
   )
   let (mod_, sources) = @parser.parse_module_with_sources(bytes)
@@ -18,6 +22,10 @@ test "Nova compact ranges match exported sites and exclude synthetic code on bot
       let map = body.object.source_map()
       assert_true(map is Compact(_, _, _))
       let exported = body.to_artifact(compiler).functions[0]
+      // Reusing the emitter for a different function must preserve the first body.
+      compiler.compile_single_body(1) |> ignore
+      assert_eq(body.object.code(), exported.code)
+      assert_eq(body.object.sources(), exported.sources)
       assert_false(exported.sources.is_empty())
       assert_true(exported.sources[0].offset > 0)
       for offset in 0..<exported.code.length() {

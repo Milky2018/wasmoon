@@ -59,6 +59,13 @@ let arity_single_v128 : ReadOnlyArray[@native.ValueType] = [V128]
 let arity_single_ref : ReadOnlyArray[@native.ValueType] = [GcRef64]
 
 ///|
+priv struct ScanFrame[T] {
+  ops : ReadOnlyArray[@types.Instruction]
+  mut cursor : Int32
+  state : T
+}
+
+///|
 priv struct Control {
   mut body : ReadOnlyArray[@types.Instruction]
   mut cursor : Int32
@@ -112,10 +119,8 @@ fn Compiler::refresh_loop_affinity(self : Compiler) -> Unit {
 }
 
 ///|
-/// Bounded O(1) scan (<= 64 instructions, zero per-loop heap allocations via
-/// reusable `preseed_stack`, independent of total local count) looking past
-/// leading `Block` and `If` wrappers to pre-load hot loop locals into GPR/FPR
-/// registers before binding the loop header.
+/// Scan up to 64 instructions through leading blocks and conditionals to
+/// pre-load hot loop locals before binding the loop header.
 fn Compiler::preseed_loop_locals(
   self : Compiler,
   body : ReadOnlyArray[@types.Instruction],
@@ -129,18 +134,18 @@ fn Compiler::preseed_loop_locals(
   let mut top_call_seen = false
   let work = self.ctx.scratch.preseed_stack
   work.clear()
-  work.push((body, 0, true))
+  work.push({ ops: body, cursor: 0, state: true, })
 
   while !work.is_empty() && budget > 0 {
-    let top = work.length() - 1
-    let (ops, cur, at_top) = work[top]
-    if cur >= ops.length() {
+    let frame = work[work.length() - 1]
+    if frame.cursor >= frame.ops.length() {
       ignore(work.pop())
       continue
     }
-    work[top] = (ops, cur + 1, at_top)
+    let op = frame.ops[frame.cursor]
+    frame.cursor += 1
+    let at_top = frame.state
     budget -= 1
-    let op = ops[cur]
     match op {
       LocalGet(i) | LocalSet(i) | LocalTee(i) => {
         let is_write = !(op is LocalGet(_))
@@ -154,12 +159,13 @@ fn Compiler::preseed_loop_locals(
           }
         }
       }
-      Block(_, inner) | Loop(_, inner) => work.push((inner, 0, at_top))
+      Block(_, inner) | Loop(_, inner) =>
+        work.push({ ops: inner, cursor: 0, state: at_top, })
       If(_, yes, no) => {
         if !no.is_empty() {
-          work.push((no, 0, false))
+          work.push({ ops: no, cursor: 0, state: false, })
         }
-        work.push((yes, 0, false))
+        work.push({ ops: yes, cursor: 0, state: false, })
       }
       Call(_)
       | ReturnCall(_)
@@ -559,7 +565,7 @@ fn Context::scan_pins(
   let mut unread = if has_budget || total_locals == 0 { 0 } else { -1 }
   let stack = self.scratch.scan_stack
   stack.clear()
-  stack.push((body, 0, 1))
+  stack.push({ ops: body, cursor: 0, state: 1, })
 
   while !stack.is_empty() {
     if vmctx_score >= 2 &&
@@ -569,15 +575,15 @@ fn Context::scan_pins(
       unread = 0
       break
     }
-    let top = stack.length() - 1
-    let (ops, cursor, weight) = stack[top]
-    if cursor >= ops.length() {
+    let frame = stack[stack.length() - 1]
+    if frame.cursor >= frame.ops.length() {
       ignore(stack.pop())
       continue
     }
-    stack[top] = (ops, cursor + 1, weight)
+    let op = frame.ops[frame.cursor]
+    frame.cursor += 1
+    let weight = frame.state
     visited += 1
-    let op = ops[cursor]
     match op {
       LocalGet(i) => if i < 32 { unread = unread & (1 << i).lnot() }
       Call(_) if weight == 4 => {
@@ -589,18 +595,18 @@ fn Context::scan_pins(
         if has_budget || has_poll {
           vmctx_score += 4
         }
-        stack.push((inner, 0, 4))
+        stack.push({ ops: inner, cursor: 0, state: 4, })
       }
-      Block(_, inner) => stack.push((inner, 0, weight))
+      Block(_, inner) => stack.push({ ops: inner, cursor: 0, state: weight, })
       TryTable(_, _, inner) => {
         vmctx_score += weight
-        stack.push((inner, 0, weight))
+        stack.push({ ops: inner, cursor: 0, state: weight, })
       }
       If(_, yes, no) => {
         if !no.is_empty() {
-          stack.push((no, 0, weight))
+          stack.push({ ops: no, cursor: 0, state: weight, })
         }
-        stack.push((yes, 0, weight))
+        stack.push({ ops: yes, cursor: 0, state: weight, })
       }
       _ =>
         match classify_pin_leaf(op, can_guard_mem0) {
@@ -682,8 +688,14 @@ pub fn Context::compile_body(
       (false, false, false) => x64_saved_none
     }
   }
+  let scratch = self.scratch
+  // finish copies the body and source sites into the returned code object.
+  scratch.code_buf.clear()
+  scratch.source_buf.clear()
   let out = Asm::new(
     self.arm,
+    code=scratch.code_buf,
+    sources=scratch.source_buf,
     mutable_callee~,
     symbol="wasm.func.\{index}",
     vmctx_reg~,
@@ -692,7 +704,6 @@ pub fn Context::compile_body(
     mem0_base_offset=self.memory0_base_offset,
     saved_regs~,
   )
-  let scratch = self.scratch
   let cache = CacheState::new(
     out,
     sig.params,

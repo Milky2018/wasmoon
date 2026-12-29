@@ -1,4 +1,5 @@
 ///|
+#valtype
 priv enum Location {
   Const(Int64)
   Reg(Int32)
@@ -895,8 +896,11 @@ fn CacheState::read(self : CacheState, loc : Location, dst : Int32) -> Unit {
 
 ///|
 fn CacheState::pop(self : CacheState) -> Location {
-  ignore(self.homes.pop())
-  let v = self.stack.pop().unwrap()
+  // Avoid boxing Location in Some on every pop. Homes has one extra end slot.
+  let last = self.stack.length() - 1
+  let v = self.stack[last]
+  self.stack.truncate(last)
+  self.homes.truncate(last + 1)
   match v {
     Reg(r) => {
       let pid = self.gpr.to_pid[r]
