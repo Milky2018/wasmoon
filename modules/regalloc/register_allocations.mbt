@@ -228,6 +228,7 @@ fn RegisterAllocationIndex::insert(
   self : RegisterAllocationIndex,
   typed_slot : Int32,
   segment : Int32,
+  parent~ : Int32 = -1,
 ) -> Unit {
   let register = self.root_slot(typed_slot)
   let owner = self.segment_owner[segment]
@@ -242,28 +243,21 @@ fn RegisterAllocationIndex::insert(
     self.owner_run_count[owner] = self.owner_run_count[owner] + 1
     return
   }
-  let mut current = self.roots[register]
-  let mut predecessor = -1
-  let mut successor = -1
-  while true {
-    let node = self.nodes[current]
-    if end < node.end || (end == node.end && segment < current) {
-      successor = current
-      if node.left < 0 {
-        self.nodes[current] = { ..node, left: segment, }
-        self.parent[segment] = current
-        break
-      }
-      current = node.left
-    } else {
-      predecessor = current
-      if node.right < 0 {
-        self.nodes[current] = { ..node, right: segment, }
-        self.parent[segment] = current
-        break
-      }
-      current = node.right
-    }
+  // A successful single-segment probe already located the empty child.
+  // Multi-segment insertions and evictions change the tree between probes.
+  let parent = if parent >= 0 {
+    parent
+  } else {
+    self.search(typed_slot, start).parent
+  }
+  self.parent[segment] = parent
+  let node = self.nodes[parent]
+  let (predecessor, successor) = if end < node.start {
+    self.nodes[parent] = { ..node, left: segment, }
+    (node.previous, parent)
+  } else {
+    self.nodes[parent] = { ..node, right: segment, }
+    (parent, node.next)
   }
   self.nodes[segment] = {
     ..self.nodes[segment],
@@ -361,15 +355,33 @@ fn RegisterAllocationIndex::seek_key(
   typed_slot : Int32,
   point_key : Int64,
 ) -> Int32 {
+  self.search(typed_slot, point_key).first
+}
+
+///|
+#valtype
+priv struct OccupiedSearch {
+  first : Int32
+  parent : Int32
+}
+
+///|
+fn RegisterAllocationIndex::search(
+  self : RegisterAllocationIndex,
+  typed_slot : Int32,
+  point_key : Int64,
+) -> OccupiedSearch {
   let register = self.root_slot(typed_slot)
   let mut current = self.roots[register]
   let mut candidate = -1
+  let mut parent = -1
   while current >= 0 {
+    parent = current
     let node = self.nodes[current]
     if node.end >= point_key {
       // Disjoint ranges make a containing node the first possible overlap.
       if node.start <= point_key {
-        return current
+        return { first: current, parent: -1, }
       }
       candidate = current
       current = node.left
@@ -377,7 +389,7 @@ fn RegisterAllocationIndex::seek_key(
       current = node.right
     }
   }
-  candidate
+  { first: candidate, parent, }
 }
 
 ///|

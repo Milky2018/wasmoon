@@ -92,7 +92,7 @@ pub fn[Inst] AllocationSession::allocate_selected_vcode(
   verify~ : Bool = true,
   reads_value_homes~ : (Inst) -> Bool = _ => true,
   returns_twice~ : (Inst) -> Bool = _ => false,
-  reusable_inputs~ : (Inst) -> Int32 = _ => 0,
+  reusable_inputs? : (Inst) -> Int32,
 ) -> @vcode.Allocation raise VCodeAllocationError {
   // Translate the allocator's phase enum to a name here so neither the
   // allocator nor the event enum has to know about the other (ISS-371).
@@ -132,7 +132,7 @@ pub fn[Inst] AllocationSession::allocate_selected_vcode(
     function,
     reads_value_homes~,
     returns_twice~,
-    reusable_inputs~,
+    reusable_inputs?,
   )
   if on_phase is Some(notify) {
     notify(Some("output_storage"))
@@ -185,7 +185,7 @@ pub fn[Inst] allocate_selected_vcode(
   verify~ : Bool = true,
   reads_value_homes~ : (Inst) -> Bool = _ => true,
   returns_twice~ : (Inst) -> Bool = _ => false,
-  reusable_inputs~ : (Inst) -> Int32 = _ => 0,
+  reusable_inputs? : (Inst) -> Int32,
 ) -> @vcode.Allocation raise VCodeAllocationError {
   AllocationSession().allocate_selected_vcode(
     function,
@@ -195,7 +195,7 @@ pub fn[Inst] allocate_selected_vcode(
     verify~,
     reads_value_homes~,
     returns_twice~,
-    reusable_inputs~,
+    reusable_inputs?,
   )
 }
 
@@ -205,7 +205,7 @@ pub fn[Inst] allocate_vcode(
   environment : VCodeAllocationEnvironment,
   reads_value_homes~ : (Inst) -> Bool = _ => true,
   returns_twice~ : (Inst) -> Bool = _ => false,
-  reusable_inputs~ : (Inst) -> Int32 = _ => 0,
+  reusable_inputs? : (Inst) -> Int32,
 ) -> @vcode.Allocation raise VCodeAllocationError {
   @vcode.verify_selected(function) catch {
     error => raise InvalidSelected(cause=error)
@@ -215,6 +215,6 @@ pub fn[Inst] allocate_vcode(
     environment,
     reads_value_homes~,
     returns_twice~,
-    reusable_inputs~,
+    reusable_inputs?,
   )
 }

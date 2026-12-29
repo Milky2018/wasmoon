@@ -30,7 +30,7 @@ priv struct AllocationSegment {
 fn use_weight(
   point : ProgramPoint,
   kind : UseKind,
-  constraint : UseConstraint,
+  constraint : OperandConstraint,
   loop_depths : Array[Int32],
 ) -> Int32 {
   let mut depth = if point.block >= 0 && point.block < loop_depths.length() {

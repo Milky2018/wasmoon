@@ -297,21 +297,14 @@ fn[F : FunctionView, S : AllocationSink] try_assign_home_operands(
 }
 
 ///|
-/// Prepare transfer-free operands without changing the sink. The caller still
-/// applies the shared residency and clobber updates after assigning them.
+/// A register home guarantees that every segment uses that register. Only
+/// spill homes need segment identity to suppress redundant reloads.
 fn[S : AllocationSink] prepare_instruction_home_operands(
   sink : S,
-  block : Int32,
-  instruction_index : Int32,
   operands : ArrayView[Operand],
-  segments : Array[AllocationSegment],
-  segments_by_value : FixedArray[ValueSegments],
-  block_order : Array[Int32],
   locations : Array[Location],
-  resident_operand_segments : Array[Int32?],
 ) -> Bool {
   locations.clear()
-  resident_operand_segments.clear()
   let mut early_def = false
   let mut late_use = false
   for operand in operands {
@@ -324,11 +317,6 @@ fn[S : AllocationSink] prepare_instruction_home_operands(
     if operand_reads_late(operand) {
       late_use = true
     }
-  }
-  if early_def && late_use {
-    return false
-  }
-  for operand in operands {
     guard sink.value_location(operand.vreg.id) is Some(home) &&
       home.is_register() else {
       return false
@@ -337,22 +325,9 @@ fn[S : AllocationSink] prepare_instruction_home_operands(
     if operand.constraint is FixedReg(required) && required != reg {
       return false
     }
-    let segment = segment_at(
-      segments,
-      segments_by_value,
-      operand.vreg,
-      operand_program_point(block, instruction_index, operand.timing),
-      block_order,
-    )
-    if segment is Some(id) {
-      guard segments[id].location is SegmentReg(allocated) && allocated == reg else {
-        return false
-      }
-    }
     locations.push(home)
-    resident_operand_segments.push(segment)
   }
-  true
+  !(early_def && late_use)
 }
 
 ///|
@@ -421,6 +396,9 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
   let ties : Array[OperandTie] = []
   let protected_tied_homes : Array[(Int32, Location)] = []
   let resident_operand_segments : Array[Int32?] = []
+  // Only values placed away from their home can leave a second copy
+  // in the recent-register table when their home is redefined.
+  let copied = FixedArray::make(function.value_count(), false)
   let timings : FixedArray[OperandTiming] = [Early, Late]
   let has_predecessor = Array::make(function.block_count(), false)
   let successors = Array::makei(function.block_count(), block => {
@@ -734,14 +712,8 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
       let clobbers = function.instruction_clobbers(instruction)
       let register_homes_only = prepare_instruction_home_operands(
         plan.sink,
-        block,
-        instruction_index,
         operands,
-        segments,
-        segments_by_value,
-        block_order,
         locations,
-        resident_operand_segments,
       )
       // The home path already ruled out an early definition with a late read.
       let operands = if register_homes_only {
@@ -1146,6 +1118,15 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
             recent_value_by_register[index] = vreg.id
             recent_use_tick_by_register[index] = instruction_index
           }
+          if register_homes_only {
+            if register is Some(index) {
+              resident_by_register[index] = -1
+            }
+            continue
+          }
+          if selected != home {
+            copied[vreg.id] = true
+          }
           match resident_operand_segments[operand_index] {
             Some(segment) =>
               match register {
@@ -1188,7 +1169,11 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
               position: After(instruction),
             })
           }
-          let resident = resident_operand_segments[operand_index]
+          let resident = if register_homes_only {
+            None
+          } else {
+            resident_operand_segments[operand_index]
+          }
           // A redirected definition can update a value without changing its
           // segment id. Drop the old copy in the segment's assigned register.
           if !register_homes_only &&
@@ -1200,10 +1185,15 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
             resident_by_register[index] == segment {
             resident_by_register[index] = -1
           }
-          for slot, occupant in recent_value_by_register {
-            if occupant == vreg.id {
-              recent_value_by_register[slot] = -1
-              recent_use_tick_by_register[slot] = -2
+          if selected != home {
+            copied[vreg.id] = true
+          }
+          if copied[vreg.id] {
+            for slot, occupant in recent_value_by_register {
+              if occupant == vreg.id {
+                recent_value_by_register[slot] = -1
+                recent_use_tick_by_register[slot] = -2
+              }
             }
           }
           if selected.is_register() &&

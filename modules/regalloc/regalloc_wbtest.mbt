@@ -80,7 +80,7 @@ test "sparse live sets preserve defs and successor propagation" {
   let live_in = [SparseVRegSet(), SparseVRegSet(), SparseVRegSet()]
   defs[0].set(1_000_000, true)
   live_in[2].set(1_000_000, true)
-  let sets = propagate_live_sets(3, cfg, defs, live_in)
+  let sets = propagate_live_sets([0, 1, 2], cfg, defs, live_in)
   debug_inspect(
     live_in.map(set => set.to_sorted_array()),
     content="[[], [1000000], [1000000]]",
@@ -114,7 +114,7 @@ test "sparse live sets cover diamond loop and unreachable CFG regions" {
   defs[0].set(7, true)
   live_in[3].set(7, true)
   live_in[4].set(1_000_000, true)
-  let sets = propagate_live_sets(5, cfg, defs, live_in)
+  let sets = propagate_live_sets([0, 2, 1, 3, 4], cfg, defs, live_in)
   debug_inspect(
     live_in.map(set => set.to_sorted_array()),
     content="[[], [7], [7], [7], [1000000]]",
@@ -133,7 +133,7 @@ test "compute sparse live sets over reusable CFG model" {
   defs[0].set(0, true)
   live_in[1].set(1, true)
   live_in[2].set(0, true)
-  let live_sets = propagate_live_sets(3, cfg, defs, live_in)
+  let live_sets = propagate_live_sets([0, 1, 2], cfg, defs, live_in)
   debug_inspect(
     live_in.map(set => set.to_sorted_array()),
     content="[[1], [0, 1], [0]]",
@@ -969,6 +969,36 @@ test "plan verifier processes a deep diamond join chain once per block" {
 }
 
 ///|
+test "late reads see early definitions but precede late writes" {
+  let early_value : VirtualReg = { id: 0, class: Int, }
+  let prior : VirtualReg = { id: 1, class: Int, }
+  let update : VirtualReg = { id: 2, class: Int, }
+  let function : VerifierCfgView = {
+    value_count: 3,
+    blocks: [[], [0]],
+    operands: [
+      [
+        Operand::use_reg(early_value).with_timing(Late),
+        Operand::def(early_value).with_timing(Early),
+        Operand::def(prior).with_timing(Late),
+        Operand::use_reg(prior).with_timing(Late),
+        { ..Operand::use_reg(update), role: UseDef, timing: Late, },
+      ],
+    ],
+    successors: [[1], []],
+    entry_values: [prior, update],
+    parameters: [[], []],
+    edge_arguments: [[[]], []],
+    successor_queries: Ref(0),
+    block_visits: Ref(0),
+  }
+  let live_out = collect_function_liveness(function, LiveRangeSet([-1, -1]))
+  assert_false(live_out[0].contains(early_value.id))
+  assert_true(live_out[0].contains(prior.id))
+  assert_true(live_out[0].contains(update.id))
+}
+
+///|
 test "liveness records timing and preference while ties stay on source operands" {
   let value : VirtualReg = { id: 0, class: Int, }
   let preference : PhysicalReg = { id: 1, class: Int, }
@@ -1135,9 +1165,20 @@ test "ordered segment identities retain a shallow allocation index" {
     assert_eq(index.seek(0, ProgramPoint(0, 1)), 0)
     assert_eq(index.seek(0, ProgramPoint(0, 2)), 1)
     assert_eq(index.seek(0, ProgramPoint(0, count * 2)), -1)
+    // Reinsert into interior gaps and at both ends using the probe's parent.
+    for id in [0, 10, 11, 512, count - 1] {
+      index.remove(0, id)
+    }
+    for id in [11, 512, 0, count - 1, 10] {
+      let probe = index.search(0, index.nodes[id].start)
+      assert_eq(probe.first, if id + 1 == count { -1 } else { id + 1 })
+      assert_true(probe.parent >= 0)
+      index.insert(0, id, parent=probe.parent)
+    }
     let mut cursor = index.seek(0, ProgramPoint(0, -1))
     for id in 0..<count {
       assert_eq(cursor, id)
+      assert_eq(index.nodes[cursor].previous, id - 1)
       cursor = index.nodes[cursor].next
     }
     assert_eq(cursor, -1)

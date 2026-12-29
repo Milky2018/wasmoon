@@ -109,6 +109,7 @@ fn[F : FunctionView, S : AllocationSink] place_split_transfers(
   }
   let effects : Array[ResidencyEffect] = []
   let effect_offsets = FixedArray::make(function.block_count() + 1, 0)
+  let reload_blocks : Array[Int32] = []
   let mut next_edit = 0
   let blocks_of_edits = Array::make(plan.edits.length(), -1)
   let entry_reloads : Array[(Int32, Int32)] = []
@@ -146,6 +147,9 @@ fn[F : FunctionView, S : AllocationSink] place_split_transfers(
         if position is Before(_) &&
           edit.from.is_spill() &&
           plan.sink.value_location(value) == Some(edit.from) {
+          if reload_blocks.last() != Some(block) {
+            reload_blocks.push(block)
+          }
           effects.push(
             Reload(
               register~,
@@ -209,7 +213,6 @@ fn[F : FunctionView, S : AllocationSink] place_split_transfers(
     }
     for index in 0..<function.block_instruction_count(block) {
       let inst = function.block_instruction_at(block, index)
-      let reads_homes = function.instruction_reads_value_homes(inst)
       // Assignment appends all edits for an instruction together. Borrowed
       // register restores can precede operand reloads in this list.
       let first = next_edit
@@ -225,7 +228,9 @@ fn[F : FunctionView, S : AllocationSink] place_split_transfers(
           block,
           first,
           Before(inst),
-          index == 0 && !reads_homes && block != 0,
+          index == 0 &&
+          block != 0 &&
+          !function.instruction_reads_value_homes(inst),
         )
       }
       let operands = function.instruction_operands(inst)
@@ -235,10 +240,10 @@ fn[F : FunctionView, S : AllocationSink] place_split_transfers(
             !(operand.role is Def) &&
             stores[operand.vreg.id] is Some(store) &&
             (
-              reads_homes ||
               operand.constraint is PreservedHome ||
               plan.sink.operand_location(inst, operand_index) ==
-              plan.sink.value_location(operand.vreg.id)
+              plan.sink.value_location(operand.vreg.id) ||
+              function.instruction_reads_value_homes(inst)
             ) {
             // ABI materialization and stack maps can read the canonical home.
             store.read_in(block)
@@ -327,19 +332,16 @@ fn[F : FunctionView, S : AllocationSink] place_split_transfers(
   }
   // Forward remaining intra-block reloads from any other register holding the
   // same value before the parallel edit batch when doing so cannot form a cycle.
-  let before_resident = Array::make(tracked_ids.length(), -1)
-  for block in 0..<function.block_count() {
+  let before_resident = FixedArray::make(tracked_ids.length(), -1)
+  let resident = FixedArray::make(tracked_ids.length(), -1)
+  for block in reload_blocks {
     guard incoming[block] is Some(entry_state) else { continue }
-    let resident = entry_state.copy()
-    for slot, occupant in resident {
-      before_resident[slot] = occupant
-    }
+    entry_state.blit_to(resident, len=resident.length())
+    // Every Reload belongs to an edit batch starting with SnapshotBefore.
     for effect in effects[effect_offsets[block]:effect_offsets[block + 1]] {
       match effect {
         SnapshotBefore =>
-          for slot, occupant in resident {
-            before_resident[slot] = occupant
-          }
+          resident.blit_to(before_resident, len=resident.length())
         ForgetValue(value) =>
           for reg, occupant in resident {
             if occupant == value {
@@ -498,7 +500,13 @@ fn redundant_reloads_at_block_entries(
         continue
       }
       pending[block] = false
-      let resident = incoming[block].unwrap().copy()
+      let resident = if exits[block].is_empty() {
+        incoming[block].unwrap().copy()
+      } else {
+        let previous = exits[block]
+        incoming[block].unwrap().blit_to(previous, len=register_count)
+        previous
+      }
       for effect in effects[effect_offsets[block]:effect_offsets[block + 1]] {
         match effect {
           SnapshotBefore => ()

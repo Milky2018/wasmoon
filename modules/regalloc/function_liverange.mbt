@@ -12,54 +12,36 @@ fn operand_program_point(
 }
 
 ///|
-fn record_phase_liveness(
-  operands : ArrayView[Operand],
-  timing : OperandTiming,
-  definitions : SparseVRegSet,
-  uses : SparseVRegSet,
+fn close_fragment(
+  ranges : LiveRangeSet,
+  vreg : VirtualReg,
+  point : ProgramPoint,
+  open_ends : FixedArray[Int32],
 ) -> Unit {
-  for operand in operands {
-    let { timing: phase, role, vreg, .. } = operand
-    if phase == timing && !(role is Def) && !definitions.contains(vreg.id) {
-      uses.set(vreg.id, true)
-    }
-  }
-  for operand in operands {
-    let { timing: phase, role, vreg, .. } = operand
-    if phase == timing && !(role is Use) {
-      definitions.set(vreg.id, true)
-    }
-  }
+  let end = open_ends[vreg.id]
+  add_live_range_fragment(
+    ranges,
+    vreg,
+    point,
+    ProgramPoint(point.block, if end < 0 { point.inst } else { end }),
+  )
+  open_ends[vreg.id] = -1
 }
 
 ///|
-fn record_phase_fragments(
-  ranges : LiveRangeSet,
+fn open_read_fragments(
   operands : ArrayView[Operand],
   timing : OperandTiming,
-  point : ProgramPoint,
-  open_ends : FixedArray[Int32?],
+  inst : Int32,
+  open_ends : FixedArray[Int32],
   open_values : Array[Int32],
 ) -> Unit {
   for operand in operands {
     let { timing: phase, role, vreg, .. } = operand
-    if phase == timing && (role is Def || role is UseDef) {
-      let end = open_ends[vreg.id]
-      add_live_range_fragment(
-        ranges,
-        vreg,
-        point,
-        ProgramPoint(point.block, end.unwrap_or(point.inst)),
-      )
-      open_ends[vreg.id] = None
-    }
-  }
-  for operand in operands {
-    let { timing: phase, role, vreg, .. } = operand
     if phase == timing && (role is Use || role is UseDef) {
-      if open_ends[vreg.id] is None {
+      if open_ends[vreg.id] < 0 {
         open_values.push(vreg.id)
-        open_ends[vreg.id] = Some(point.inst)
+        open_ends[vreg.id] = inst
       }
     }
   }
@@ -105,10 +87,14 @@ fn[F : FunctionView] collect_function_liveness(
     for instruction_index in 0..<instruction_count {
       let instruction = function.block_instruction_at(block, instruction_index)
       let operands = function.instruction_operands(instruction)
-      let mut has_late = false
+      let mut late_read = false
       for operand in operands {
-        if operand.timing is Late {
-          has_late = true
+        if !(operand.role is Def) {
+          if operand.timing is Late {
+            late_read = true
+          } else if !definitions.contains(operand.vreg.id) {
+            uses.set(operand.vreg.id, true)
+          }
         }
         let point = operand_program_point(
           block,
@@ -118,14 +104,28 @@ fn[F : FunctionView] collect_function_liveness(
         find_or_create_live_range(ranges, operand.vreg).add_use({
           point,
           kind: use_kind_of_role(operand.role),
-          constraint: UseConstraint::from_operand(operand.constraint),
+          constraint: operand.constraint,
           preference: UsePreference::from_option(operand.preference),
         })
       }
-      // Reads precede writes at each phase, including the read of a UseDef.
-      record_phase_liveness(operands, Early, definitions, uses)
-      if has_late {
-        record_phase_liveness(operands, Late, definitions, uses)
+      // Only Late reads need to see Early definitions from this instruction.
+      if late_read {
+        for operand in operands {
+          if operand.timing is Early && !(operand.role is Use) {
+            definitions.set(operand.vreg.id, true)
+          }
+        }
+        for operand in operands {
+          if operand_reads_late(operand) &&
+            !definitions.contains(operand.vreg.id) {
+            uses.set(operand.vreg.id, true)
+          }
+        }
+      }
+      for operand in operands {
+        if !(operand.role is Use) && (!late_read || operand.timing is Late) {
+          definitions.set(operand.vreg.id, true)
+        }
       }
     }
     let successor_count = function.block_successor_count(block)
@@ -162,7 +162,7 @@ fn[F : FunctionView] collect_function_liveness(
       ranges.blocks_by_order.push(block)
     }
   }
-  propagate_live_sets(block_count, cfg, block_defs, live_in)
+  propagate_live_sets(ranges.blocks_by_order, cfg, block_defs, live_in)
 }
 
 ///|
@@ -171,12 +171,8 @@ fn[F : FunctionView] build_function_range_fragments(
   function : F,
   live_out : Array[SparseVRegSet],
 ) -> Unit {
-  // Open ends are closed before leaving the block. Only the instruction
-  // position varies between entries.
-  let open_ends : FixedArray[Int32?] = FixedArray::make(
-    function.value_count(),
-    None,
-  )
+  // Reads and block exits have nonnegative positions. -1 means closed.
+  let open_ends = FixedArray::make(function.value_count(), -1)
   let open_values : Array[Int32] = []
   // Visit blocks in the same reverse order as instructions within each block.
   for order = ranges.blocks_by_order.length() - 1; order >= 0; order = order - 1 {
@@ -187,7 +183,7 @@ fn[F : FunctionView] build_function_range_fragments(
     ranges.block_ends[block] = block_end.inst
     live_out[block].write_sorted_values(open_values)
     for value in open_values {
-      open_ends[value] = Some(block_end.inst)
+      open_ends[value] = block_end.inst
     }
     // Parallel edge copies read arguments after every instruction in the block,
     // including its terminator. Empty forwarding blocks have edge uses too.
@@ -196,9 +192,9 @@ fn[F : FunctionView] build_function_range_fragments(
         let argument = function.edge_argument_at(
           block, successor, argument_index,
         )
-        if open_ends[argument.id] is None {
+        if open_ends[argument.id] < 0 {
           open_values.push(argument.id)
-          open_ends[argument.id] = Some(block_end.inst)
+          open_ends[argument.id] = block_end.inst
         }
       }
     }
@@ -207,22 +203,31 @@ fn[F : FunctionView] build_function_range_fragments(
       instruction_index = instruction_index - 1
       let instruction = function.block_instruction_at(block, instruction_index)
       let operands = function.instruction_operands(instruction)
-      let mut has_late = false
+      // Walk phases backwards. Ordinary Early reads and Late definitions
+      // need just two passes, regardless of their order in the operand list.
+      let early = instruction_index * 2
+      let late = early + 1
+      let mut late_read = false
+      let mut early_def = false
       for operand in operands {
         if operand.timing is Late {
-          has_late = true
-          break
+          if !(operand.role is Use) {
+            close_fragment(
+              ranges,
+              operand.vreg,
+              ProgramPoint(block, late),
+              open_ends,
+            )
+          }
+          if !(operand.role is Def) {
+            late_read = true
+          }
+        } else if !(operand.role is Use) {
+          early_def = true
         }
       }
-      if has_late {
-        record_phase_fragments(
-          ranges,
-          operands,
-          Late,
-          ProgramPoint(block, instruction_index * 2 + 1),
-          open_ends,
-          open_values,
-        )
+      if late_read {
+        open_read_fragments(operands, Late, late, open_ends, open_values)
       }
       // Between Late and Early, open values cross the call. A nonlocal
       // return can resume here after a path that appears disjoint in the CFG.
@@ -236,53 +241,43 @@ fn[F : FunctionView] build_function_range_fragments(
           }
         }
         for value in open_values {
-          if open_ends[value] is Some(_) {
+          if open_ends[value] >= 0 {
             private_spills[value] = true
           }
         }
       }
-      record_phase_fragments(
-        ranges,
-        operands,
-        Early,
-        ProgramPoint(block, instruction_index * 2),
-        open_ends,
-        open_values,
-      )
+      if early_def {
+        for operand in operands {
+          if operand.timing is Early && !(operand.role is Use) {
+            close_fragment(
+              ranges,
+              operand.vreg,
+              ProgramPoint(block, early),
+              open_ends,
+            )
+          }
+        }
+      }
+      open_read_fragments(operands, Early, early, open_ends, open_values)
     }
     for parameter_index in 0..<function.block_parameter_count(block) {
       let parameter = function.block_parameter_at(block, parameter_index)
-      let end = open_ends[parameter.id]
-      add_live_range_fragment(
-        ranges,
-        parameter,
-        block_start,
-        ProgramPoint(block, end.unwrap_or(block_start.inst)),
-      )
-      open_ends[parameter.id] = None
+      close_fragment(ranges, parameter, block_start, open_ends)
     }
     if block == 0 {
       for parameter_index in 0..<function.entry_value_count() {
         let parameter = function.entry_value_at(parameter_index)
-        let end = open_ends[parameter.id]
-        add_live_range_fragment(
-          ranges,
-          parameter,
-          block_start,
-          ProgramPoint(block, end.unwrap_or(block_start.inst)),
-        )
-        open_ends[parameter.id] = None
+        close_fragment(ranges, parameter, block_start, open_ends)
       }
     }
     for value_id in open_values {
-      if open_ends[value_id] is Some(end) {
-        add_live_range_fragment(
+      if open_ends[value_id] >= 0 {
+        close_fragment(
           ranges,
           { id: value_id, class: function.value_class(value_id), },
           block_start,
-          ProgramPoint(block, end),
+          open_ends,
         )
-        open_ends[value_id] = None
       }
     }
   }

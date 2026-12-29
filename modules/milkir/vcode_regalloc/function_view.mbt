@@ -6,7 +6,7 @@ priv struct VCodeFunctionView[Inst] {
   instructions : FixedArray[Int32]
   reads_value_homes : (Inst) -> Bool
   returns_twice : (Inst) -> Bool
-  reusable_inputs : (Inst) -> Int32
+  reusable_inputs : ((Inst) -> Int32)?
 }
 
 ///|
@@ -14,7 +14,7 @@ fn[Inst] VCodeFunctionView::VCodeFunctionView(
   function : @vcode.Function[Inst],
   reads_value_homes~ : (Inst) -> Bool = _ => true,
   returns_twice~ : (Inst) -> Bool = _ => false,
-  reusable_inputs~ : (Inst) -> Int32 = _ => 0,
+  reusable_inputs? : (Inst) -> Int32,
 ) -> VCodeFunctionView[Inst] {
   // Each allocation pass walks the same validated instruction order.
   let starts = FixedArray::make(function.block_count() + 1, 0)
@@ -235,6 +235,7 @@ impl[Inst] @regalloc.FunctionView for VCodeFunctionView[Inst] with fn instructio
   self,
   instruction,
 ) -> Int32 {
+  guard self.reusable_inputs is Some(reusable_inputs) else { return 0 }
   let handle = self.function.instruction_at(instruction).unwrap()
-  (self.reusable_inputs)(self.function.instruction(handle).unwrap())
+  reusable_inputs(self.function.instruction(handle).unwrap())
 }

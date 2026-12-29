@@ -83,26 +83,6 @@ priv enum UseKind {
 }
 
 ///|
-// Keep use arrays pointer-free, including their constraint and preference data.
-#valtype
-priv enum UseConstraint {
-  AnyReg
-  AnyLocation
-  PreservedHome
-  FixedReg(PhysicalReg)
-}
-
-///|
-fn UseConstraint::from_operand(constraint : OperandConstraint) -> UseConstraint {
-  match constraint {
-    AnyReg => AnyReg
-    AnyLocation => AnyLocation
-    PreservedHome => PreservedHome
-    FixedReg(reg) => FixedReg(reg)
-  }
-}
-
-///|
 #valtype
 priv enum UsePreference {
   NoPreference
@@ -122,7 +102,7 @@ fn UsePreference::from_option(preference : PhysicalReg?) -> UsePreference {
 priv struct UsePosition {
   point : ProgramPoint
   kind : UseKind
-  constraint : UseConstraint
+  constraint : OperandConstraint
   preference : UsePreference
 }
 
@@ -132,12 +112,7 @@ fn UsePosition::UsePosition(
   kind : UseKind,
   constraint : OperandConstraint,
 ) -> UsePosition {
-  {
-    point,
-    kind,
-    constraint: UseConstraint::from_operand(constraint),
-    preference: NoPreference,
-  }
+  { point, kind, constraint, preference: NoPreference, }
 }
 
 ///|

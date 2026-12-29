@@ -6,7 +6,7 @@ priv struct LivenessWorklist {
 
 ///|
 fn LivenessWorklist::LivenessWorklist(size : Int32) -> LivenessWorklist {
-  { queue: [], in_worklist: Array::make(size, false), }
+  { queue: Array(capacity=size), in_worklist: Array::make(size, false), }
 }
 
 ///|
@@ -32,7 +32,7 @@ fn LivenessWorklist::pop(self : LivenessWorklist) -> Int32? {
 
 ///|
 fn propagate_live_sets(
-  num_blocks : Int32,
+  blocks_by_order : Array[Int32],
   cfg : DenseCfgEdges,
   block_defs : Array[SparseVRegSet],
   live_in : Array[SparseVRegSet],
@@ -41,19 +41,24 @@ fn propagate_live_sets(
     Some(Dense(words)) => Some(words.length())
     _ => None
   }
-  let live_out = new_liveness_sets(num_blocks, width)
-  let worklist = LivenessWorklist(num_blocks)
-  for i in 0..<num_blocks {
-    worklist.push(i)
+  let live_out = new_liveness_sets(blocks_by_order.length(), width)
+  // The worklist pops in postorder, so forward edges see their successor's
+  // final live-in set on the first pass through an acyclic region.
+  let worklist = LivenessWorklist(blocks_by_order.length())
+  for block in blocks_by_order {
+    if !cfg.succs[block].is_empty() {
+      worklist.push(block)
+    }
   }
   while worklist.pop() is Some(block_idx) {
+    let mut changed = false
     for succ in cfg.succs[block_idx] {
-      if succ < 0 || succ >= live_in.length() {
-        continue
+      if live_out[block_idx].union_with(live_in[succ]) {
+        changed = true
       }
-      live_out[block_idx].union_with(live_in[succ]) |> ignore
     }
-    if live_in[block_idx].union_without(
+    if changed &&
+      live_in[block_idx].union_without(
         live_out[block_idx],
         block_defs[block_idx],
       ) {

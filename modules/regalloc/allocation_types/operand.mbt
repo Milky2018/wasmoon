@@ -38,6 +38,7 @@ pub extend OperandRole with Eq::{not_equal, equal}
 /// Operand ties are represented separately by a shared nonnegative tie label,
 /// so this type contains only location constraints.
 #derive(Eq, Debug)
+#valtype
 pub(all) enum AllocationConstraint {
   AnyReg
   AnyLocation
@@ -71,6 +72,7 @@ pub extend VirtualReg with Eq::{not_equal, equal}
 ///|
 /// The canonical allocation facts for one instruction operand.
 #derive(Eq, Debug)
+#valtype
 pub(all) struct AllocationOperand {
   vreg : VirtualReg
   role : OperandRole
