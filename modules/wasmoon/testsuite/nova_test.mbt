@@ -1047,10 +1047,12 @@ test "Nova restores pinned callee-saved registers across asymmetric tail calls a
     #|    local.get $e i64.add
     #|    local.get $f i64.add
     #|    local.get $h i64.add))
-  inspect(
-    @testsuite.compare_jit_interp(wat, "run", [I32(250)], mode=Nova),
-    content="matched",
-  )
+  for mode in [@testsuite.Nova, Jit] {
+    inspect(
+      @testsuite.compare_jit_interp(wat, "run", [I32(250)], mode~),
+      content="matched",
+    )
+  }
 }
 
 ///|
@@ -1096,10 +1098,12 @@ test "Nova invalidates AArch64 cached_memory across atomic cmpxchg before unguar
     #|    (i32.atomic.rmw.cmpxchg 0 (i32.const 0) (i32.const 0x12345678) (i32.const 42))
     #|    ;; Proven-in-bounds constant load on memory 1 (`check=false`) must NOT reuse stale X16!
     #|    (i32.load 1 (i32.const 16))))
-  inspect(
-    @testsuite.compare_jit_interp(wat, "run", [I32(16)], mode=Nova),
-    content="matched",
-  )
+  for mode in [@testsuite.Nova, Jit] {
+    inspect(
+      @testsuite.compare_jit_interp(wat, "run", [I32(16)], mode~),
+      content="matched",
+    )
+  }
 }
 
 ///|
@@ -1158,32 +1162,29 @@ test "Nova reconciles outer block and if local snapshots on branches and catches
     #|        i64.const 456 local.set $x
     #|        f64.const 9.5 local.set $f))
     #|    local.get $x local.get $f))
-  for m in [0, 1, 2, 3] {
-    inspect(
-      @testsuite.compare_jit_interp(
-        wat,
-        "early_outer_snap",
-        [I32(m)],
-        mode=Nova,
-      ),
-      content="matched",
-    )
-    inspect(
-      @testsuite.compare_jit_interp(wat, "try_first_snap", [I32(m)], mode=Nova),
-      content="matched",
-    )
-  }
-  for cond in [0, 1] {
-    for brk in [0, 1] {
+  for mode in [@testsuite.Nova, Jit] {
+    for m in [0, 1, 2, 3] {
       inspect(
-        @testsuite.compare_jit_interp(
-          wat,
-          "if_no_else_try_br",
-          [I32(cond), I32(brk)],
-          mode=Nova,
-        ),
+        @testsuite.compare_jit_interp(wat, "early_outer_snap", [I32(m)], mode~),
         content="matched",
       )
+      inspect(
+        @testsuite.compare_jit_interp(wat, "try_first_snap", [I32(m)], mode~),
+        content="matched",
+      )
+    }
+    for cond in [0, 1] {
+      for brk in [0, 1] {
+        inspect(
+          @testsuite.compare_jit_interp(
+            wat,
+            "if_no_else_try_br",
+            [I32(cond), I32(brk)],
+            mode~,
+          ),
+          content="matched",
+        )
+      }
     }
   }
 }
@@ -1210,10 +1211,12 @@ test "Nova preserves x64 rcx register parameter across rep stosq when preceded b
     #|    v128.const i64x2 11 22
     #|    i64.const 101 i64.const 202 i64.const 303 i64.const 404
     #|    call $callee))
-  inspect(
-    @testsuite.compare_jit_interp(wat, "run", [], mode=Nova),
-    content="matched",
-  )
+  for mode in [@testsuite.Nova, Jit] {
+    inspect(
+      @testsuite.compare_jit_interp(wat, "run", [], mode~),
+      content="matched",
+    )
+  }
 }
 
 ///|
@@ -1248,10 +1251,12 @@ test "Nova executes direct FPR float neg, abs, copysign, select, globals, unguar
     #|    v128.const f32x4 1.0 -2.0 3.0 -4.0 f32x4.extract_lane 3 f32.add
     #|    local.get $d i64.trunc_sat_f64_s
     #|    local.get $s i32.trunc_f32_s))
-  for c in [-1, 0, 1] {
-    inspect(
-      @testsuite.compare_jit_interp(wat, "run", [I32(c)], mode=Nova),
-      content="matched",
-    )
+  for mode in [@testsuite.Nova, Jit] {
+    for c in [-1, 0, 1] {
+      inspect(
+        @testsuite.compare_jit_interp(wat, "run", [I32(c)], mode~),
+        content="matched",
+      )
+    }
   }
 }

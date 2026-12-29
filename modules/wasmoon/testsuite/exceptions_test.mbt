@@ -3,6 +3,47 @@
 /// Covers: throw, try_table, catch handlers, throw_ref, locals preservation
 
 ///|
+test "exception unwind preserves a spilled memory address across a throwing call" {
+  // #775: the try body returns on its normal path, but the catch still needs
+  // the address computed before try_table. Keep locals live to force spills.
+  let wat =
+    #|(module
+    #|  (memory 1)
+    #|  (global $g (mut i64) (i64.const 100))
+    #|  (tag $boom (param i64))
+    #|  (func $callee (param i32) (result i64)
+    #|    i64.const 1)
+    #|  (func $thrower (param i64) (result i64)
+    #|    i32.const 8 local.get 0 i64.store
+    #|    i32.const 8 i64.load global.get $g i64.add
+    #|    throw $boom)
+    #|  (func (export "run") (param $steps i32) (result i64)
+    #|    (local $a i64) (local $b i64) (local $c i64) (local $d i64)
+    #|    (local $e i64) (local $f i64) (local $h i64)
+    #|    i32.const 16 i64.const 777 i64.store
+    #|    i64.const 10 local.set $e
+    #|    i64.const 20 local.set $f
+    #|    i64.const 30 local.set $h
+    #|    local.get $steps call $callee local.set $a
+    #|    (block $caught (result i64)
+    #|      (try_table (catch $boom $caught)
+    #|        i64.const 55 call $thrower return)
+    #|      i64.const 0)
+    #|    local.set $b
+    #|    i32.const 16 i64.load
+    #|    global.get $g i64.add
+    #|    local.get $a i64.add
+    #|    local.get $b i64.add
+    #|    local.get $e i64.add
+    #|    local.get $f i64.add
+    #|    local.get $h i64.add))
+  inspect(
+    @testsuite.compare_jit_interp(wat, "run", [I32(250)], mode=Jit),
+    content="matched",
+  )
+}
+
+///|
 /// Basic test: throw and catch with no values
 test "exception_throw_catch_simple" {
   let source =
