@@ -14,7 +14,6 @@
     drop
   )
 
-  ;; Same as benchmark.wat print_num
   (func $print_num (param $n i32)
     (if (i32.eq (local.get $n) (i32.const 10))
       (then

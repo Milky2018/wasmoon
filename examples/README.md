@@ -25,13 +25,6 @@ scratch=$(mktemp -d)
 ./wasmoon run examples/wasi_file_io.wat --dir "$scratch"
 ```
 
-### Benchmark
-
-```bash
-# CPU-intensive benchmark (~10 seconds)
-./wasmoon run examples/benchmark.wat
-```
-
 ### Component Model Examples
 
 See the [component WAST examples](component-model/README.md).
@@ -50,7 +43,6 @@ https://github.com/jedisct1/webassembly-benchmarks under the ISC License. See
 |------|-------------|
 | `add.wat` | Simple addition function, no WASI |
 | `hello_wasi.wat` | Print "Hello, WASI!" using WASI fd_write |
-| `benchmark.wat` | CPU-intensive Fibonacci benchmark (~10 seconds) |
 | `wasi_file_io.wat` | Full file I/O test: create, write, read, close |
 
 ## Generated Files
