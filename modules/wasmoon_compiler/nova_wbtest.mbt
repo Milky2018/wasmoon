@@ -536,9 +536,30 @@ test "Nova keeps both loop locals in registers on the backedge" {
   for target in [NativeTarget::AArch64, X64] {
     let body = NovaCompiler::prepare(input, target).compile_function(0)
     let edge = body.sources.iter().find_first(s => s.source.line == 12).unwrap()
-    // The decrement sets the flags. Only the conditional jump remains,
-    // including the reserved word for a possible long branch on AArch64.
-    assert_eq(edge.length, if target is AArch64 { 8 } else { 6 })
+    // The decrement sets the flags. Only the conditional jump remains.
+    assert_eq(edge.length, if target is AArch64 { 4 } else { 6 })
+  }
+}
+
+///|
+test "Nova restores loop registers directly after a scalar call" {
+  for ty in ["i32", "f64"] {
+    let source =
+      $|(module (func $id (param \{ty}) (result \{ty}) local.get 0)
+      $| (func (param i32 \{ty}) (result \{ty})
+      #|   loop
+      #|     local.get 1 call $id local.set 1
+      #|     local.get 0 i32.const 1 i32.sub local.tee 0 br_if 0
+      #|   end local.get 1))
+    let input = @validator.ValidatedModule::new(@core_wat.parse(source))
+    for target in [NativeTarget::AArch64, X64] {
+      let body = NovaCompiler::prepare(input, target).compile_function(1)
+      let edge = body.sources
+        .iter()
+        .find_first(s => s.source.line == 9)
+        .unwrap()
+      assert_eq(edge.length, if target is AArch64 { 4 } else { 6 })
+    }
   }
 }
 
@@ -1092,4 +1113,81 @@ test "Nova keeps saturating float truncations and float select in FPRs on AArch6
   let sel = body.sources.iter().find_first(s => s.source.line == 6).unwrap()
   let trunc = body.sources.iter().find_first(s => s.source.line == 7).unwrap()
   debug_inspect((sel.length, trunc.length), content="(4, 4)")
+}
+
+///|
+test "Nova emits fixed-stride branch tables on both targets" {
+  let source =
+    #|(module (func (param i32)
+    #|  block block local.get 0 br_table 0 1 0 1 0 1 0 1 0 1 0 1 1 end end))
+  let input = @validator.ValidatedModule::new(@core_wat.parse(source))
+  for target in [NativeTarget::AArch64, X64] {
+    let body = NovaCompiler::prepare(input, target).compile_function(0)
+    let site = body.sources.iter().find_first(s => s.source.line == 4).unwrap()
+    let stride = if target is AArch64 { 4 } else { 5 }
+    let table = site.offset + site.length - 12 * stride
+    assert_true(table - site.offset < 48)
+    if target is X64 {
+      // RIP-relative LEA must land on the first JMP after ADD and JMP RAX.
+      assert_eq(body.code[table - 12:table - 5].to_owned(), [
+        0x48, 0x8d, 0x0d, 5, 0, 0, 0,
+      ])
+    }
+    for i in 0..<12 {
+      let entry = table + i * stride
+      if target is AArch64 {
+        assert_eq(body.code[entry + 3], 0x14)
+      } else {
+        assert_eq(body.code[entry], 0xe9)
+      }
+    }
+  }
+}
+
+///|
+test "Nova discards an unread scalar call result without moving it out of the ABI register" {
+  let wat =
+    #|(module
+    #|  (func $id (result i32) i32.const 12)
+    #|  (func (local i32) call $id local.set 0)
+    #|  (func (result i32) (local i32) call $id local.set 0 local.get 0))
+  let input = @validator.ValidatedModule::new(@core_wat.parse(wat))
+  for target in [NativeTarget::AArch64, X64] {
+    let compiler = NovaCompiler::prepare(input, target)
+    let dead = compiler.compile_function(1)
+    let live = compiler.compile_function(2)
+    assert_true(dead.sources[0].length < live.sources[0].length)
+    assert_eq(dead.relocations.length(), 1)
+  }
+}
+
+///|
+test "Nova keeps the AArch64 loop counter in a callee-saved register across a call" {
+  let wat =
+    #|(module (func $f)
+    #| (func (param i32)
+    #|   loop call $f local.get 0 i32.const 1 i32.sub local.tee 0 br_if 0 end))
+  let input = @validator.ValidatedModule::new(@core_wat.parse(wat))
+  let compiler = NovaCompiler::prepare(input, AArch64)
+  let (obj, _) = compiler.context.compile_function(1)
+  let body = compiler.compile_function(1)
+  // No reload for local.get, and no store before the VMContext move and BL.
+  assert_false(body.sources.iter().any(s => s.source.line == 3))
+  let call = body.sources.iter().find_first(s => s.source.line == 2).unwrap()
+  assert_eq(call.length, 8)
+  let mutable = compiler.compile_function(1, mutable_callee=Some(_ => true))
+  let site = mutable.sources.iter().find_first(s => s.source.line == 2).unwrap()
+  // MOV, LDR x16, [x25], BLR. Only the table base is loop-invariant.
+  assert_eq(site.length, 12)
+  assert_eq(mutable.code[site.offset + 4:site.offset + 8].to_owned(), [
+    0x30, 0x03, 0x40, 0xf9,
+  ])
+  for r in [22, 23, 24] {
+    assert_true(
+      obj
+      .unwind()
+      .iter()
+      .any(d => d.operation is SaveRegister(_, id, cfa_offset=_) && id == r),
+    )
+  }
 }

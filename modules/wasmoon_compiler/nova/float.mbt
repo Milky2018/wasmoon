@@ -153,7 +153,7 @@ fn CacheState::float_result(
       }
     }
   }
-  let pid = self.alloc_fpr(pinned_mask~)
+  let pid = self.alloc_pool(FprBank, pinned_mask~, target_slot~)
   self.fpr.inc(pid)
   self.set_fpr_wide(pid, wide)
   let r = self.fpr.regs[pid]
@@ -217,13 +217,41 @@ fn Compiler::float_op(
     Eq | Ne | Lt | Le | Gt | Ge => true
     _ => false
   }
-  let reverse = !out.arm && (op is Gt || op is Ge)
-  let rhs = if op is Root {
-    0
-  } else {
-    self.cache.float_input(if reverse { 0 } else { 1 }, wide)
+  if !out.arm && op is (Lt | Le | Gt | Ge) {
+    // JA and JAE both reject unordered operands. Reverse < and <= so
+    // that UCOMIS always feeds one of those conditions.
+    let right = self.cache.read_fpr(self.cache.pop(), 1, wide)
+    let left = self.cache.read_fpr(self.cache.pop(), 0, wide)
+    let reverse = op is (Lt | Le)
+    out.x.x86_emit_xmm(
+      if wide {
+        Ucomisd
+      } else {
+        Ucomiss
+      },
+      if reverse {
+        right
+      } else {
+        left
+      },
+      if reverse {
+        left
+      } else {
+        right
+      },
+    )
+    self.condition_result(
+      if op is (Lt | Gt) {
+        RawHi
+      } else {
+        RawHs
+      },
+      target_slot~,
+    )
+    return
   }
-  let lhs = self.cache.float_input(if reverse { 1 } else { 0 }, wide)
+  let rhs = if op is Root { 0 } else { self.cache.float_input(1, wide) }
+  let lhs = self.cache.float_input(0, wide)
   if out.arm {
     let word = match op {
       Plus => 0x1e212800U
@@ -260,7 +288,7 @@ fn Compiler::float_op(
       return
     }
     if compare {
-      out.set(
+      self.condition_result(
         match op {
           Eq => RawEq
           Ne => RawNe
@@ -270,7 +298,9 @@ fn Compiler::float_op(
           Ge => RawGe
           _ => abort("invalid floating comparison")
         },
+        target_slot~,
       )
+      return
     }
   } else if op is Min || op is Max {
     // SSE min/max select the second input for unordered or equal values.
@@ -319,14 +349,7 @@ fn Compiler::float_op(
     )
     out.x.emit_byte(if op is Root { 0xc0 } else { 0xc1 })
     if compare {
-      out.x.emit_byte(
-        match op {
-          Eq => 0
-          Ne => 4
-          Lt | Gt => 1
-          _ => 2
-        },
-      )
+      out.x.emit_byte(if op is Eq { 0 } else { 4 })
       out.x.x86_emit_movd_r32_xmm(0, 0)
       out.x.x86_emit_gpr_imm(And, R32, 0, 1)
     }

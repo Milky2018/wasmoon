@@ -367,6 +367,7 @@ fn Compiler::compare(
 fn Compiler::condition_result(
   self : Compiler,
   cond : @x64.RawCondition,
+  target_slot~ : SlotHint = no_slot_hint,
 ) -> Unit {
   let f = self.frames[self.frames.length() - 1]
   if f.cursor < f.body.length() &&
@@ -374,7 +375,7 @@ fn Compiler::condition_result(
     self.condition = Some(cond)
   } else {
     self.cache.out.set(cond)
-    self.cache.result()
+    self.cache.result(target_slot~)
   }
 }
 

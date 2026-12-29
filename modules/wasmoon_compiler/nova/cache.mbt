@@ -169,6 +169,12 @@ let arm64_gpr_pool : ReadOnlyArray[Int32] = [
 ]
 
 ///|
+// Prefer callee-saved registers for the first locals of a calling loop.
+let arm64_loop_gpr_pool : ReadOnlyArray[Int32] = [
+  22, 23, 24, 6, 7, 8, 9, 10, 12, 13, 14, 15,
+]
+
+///|
 let x64_gpr_pool_base : ReadOnlyArray[Int32] = [6, 8, 9, 10, 7]
 
 ///|
@@ -194,6 +200,11 @@ fn build_reg_to_pid(pool : ReadOnlyArray[Int32]) -> ReadOnlyArray[Int32] {
 ///|
 let arm64_gpr_to_pid_map : ReadOnlyArray[Int32] = build_reg_to_pid(
   arm64_gpr_pool,
+)
+
+///|
+let arm64_loop_gpr_to_pid_map : ReadOnlyArray[Int32] = build_reg_to_pid(
+  arm64_loop_gpr_pool,
 )
 
 ///|
@@ -366,8 +377,9 @@ fn RegPool::flush_all(
   bank : RegBank,
   out : Asm,
   slot_reg : FixedArray[Int32],
+  keep~ : Int32 = 0,
 ) -> Unit {
-  let mut m = self.local_mask
+  let mut m = self.local_mask & keep.lnot()
   while m != 0 {
     let pid = m.ctz()
     m = m & (m - 1)
@@ -393,6 +405,7 @@ priv struct CacheState {
   out : Asm
   base : Int32
   locals : Array[Location]
+  has_root_local : Bool
   stack : Array[Location]
   // Prefix sum of operand widths, in words. The last item is the next home.
   homes : Array[Int32]
@@ -400,6 +413,7 @@ priv struct CacheState {
   slot_kind : FixedArray[SlotKind]
   slot_reg : FixedArray[Int32]
   gpr : RegPool
+  saved_gpr_mask : Int32
   fpr : RegPool
   mut fpr_wide_mask : Int32
   reconcile_scratch : FixedArray[Int32]
@@ -464,7 +478,7 @@ fn CacheState::new(
   params : Array[@native.ValueType],
   locals : ReadOnlyArray[@types.ValueType],
   result_area : Bool,
-  extra_x64_gprs~ : Bool = false,
+  saved_gprs~ : Bool = false,
   scratch? : CompileScratch,
 ) -> CacheState {
   let mut total_slots = 1 + (if result_area { 1 } else { 0 })
@@ -474,9 +488,11 @@ fn CacheState::new(
   for ty in locals {
     total_slots += if ty is V128 { 2 } else { 1 }
   }
-  let (gpr_regs, gpr_to_pid) = if out.arm {
+  let (gpr_regs, gpr_to_pid) = if out.arm && saved_gprs {
+    (arm64_loop_gpr_pool, arm64_loop_gpr_to_pid_map)
+  } else if out.arm {
     (arm64_gpr_pool, arm64_gpr_to_pid_map)
-  } else if extra_x64_gprs {
+  } else if saved_gprs {
     (x64_gpr_pool_extended, x64_gpr_ext_to_pid_map)
   } else {
     (x64_gpr_pool_base, x64_gpr_base_to_pid_map)
@@ -527,10 +543,14 @@ fn CacheState::new(
       )
   }
   slots.push(Slot(0))
+  let mut has_root_local = false
   let mut next = 1
   for ty in params {
     slots.push(location(ty, next))
     let k = native_slot_kind(ty)
+    if k == RefSlot {
+      has_root_local = true
+    }
     slot_kind[next] = k
     if ty is V128 {
       slot_kind[next + 1] = k
@@ -542,6 +562,9 @@ fn CacheState::new(
   for ty in locals {
     slots.push(location(value_kind(ty), next))
     let k = wasm_slot_kind(ty)
+    if k == RefSlot {
+      has_root_local = true
+    }
     slot_kind[next] = k
     if ty is V128 {
       slot_kind[next + 1] = k
@@ -555,16 +578,22 @@ fn CacheState::new(
     next += 1
   }
   homes.push(next)
+  let mut saved_gpr_mask = 0
+  for reg in out.saved_regs {
+    saved_gpr_mask = saved_gpr_mask | gpr.pin_bit(reg)
+  }
   {
     out,
     base: next,
     locals: slots,
+    has_root_local,
     stack,
     homes,
     peak: next,
     slot_kind,
     slot_reg,
     gpr,
+    saved_gpr_mask,
     fpr,
     fpr_wide_mask: 0xfff,
     reconcile_scratch,
@@ -751,8 +780,21 @@ fn CacheState::alloc_pool(
   self : CacheState,
   bank : RegBank,
   pinned_mask~ : Int32 = 0,
+  target_slot~ : SlotHint = no_slot_hint,
 ) -> Int32 {
   let pool = self.pool(bank)
+  // After a call a local's loop register is often free again. Reload or
+  // produce its next value there to avoid a move at the backedge.
+  if target_slot.is_some() {
+    let mut free = pool.loop_mask & (pool.used_mask | pinned_mask).lnot()
+    while free != 0 {
+      let pid = free.ctz()
+      if pool.loop_owner[pid] == target_slot.slot() {
+        return pid
+      }
+      free = free & (free - 1)
+    }
+  }
   let fast = pool.try_alloc_free_or_clean(pinned_mask, self.slot_reg)
   if fast >= 0 {
     return fast
@@ -791,12 +833,6 @@ fn CacheState::alloc_pool(
 #inline
 fn CacheState::alloc_gpr(self : CacheState, pinned_mask~ : Int32 = 0) -> Int32 {
   self.alloc_pool(GprBank, pinned_mask~)
-}
-
-///|
-#inline
-fn CacheState::alloc_fpr(self : CacheState, pinned_mask~ : Int32 = 0) -> Int32 {
-  self.alloc_pool(FprBank, pinned_mask~)
 }
 
 ///|
@@ -925,11 +961,14 @@ fn CacheState::spill(self : CacheState, i : Int32) -> Unit {
 }
 
 ///|
-fn CacheState::flush_all_locals(self : CacheState) -> Unit {
-  if (self.gpr.local_mask | self.fpr.local_mask) == 0 {
+fn CacheState::flush_all_locals(
+  self : CacheState,
+  keep_gprs~ : Int32 = 0,
+) -> Unit {
+  if ((self.gpr.local_mask & keep_gprs.lnot()) | self.fpr.local_mask) == 0 {
     return
   }
-  self.gpr.flush_all(GprBank, self.out, self.slot_reg)
+  self.gpr.flush_all(GprBank, self.out, self.slot_reg, keep=keep_gprs)
   self.fpr.flush_all(FprBank, self.out, self.slot_reg)
 }
 
@@ -1003,7 +1042,7 @@ fn CacheState::reserve_result(
       }
     }
   }
-  let pid = self.alloc_gpr(pinned_mask~)
+  let pid = self.alloc_pool(GprBank, pinned_mask~, target_slot~)
   self.gpr.inc(pid)
   let r = self.gpr.regs[pid]
   self.push(Reg(r))
@@ -1190,7 +1229,7 @@ fn CacheState::local_get_bank(
     self.push_bank_reg(bank, pool.regs[pid], wide)
     return
   }
-  let new_pid = self.alloc_pool(bank)
+  let new_pid = self.alloc_pool(bank, target_slot=SlotHint(slot))
   let phys = pool.regs[new_pid]
   self.out.bank_slot(bank, phys, slot * 8, false)
   self.bind_local_bank(bank, slot, new_pid, wide, dirty=false)
@@ -1395,11 +1434,26 @@ fn is_commutative_binary(op : Binary) -> Bool {
 ///|
 fn CacheState::binary(
   self : CacheState,
-  op : Binary,
+  operation : Binary,
   wide : Bool,
   target_slot~ : SlotHint = no_slot_hint,
 ) -> Unit {
-  let rhs = self.pop()
+  let mut op = operation
+  let mut rhs = self.pop()
+  // Work at the Wasm width, including the unsigned high bit. Zero and
+  // signed divisors must keep their trap and rounding semantics.
+  if rhs is Const(k) && op is (Mul | Div(false, _)) {
+    let bits = if wide { k } else { k & 0xffffffffL }
+    if bits.popcnt() == 1 {
+      if op is Div(false, true) {
+        op = And
+        rhs = Const(bits - 1L)
+      } else {
+        op = if op is Mul { Shl } else { Shr }
+        rhs = Const(bits.ctz().to_int64())
+      }
+    }
+  }
   if op is Div(_, _) {
     self.take(0)
     self.read(rhs, 1)
@@ -1442,6 +1496,20 @@ fn CacheState::binary(
       }
     } else {
       let left = self.resident_reg(lhs)
+      if op is Mul && (!wide || k == k.to_int().to_int64()) {
+        let src = self.read_reg(lhs, dst)
+        self.out.x.x86_emit_imul_imm(
+          if wide {
+            R64
+          } else {
+            R32
+          },
+          dst,
+          src,
+          k.to_int(),
+        )
+        return
+      }
       if left >= 0 &&
         left != dst &&
         (op is Add || op is Sub) &&

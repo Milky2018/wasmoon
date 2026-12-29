@@ -128,3 +128,60 @@ test "Nova x64 frame saves and restores pinned callee-saved GPRs before asymmetr
     ),
   )
 }
+
+///|
+test "Nova widens distant AArch64 branches and shifts dependent sites" {
+  let out = Asm::new(true)
+  let first = out.label()
+  let last = out.label()
+  out.bind(first)
+  out.jump(last, cond=RawEq)
+  out.sources.push({ offset: 0, length: 4, line: 1, byte_offset: 7, })
+  out.jump(last)
+  while out.pc() < 1 << 20 {
+    out.a.emit_word(@a64.AARCH64_NOP)
+  }
+  out.bind(last)
+  out.jump(first, cond=RawNe)
+  out.polls.push(out.pc())
+  out.call(External(ExternalSymbol("poll")))
+  out.trap(Unreachable)
+  out.sources.push({
+    offset: (1 << 20) + 4,
+    length: 8,
+    line: 2,
+    byte_offset: 9,
+  })
+  out.resolve()
+  let end = (1 << 20) + 4
+  assert_eq(out.a.read_word(0), 0x54000041U) // b.ne +8
+  assert_eq(
+    out.a.read_word(4),
+    @a64.encode_relative_branch_word(@a64.AARCH64_BRANCH, 4, end, 26),
+  )
+  assert_eq(
+    out.a.read_word(8),
+    @a64.encode_relative_branch_word(@a64.AARCH64_BRANCH, 8, end, 26),
+  )
+  assert_eq(out.a.read_word(end), 0x54000040U) // b.eq +8
+  assert_eq(
+    out.a.read_word(end + 4),
+    @a64.encode_relative_branch_word(@a64.AARCH64_BRANCH, end + 4, 0, 26),
+  )
+  assert_eq(out.polls[0], end + 8)
+  assert_eq(out.relocations[0].offset, end + 8)
+  assert_eq(out.traps[0].offset, end + 12)
+  assert_eq(out.sources[0].length, 8)
+  assert_eq(out.sources[1].offset, end + 8)
+  assert_eq(out.sources[1].length, 8)
+}
+
+///|
+test "Nova loads the AArch64 local call table at the signed displacement boundary" {
+  let out = Asm::new(true)
+  out.load_table(16, 19, NovaTargets)
+  assert_eq(out.pc(), 4)
+  assert_eq(out.a.read_word(0), 0xf8500270U) // ldur x16, [x19, #-256]
+  out.load_table(11, 19, NovaCells)
+  assert_eq(out.pc(), 12)
+}

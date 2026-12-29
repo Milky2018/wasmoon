@@ -6,8 +6,7 @@ fn CacheState::enter_roots(
   reserved : Int32,
   indirect~ : Bool = false,
 ) -> Int32? {
-  if !self.locals.iter().any(loc => loc is Root(_)) &&
-    !self.stack.iter().any(loc => loc is Root(_)) {
+  if !self.has_root_local && !self.stack.iter().any(loc => loc is Root(_)) {
     return None
   }
   // Publishing the frame calls the runtime and clobbers argument registers.

@@ -68,6 +68,7 @@ priv struct Asm {
   sp : Int32
   fp : Int32
   vmctx_reg : OptPhysReg
+  targets_reg : OptPhysReg
   mem0_reg : OptPhysReg
   mem0_base_offset : Int32
   saved_regs : ReadOnlyArray[Int32]
@@ -93,6 +94,7 @@ fn Asm::new(
   mutable_callee~ : ((Int32) -> Bool)? = None,
   symbol~ : String = "",
   vmctx_reg~ : OptPhysReg = no_phys_reg,
+  targets_reg~ : OptPhysReg = no_phys_reg,
   mem0_reg~ : OptPhysReg = no_phys_reg,
   mem0_base_offset~ : Int32 = -1,
   saved_regs~ : ReadOnlyArray[Int32] = [],
@@ -103,7 +105,7 @@ fn Asm::new(
     code,
     encode_vector: None,
     mutable_callee,
-    a: CodeBuffer(long_branches=true, code~),
+    a: CodeBuffer(code~),
     x: CodeBuffer(code),
     sp: if arm {
       31
@@ -116,6 +118,7 @@ fn Asm::new(
       5
     },
     vmctx_reg,
+    targets_reg,
     mem0_reg,
     mem0_base_offset,
     saved_regs,
@@ -166,9 +169,6 @@ fn Asm::pc(self : Asm) -> Int32 {
 
 ///|
 fn Asm::label(self : Asm) -> Int32 {
-  if self.arm {
-    return self.a.new_label()
-  }
   self.labels.push(-1)
   self.labels.length() - 1
 }
@@ -182,11 +182,7 @@ fn Asm::invalidate_memory_cache(self : Asm) -> Unit {
 
 ///|
 fn Asm::bind_preserving_cache(self : Asm, label : Int32) -> Unit {
-  if self.arm {
-    self.a.bind_label(label)
-  } else {
-    self.labels[label] = self.pc()
-  }
+  self.labels[label] = self.pc()
 }
 
 ///|
@@ -202,10 +198,11 @@ fn Asm::jump(
   cond~ : @x64.RawCondition = RawAl,
 ) -> Unit {
   if self.arm {
+    self.branches.push((self.pc(), label))
     if cond is RawAl {
-      self.a.emit_label_branch(label, 26, @a64.AARCH64_BRANCH)
+      self.a.emit_word(@a64.AARCH64_BRANCH)
     } else {
-      self.a.emit_label_branch(label, 19, 0x54000000U | arm_condition(cond))
+      self.a.emit_word(0x54000000U | arm_condition(cond))
     }
   } else {
     if cond is RawAl {
@@ -303,12 +300,27 @@ fn Asm::mov(self : Asm, dst : Int32, src : Int32, wide~ : Bool = true) -> Unit {
 ///|
 fn Asm::imm(self : Asm, dst : Int32, n : Int64) -> Unit {
   if self.arm {
+    // Start at the first significant halfword. MOVN fills the remaining
+    // bits with ones for sign-extended negative constants.
+    let invert = n >> 32 == -1L
+    let bits = if invert { n.lnot() } else { n }
+    let first = if bits == 0L { 0 } else { bits.ctz() / 16 }
     self.a.emit_word(
-      @a64.encode_move_wide(W64, Movz, dst, 0, n.to_int().reinterpret_as_uint()),
+      @a64.encode_move_wide(
+        W64,
+        if invert {
+          Movn
+        } else {
+          Movz
+        },
+        dst,
+        first,
+        (bits >> (first * 16)).to_int().reinterpret_as_uint(),
+      ),
     )
-    for i in 1..<4 {
+    for i in (first + 1)..<4 {
       let chunk = (n >> (i * 16)).to_int().reinterpret_as_uint() & 0xffffU
-      if chunk != 0U {
+      if chunk != (if invert { 0xffffU } else { 0U }) {
         self.a.emit_word(@a64.encode_move_wide(W64, Movk, dst, i, chunk))
       }
     }

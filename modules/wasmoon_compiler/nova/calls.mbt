@@ -228,6 +228,7 @@ fn Context::call_layout(
 fn CacheState::enter(
   self : CacheState,
   plan : @abi.InternalCallPlan,
+  body : ReadOnlyArray[@types.Instruction],
   poll_at_entry~ : Bool = false,
 ) -> Unit {
   let out = self.out
@@ -338,7 +339,22 @@ fn CacheState::enter(
     }
   }
   if has_extra_locals && !zeroed {
-    out.zero_locals(first_local_slot, local_end)
+    let mut initialized = 0
+    if local_end - first_local_slot <= 8 && !poll_at_entry {
+      // Leading scalar constant assignments cannot read a previous home.
+      // Stop at the first other instruction, including control flow.
+      for i = 0; i + 1 < body.length(); i = i + 2 {
+        guard body[i] is (I32Const(_) | I64Const(_) | F32Const(_) | F64Const(_)) &&
+          body[i + 1] is LocalSet(index) else {
+          break
+        }
+        let slot = self.locals[index + 1].slot()
+        if slot >= first_local_slot {
+          initialized = initialized | (1 << (slot - first_local_slot))
+        }
+      }
+    }
+    out.zero_locals(first_local_slot, local_end, initialized~)
   }
 }
 
@@ -367,7 +383,7 @@ fn Compiler::invoke_ref(
     self.cache.out.mov(16, 0)
   }
   if tail {
-    self.cache.invoke(None, plan, tail=Some(self.incoming))
+    self.cache.invoke(None, plan, tail=Some(self.plan.stack_size))
     self.live = false
   } else {
     self.cache.invoke(None, plan)
@@ -381,8 +397,16 @@ fn CacheState::prepare_arguments(
   self : CacheState,
   first : Int32,
   plan : @abi.InternalCallPlan,
+  keep : Int32,
 ) -> Unit {
-  self.sync(count=first)
+  self.flush_all_locals(keep_gprs=keep)
+  if first > 0 {
+    self.sync(count=first, keep_locals=true)
+  }
+  // A lone VMContext argument has no operand aliases to resolve.
+  if plan.arguments.length() == 1 {
+    return
+  }
   let mut int_written = 0
   let mut fp_written = 0
   for i, arg in plan.arguments {
@@ -510,6 +534,9 @@ fn CacheState::invoke(
   index : Int32?,
   layout : (@abi.InternalCallPlan, @native.Signature),
   tail~ : Int32? = None,
+  discard~ : Bool = false,
+  keep~ : Int32 = 0,
+  target_slot~ : SlotHint = no_slot_hint,
 ) -> Unit raise CompileError {
   let out = self.out
   let (plan, sig) = layout
@@ -537,7 +564,7 @@ fn CacheState::invoke(
     None
   }
   if roots is None {
-    self.prepare_arguments(first, plan)
+    self.prepare_arguments(first, plan, keep)
   }
   self.pass_arguments(
     plan,
@@ -552,20 +579,23 @@ fn CacheState::invoke(
     out.mutable_callee is Some(is_mutable) &&
     is_mutable(i) {
     let target = if out.arm { 16 } else { 0 }
-    let ctx_reg = if out.vmctx_reg.is_some() {
-      out.vmctx_reg.id()
-    } else if out.arm {
-      0
+    let table = if out.targets_reg.is_some() {
+      out.targets_reg.id()
     } else {
-      7
+      let ctx_reg = if out.vmctx_reg.is_some() {
+        out.vmctx_reg.id()
+      } else if out.arm {
+        0
+      } else {
+        7
+      }
+      out.load_table(target, ctx_reg, NovaTargets)
+      target
     }
-    out.load_table(target, ctx_reg, NovaTargets)
-    if out.arm && i >= 4096 {
-      out.imm(11, i.to_int64() * 8L)
-      out.binary(Add, true, dst=target, src=11)
-      out.load(target, target, 0)
+    if out.arm {
+      out.arm_mem(0xf9400000U, target, table, i)
     } else {
-      out.load(target, target, i * 8)
+      out.load(target, table, i * 8)
     }
     None
   } else {
@@ -585,22 +615,31 @@ fn CacheState::invoke(
   if save_r12 {
     out.load(12, out.sp, plan.result_area_size)
   }
+  // Void calls and discarded scalars need no result homes.
+  if discard || sig.results.is_empty() {
+    self.truncate(first)
+    out.adjust(area, false)
+    if roots is Some(slot) {
+      self.leave_roots(slot)
+    }
+    return
+  }
   // A single integer or float result needs no result area. Keep it in a
   // register unless root teardown below will call back into the runtime.
   if roots is None && plan.results is [CallResultRegister(r)] {
     if sig.results is [I32 | I64] {
       self.truncate(first)
-      out.mov(self.reserve_result(), r.id)
+      out.mov(self.reserve_result(target_slot~), r.id)
       return
     }
     if sig.results is [F32 | F64] {
       let wide = sig.results[0] is F64
       self.truncate(first)
-      out.fp_mov(self.float_result(wide), r.id)
+      out.fp_mov(self.float_result(wide, target_slot~), r.id)
       return
     }
   }
-  self.restore(first, sig.results[:])
+  self.restore_stack_only(first, sig.results[:])
   for i, res in plan.results {
     let dest = area + self.homes[first + i] * 8
     if res is CallResultRegister(r) {
@@ -649,7 +688,8 @@ fn CacheState::leave(self : CacheState, plan : @abi.InternalCallPlan) -> Unit {
       return
     }
   }
-  self.sync()
+  // Only the result homes survive a return.
+  self.sync(keep_locals=true)
   if plan.result_area_size > 0 {
     self.out.load(11, self.out.sp, (self.base - 1) * 8)
     for i, res in plan.results {

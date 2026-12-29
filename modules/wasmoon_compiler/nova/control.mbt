@@ -11,6 +11,18 @@ let arm_saved_20 : ReadOnlyArray[Int32] = [20]
 let arm_saved_19_20 : ReadOnlyArray[Int32] = [19, 20]
 
 ///|
+let arm_saved_loop : ReadOnlyArray[Int32] = [19, 22, 23, 24]
+
+///|
+let arm_saved_loop_mem : ReadOnlyArray[Int32] = [19, 20, 22, 23, 24]
+
+///|
+let arm_saved_loop_targets : ReadOnlyArray[Int32] = [19, 22, 23, 24, 25]
+
+///|
+let arm_saved_loop_mem_targets : ReadOnlyArray[Int32] = [19, 20, 22, 23, 24, 25]
+
+///|
 let x64_saved_none : ReadOnlyArray[Int32] = []
 
 ///|
@@ -72,7 +84,8 @@ priv struct Compiler {
   frames : Array[Control]
   index : Int32
   budget : Int32?
-  incoming : Int32
+  plan : @abi.InternalCallPlan
+  unread_locals : Int32
   mut osr : Map[(Int32, Int32), @types.FuncType]?
   slow_paths : Array[OsrExit]
   osr_signatures : Map[Array[@types.ValueType], @types.FuncType?]
@@ -87,7 +100,7 @@ priv struct Compiler {
 
 ///|
 /// Refresh loop-register affinity from the innermost active loop header so
-/// `alloc_gpr`/`alloc_fpr` and `write_local` keep loop variables in place.
+/// `alloc_pool` and `write_local` keep loop variables in place.
 fn Compiler::refresh_loop_affinity(self : Compiler) -> Unit {
   self.cache.clear_loop_affinity()
   for i = self.frames.length() - 1; i >= 0; i = i - 1 {
@@ -532,14 +545,18 @@ fn Context::scan_pins(
   has_budget : Bool,
   has_poll : Bool,
   total_locals : Int32,
-) -> (Bool, Bool, Bool) {
+) -> (Bool, Bool, Bool, Int32) {
   let can_guard_mem0 = self.use_guard_pages(0)
   let need_x64_loop_check = !self.arm && total_locals >= 4
   let mut vmctx_score = (if has_budget { 1 } else { 0 }) +
     (if has_poll { 1 } else { 0 })
   let mut mem0_score = 0
   let mut has_loop = false
+  let mut loop_call = false
   let mut visited = 0
+  // Reuse this walk to prove which of the first 32 locals are never read.
+  // An OSR transfer can consume locals independently of local.get.
+  let mut unread = if has_budget || total_locals == 0 { 0 } else { -1 }
   let stack = self.scratch.scan_stack
   stack.clear()
   stack.push((body, 0, 1))
@@ -547,7 +564,9 @@ fn Context::scan_pins(
   while !stack.is_empty() {
     if vmctx_score >= 2 &&
       (!can_guard_mem0 || mem0_score >= 2) &&
-      (!need_x64_loop_check || has_loop || visited >= 20) {
+      (!need_x64_loop_check || has_loop || visited >= 20) &&
+      (unread == 0 || visited >= 64) {
+      unread = 0
       break
     }
     let top = stack.length() - 1
@@ -560,6 +579,11 @@ fn Context::scan_pins(
     visited += 1
     let op = ops[cursor]
     match op {
+      LocalGet(i) => if i < 32 { unread = unread & (1 << i).lnot() }
+      Call(_) if weight == 4 => {
+        vmctx_score += weight
+        loop_call = true
+      }
       Loop(_, inner) => {
         has_loop = true
         if has_budget || has_poll {
@@ -588,8 +612,12 @@ fn Context::scan_pins(
   }
   let pin_mem0 = can_guard_mem0 && mem0_score >= 2
   let pin_vmctx = vmctx_score >= 2 || (self.arm && pin_mem0 && vmctx_score >= 1)
-  let extra_x64_gprs = need_x64_loop_check && (has_loop || visited >= 20)
-  (pin_vmctx, pin_mem0, extra_x64_gprs)
+  let saved_gprs = if self.arm {
+    loop_call && total_locals > 0 && !has_poll
+  } else {
+    need_x64_loop_check && (has_loop || visited >= 20)
+  }
+  (pin_vmctx, pin_mem0, saved_gprs, unread)
 }
 
 ///|
@@ -619,7 +647,7 @@ pub fn Context::compile_body(
   }
   let code = self.module_.codes[index - self.imports]
   let (plan, sig) = self.plan(index)
-  let (pin_vmctx, pin_mem0, extra_x64_gprs) = self.scan_pins(
+  let (pin_vmctx, pin_mem0, saved_gprs, unread_locals) = self.scan_pins(
     code.body,
     budget is Some(_),
     self.poll is Some(_),
@@ -627,7 +655,15 @@ pub fn Context::compile_body(
   )
   let vmctx_reg = phys_reg_if(pin_vmctx, if self.arm { 19 } else { 3 })
   let mem0_reg = phys_reg_if(pin_mem0, if self.arm { 20 } else { 13 })
-  let saved_regs : ReadOnlyArray[Int32] = if self.arm {
+  let pin_targets = self.arm && saved_gprs && mutable_callee is Some(_)
+  let saved_regs : ReadOnlyArray[Int32] = if self.arm && saved_gprs {
+    match (pin_mem0, pin_targets) {
+      (true, true) => arm_saved_loop_mem_targets
+      (true, false) => arm_saved_loop_mem
+      (false, true) => arm_saved_loop_targets
+      (false, false) => arm_saved_loop
+    }
+  } else if self.arm {
     match (pin_vmctx, pin_mem0) {
       (true, true) => arm_saved_19_20
       (true, false) => arm_saved_19
@@ -635,7 +671,7 @@ pub fn Context::compile_body(
       (false, false) => arm_saved_none
     }
   } else {
-    match (pin_vmctx, pin_mem0, extra_x64_gprs) {
+    match (pin_vmctx, pin_mem0, saved_gprs) {
       (true, true, true) => x64_saved_3_13_14_15
       (true, true, false) => x64_saved_3_13
       (true, false, true) => x64_saved_3_14_15
@@ -651,6 +687,7 @@ pub fn Context::compile_body(
     mutable_callee~,
     symbol="wasm.func.\{index}",
     vmctx_reg~,
+    targets_reg=phys_reg_if(pin_targets, 25),
     mem0_reg~,
     mem0_base_offset=self.memory0_base_offset,
     saved_regs~,
@@ -661,10 +698,10 @@ pub fn Context::compile_body(
     sig.params,
     code.locals,
     plan.result_area_size > 0,
-    extra_x64_gprs~,
+    saved_gprs~,
     scratch~,
   )
-  cache.enter(plan, poll_at_entry=self.poll is Some(_))
+  cache.enter(plan, code.body, poll_at_entry=self.poll is Some(_))
   if self.poll is Some(poll) {
     cache.poll(poll)
   }
@@ -672,13 +709,6 @@ pub fn Context::compile_body(
   scratch.slow_paths_buf.clear()
   if !scratch.osr_signatures_buf.is_empty() {
     scratch.osr_signatures_buf.clear()
-  }
-  let mut has_gc_root_local = false
-  for loc in cache.locals {
-    if loc is Root(_) {
-      has_gc_root_local = true
-      break
-    }
   }
   let c : Compiler = {
     ctx: self,
@@ -691,8 +721,9 @@ pub fn Context::compile_body(
     conditional_paths: 0,
     index,
     budget,
-    incoming: plan.stack_size,
-    osr: if budget is Some(_) && !has_gc_root_local {
+    plan,
+    unread_locals,
+    osr: if budget is Some(_) && !cache.has_root_local {
       osr
     } else {
       None
