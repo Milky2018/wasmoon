@@ -24,6 +24,35 @@ fn projection(
 }
 
 ///|
+test "LICM keeps memory effects local to each loop in a shared CFG" {
+  let b = @milkir.FunctionBuilder("two_loops")
+  let repeat = b.add_param(I32)
+  let object = b.add_param(Ref)
+  let first = b.create_block()
+  let between = b.create_block()
+  let second = b.create_block()
+  let exit = b.create_block()
+  b.jump(first, [])
+  b.switch_to_block(first)
+  projection(b, object) |> ignore
+  b.branch(repeat, first, [], between, [])
+  b.switch_to_block(between)
+  b.jump(second, [])
+  b.switch_to_block(second)
+  projection(b, object) |> ignore
+  let symbol = b.get_function().declare_external_symbol("collecting")
+  b.call_symbol(symbol, None, []) |> ignore
+  b.branch(repeat, second, [], exit, [])
+  b.switch_to_block(exit)
+  b.return_([])
+  let function = b.finalize()
+  hoist_loop_invariants(function) |> ignore
+  function.verify()
+  assert_eq(first.instruction_count(), 0)
+  assert_eq(second.instruction_count(), 2)
+}
+
+///|
 test "projection CSE distinguishes metadata lifetime from payload aliases" {
   for barrier in 0..<3 {
     let builder = @milkir.FunctionBuilder("projection_versions")

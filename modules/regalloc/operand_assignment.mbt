@@ -361,17 +361,20 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
     environment.allocatable_regs,
   )
   let register_home_segments : Array[Array[Int32]] = []
-  let block_entry_segments : Array[Array[Int32]] = []
-  for _ in 0..<function.block_count() {
-    block_entry_segments.push([])
-  }
-  for segment_id, segment in segments {
+  // Link entry segments in their original order without allocating a list
+  // for every block. Only segments starting at block entry participate.
+  let first_entry = FixedArray::make(function.block_count(), -1)
+  let next_entry = FixedArray::make(segments.length(), -1)
+  for segment_id in segments.length()>..0 {
+    let segment = segments[segment_id]
     if segment.range.start.inst == -1 &&
       segment.range.start.block >= 0 &&
       segment.range.start.block < function.block_count() &&
       segment.location is SegmentReg(reg) &&
       plan.sink.value_location(segment.value.id) == Some(reg_location(reg)) {
-      block_entry_segments[segment.range.start.block].push(segment_id)
+      let block = segment.range.start.block
+      next_entry[segment_id] = first_entry[block]
+      first_entry[block] = segment_id
     }
   }
   let placement_heads : Array[Int32] = []
@@ -691,7 +694,9 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
     recent_value_by_register.fill(-1)
     recent_use_tick_by_register.fill(-2)
     if has_predecessor[block] {
-      for segment_id in block_entry_segments[block] {
+      for segment_id = first_entry[block]
+          segment_id >= 0
+          segment_id = next_entry[segment_id] {
         guard segments[segment_id].location is SegmentReg(reg) else { continue }
         if register_indexes.find(environment.allocatable_regs, reg)
           is Some(index) {
@@ -705,6 +710,9 @@ fn[F : FunctionView, S : AllocationSink] assign_segment_operands(
       let instruction = function.block_instruction_at(block, instruction_index)
       let operands = function.instruction_operands(instruction)
       let clobbers = function.instruction_clobbers(instruction)
+      if operands.is_empty() && clobbers.is_empty() {
+        continue
+      }
       let register_homes_only = prepare_instruction_home_operands(
         plan.sink,
         operands,

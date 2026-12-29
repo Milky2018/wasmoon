@@ -154,6 +154,7 @@ fn first_iteration_invariants(
   function : @milkir.Function,
   loop_ : @milkir.Loop,
   definitions : Array[Int32],
+  memory : LoopMemoryFacts,
   header_only~ : Bool = false,
 ) -> Map[Int32, Bool] {
   let result : Map[Int32, Bool] = Map([])
@@ -181,7 +182,6 @@ fn first_iteration_invariants(
     return result
   }
   let invariant : @hashmap.HashMap[Int32, Bool] = HashMap([])
-  let memory = LoopMemoryFacts::new(function)
   let visited : Map[Int32, Bool] = Map([])
   let mut current = first
   let mut budget = 256

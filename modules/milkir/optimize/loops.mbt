@@ -185,16 +185,20 @@ fn hoist_loop_invariants_once(
 ) -> (OptResult, Bool) {
   let result = OptResult()
 
-  // Process each loop
+  // Moving invariants preserves SSA definitions. Share pointer facts until
+  // the CFG changes, but compute the write summary separately for each loop.
+  let (pointers, readable) = @analysis.loop_pointer_facts(func)
   for loop_ in loops {
+    let memory : LoopMemoryFacts = { pointers, readable, effects: None, }
     let header_reads = first_iteration_invariants(
       func,
       loop_,
       value_to_block,
+      memory,
       header_only=true,
     )
     let body_reads = if header_reads.is_empty() {
-      first_iteration_invariants(func, loop_, value_to_block)
+      first_iteration_invariants(func, loop_, value_to_block, memory)
     } else {
       Map([])
     }
@@ -216,16 +220,18 @@ fn hoist_loop_invariants_once(
         } else {
           None
         }
+        let (facts, reads) = if guarded is Some(_) {
+          (LoopMemoryFacts::new(func), body_reads)
+        } else {
+          (memory, header_reads)
+        }
         let hoisted = hoist_from_loop(
           func,
           loop_,
           guarded.unwrap_or(preheader),
           value_to_block,
-          if guarded is Some(_) {
-            body_reads
-          } else {
-            header_reads
-          },
+          facts,
+          reads,
         )
         if hoisted || guarded is Some(_) {
           result.mark_changed()
@@ -344,10 +350,10 @@ fn hoist_from_loop(
   loop_ : @milkir.Loop,
   preheader : @milkir.Block,
   value_to_block : Array[Int32],
+  memory : LoopMemoryFacts,
   first_iteration : Map[Int32, Bool],
 ) -> Bool {
   let mut any_hoisted = false
-  let memory = LoopMemoryFacts::new(func)
   let invariant_values : @hashmap.HashMap[Int32, Bool] = HashMap([])
 
   // Iterate until no more invariants found
