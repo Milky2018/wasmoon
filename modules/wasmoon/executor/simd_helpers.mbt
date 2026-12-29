@@ -1,4 +1,18 @@
 ///|
+fn quiet_f32x4_nans(v : V128) -> V128 {
+  let is_nan = @simd.f32x4_ne(v, v)
+  let qbit = @simd.i32x4_splat(0x00400000U)
+  @simd.v128_or_(v, @simd.v128_and_(is_nan, qbit))
+}
+
+///|
+fn quiet_f64x2_nans(v : V128) -> V128 {
+  let is_nan = @simd.f64x2_ne(v, v)
+  let qbit = @simd.i64x2_splat(0x0008000000000000UL)
+  @simd.v128_or_(v, @simd.v128_and_(is_nan, qbit))
+}
+
+///|
 fn ExecContext::exec_v128_unop(
   self : ExecContext,
   op : (V128) -> V128,

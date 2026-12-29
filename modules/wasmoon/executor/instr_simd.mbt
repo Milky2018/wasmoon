@@ -334,17 +334,23 @@ fn ExecContext::exec_simd(
     F32x4Sub => self.exec_v128_binop(@simd.f32x4_sub)
     F32x4Mul => self.exec_v128_binop(@simd.f32x4_mul)
     F32x4Div => self.exec_v128_binop(@simd.f32x4_div)
-    F32x4Min => self.exec_v128_binop(@simd.f32x4_min)
-    F32x4Max => self.exec_v128_binop(@simd.f32x4_max)
+    F32x4Min =>
+      self.exec_v128_binop(fn(a, b) { quiet_f32x4_nans(@simd.f32x4_min(a, b)) })
+    F32x4Max =>
+      self.exec_v128_binop(fn(a, b) { quiet_f32x4_nans(@simd.f32x4_max(a, b)) })
     F32x4Pmin => self.exec_v128_binop(@simd.f32x4_pmin)
     F32x4Pmax => self.exec_v128_binop(@simd.f32x4_pmax)
     F32x4Abs => self.exec_v128_unop(@simd.f32x4_abs)
     F32x4Neg => self.exec_v128_unop(@simd.f32x4_neg)
     F32x4Sqrt => self.exec_v128_unop(@simd.f32x4_sqrt)
-    F32x4Ceil => self.exec_v128_unop(@simd.f32x4_ceil)
-    F32x4Floor => self.exec_v128_unop(@simd.f32x4_floor)
-    F32x4Trunc => self.exec_v128_unop(@simd.f32x4_trunc)
-    F32x4Nearest => self.exec_v128_unop(@simd.f32x4_nearest)
+    F32x4Ceil =>
+      self.exec_v128_unop(fn(a) { quiet_f32x4_nans(@simd.f32x4_ceil(a)) })
+    F32x4Floor =>
+      self.exec_v128_unop(fn(a) { quiet_f32x4_nans(@simd.f32x4_floor(a)) })
+    F32x4Trunc =>
+      self.exec_v128_unop(fn(a) { quiet_f32x4_nans(@simd.f32x4_trunc(a)) })
+    F32x4Nearest =>
+      self.exec_v128_unop(fn(a) { quiet_f32x4_nans(@simd.f32x4_nearest(a)) })
 
     // f64x2 comparisons
     F64x2Eq => self.exec_v128_binop(@simd.f64x2_eq)
@@ -359,17 +365,23 @@ fn ExecContext::exec_simd(
     F64x2Sub => self.exec_v128_binop(@simd.f64x2_sub)
     F64x2Mul => self.exec_v128_binop(@simd.f64x2_mul)
     F64x2Div => self.exec_v128_binop(@simd.f64x2_div)
-    F64x2Min => self.exec_v128_binop(@simd.f64x2_min)
-    F64x2Max => self.exec_v128_binop(@simd.f64x2_max)
+    F64x2Min =>
+      self.exec_v128_binop(fn(a, b) { quiet_f64x2_nans(@simd.f64x2_min(a, b)) })
+    F64x2Max =>
+      self.exec_v128_binop(fn(a, b) { quiet_f64x2_nans(@simd.f64x2_max(a, b)) })
     F64x2Pmin => self.exec_v128_binop(@simd.f64x2_pmin)
     F64x2Pmax => self.exec_v128_binop(@simd.f64x2_pmax)
     F64x2Abs => self.exec_v128_unop(@simd.f64x2_abs)
     F64x2Neg => self.exec_v128_unop(@simd.f64x2_neg)
     F64x2Sqrt => self.exec_v128_unop(@simd.f64x2_sqrt)
-    F64x2Ceil => self.exec_v128_unop(@simd.f64x2_ceil)
-    F64x2Floor => self.exec_v128_unop(@simd.f64x2_floor)
-    F64x2Trunc => self.exec_v128_unop(@simd.f64x2_trunc)
-    F64x2Nearest => self.exec_v128_unop(@simd.f64x2_nearest)
+    F64x2Ceil =>
+      self.exec_v128_unop(fn(a) { quiet_f64x2_nans(@simd.f64x2_ceil(a)) })
+    F64x2Floor =>
+      self.exec_v128_unop(fn(a) { quiet_f64x2_nans(@simd.f64x2_floor(a)) })
+    F64x2Trunc =>
+      self.exec_v128_unop(fn(a) { quiet_f64x2_nans(@simd.f64x2_trunc(a)) })
+    F64x2Nearest =>
+      self.exec_v128_unop(fn(a) { quiet_f64x2_nans(@simd.f64x2_nearest(a)) })
 
     // Conversions
     I32x4TruncSatF32x4S => self.exec_v128_unop(@simd.i32x4_trunc_sat_f32x4_s)
