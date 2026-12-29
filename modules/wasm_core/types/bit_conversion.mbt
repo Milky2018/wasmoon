@@ -71,6 +71,44 @@ pub fn int64_pair_to_v128_le(low : Int64, high : Int64) -> Bytes {
   buf.contents()
 }
 
+///|
+/// Create a zero-initialized V128 value.
+pub fn v128_zero() -> V128 {
+  @simd.i64x2_const(0UL, 0UL)
+}
+
+///|
+/// Decode 16 little-endian bytes into a native V128 value.
+pub fn v128_from_bytes(bytes : Bytes) -> V128 {
+  match bytes {
+    [v128le(v), ..] => v
+    _ => abort("invalid v128 bytes length")
+  }
+}
+
+///|
+/// Encode a native V128 value into 16 little-endian bytes.
+pub fn v128_to_bytes(v : V128) -> Bytes {
+  let arr = FixedArray::make(16, b'\x00')
+  @simd.v128_store(arr, 0, v)
+  Bytes::from_array(arr[:])
+}
+
+///|
+/// Construct a native V128 value from low and high 64-bit lanes.
+pub fn v128_from_int64_pair(low : Int64, high : Int64) -> V128 {
+  @simd.i64x2_const(low.reinterpret_as_uint64(), high.reinterpret_as_uint64())
+}
+
+///|
+/// Extract low and high 64-bit lanes from a native V128 value.
+pub fn v128_to_int64_pair(v : V128) -> (Int64, Int64) {
+  (
+    @simd.i64x2_extract_lane(v, 0).reinterpret_as_int64(),
+    @simd.i64x2_extract_lane(v, 1).reinterpret_as_int64(),
+  )
+}
+
 // ============ Hex Conversion Utilities ============
 
 ///|

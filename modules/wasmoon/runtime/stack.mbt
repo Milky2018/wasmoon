@@ -143,12 +143,12 @@ pub fn Stack::pop_f64(self : Stack) -> Double raise RuntimeError {
 }
 
 ///|
-pub fn Stack::push_v128(self : Stack, v : Bytes) -> Unit raise RuntimeError {
+pub fn Stack::push_v128(self : Stack, v : V128) -> Unit raise RuntimeError {
   self.push(V128(v))
 }
 
 ///|
-pub fn Stack::pop_v128(self : Stack) -> Bytes raise RuntimeError {
+pub fn Stack::pop_v128(self : Stack) -> V128 raise RuntimeError {
   match self.pop() {
     V128(v) => v
     _ => raise TypeMismatch

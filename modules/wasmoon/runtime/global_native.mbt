@@ -41,7 +41,7 @@ pub fn Store::prepare_native_global(
       | RefEq
       | RefNullEq => references.decode_table_value(ty, -1, raw, root)
       I32 | I64 | F32 | F64 | V128 if root => Null
-      V128 => V128(@types.int64_pair_to_v128_le(raw, cell.high()))
+      V128 => V128(@types.v128_from_int64_pair(raw, cell.high()))
       _ => @native_bridge.i64_to_value(raw, ty)
     }
   }

@@ -7,6 +7,7 @@ import {
   "moonbitlang/core/buffer",
   "moonbitlang/core/debug",
   "moonbitlang/core/math",
+  "moonbitlang/core/simd",
 }
 
 import {
@@ -20,8 +21,10 @@ import {
 } for "wbtest"
 
 options(
+  "allow-experimental-packages": [ "moonbitlang/core/simd" ],
   targets: {
     "instr_atomic.mbt": [ "native" ],
     "instr_atomic_wasm.mbt": [ "wasm" ],
   },
+  warnings: "-alert_experimental",
 )

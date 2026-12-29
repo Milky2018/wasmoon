@@ -313,39 +313,41 @@ test "simd: i8x16.swizzle preserves coalesced operands" {
   let indices = b"\x0f\x0e\x10\x7f\x80\xff\x00\x01\x02\x03\x11\x20\x0a\x0b\x0c\x0d"
   let in_range_indices = b"\x0f\x0e\x0d\x0c\x0b\x0a\x09\x08\x07\x06\x05\x04\x03\x02\x01\x00"
   inspect(
-    @testsuite.compare_jit_interp(source, "keep_table", [V128(sample)]),
+    @testsuite.compare_jit_interp(source, "keep_table", [
+      V128(@types.v128_from_bytes(sample)),
+    ]),
     content="matched",
   )
   inspect(
     @testsuite.compare_jit_interp(source, "keep_table_oor", [
-      V128(table),
-      V128(indices),
+      V128(@types.v128_from_bytes(table)),
+      V128(@types.v128_from_bytes(indices)),
     ]),
     content="matched",
   )
   inspect(
     @testsuite.compare_jit_interp(source, "keep_indices", [
-      V128(table),
-      V128(indices),
+      V128(@types.v128_from_bytes(table)),
+      V128(@types.v128_from_bytes(indices)),
     ]),
     content="matched",
   )
   inspect(
     @testsuite.compare_jit_interp(source, "same_operand_dead", [
-      V128(in_range_indices),
+      V128(@types.v128_from_bytes(in_range_indices)),
     ]),
     content="matched",
   )
   inspect(
     @testsuite.compare_jit_interp(source, "same_operand_live", [
-      V128(in_range_indices),
+      V128(@types.v128_from_bytes(in_range_indices)),
     ]),
     content="matched",
   )
   inspect(
     @testsuite.compare_jit_interp(source, "relaxed_keep_table", [
-      V128(table),
-      V128(in_range_indices),
+      V128(@types.v128_from_bytes(table)),
+      V128(@types.v128_from_bytes(in_range_indices)),
     ]),
     content="matched",
   )

@@ -90,7 +90,7 @@ fn ExecContext::enter_function(
         I64 => I64(0L)
         F32 => F32(0.0)
         F64 => F64(0.0)
-        V128 => V128(Bytes::make(16, b'\x00'))
+        V128 => V128(@types.v128_zero())
         _ => Null
       },
     )

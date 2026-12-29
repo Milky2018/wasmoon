@@ -135,7 +135,7 @@ test "resumed uncaught exception retains nested reference payload and Store prov
   )
   let reference = store.alloc_struct(0, [I32(42)], instance~)
   let child = store.alloc_exn(instance.tag_addrs[0], [StructRef(reference)])
-  let vector = @types.int64_pair_to_v128_le(7L, 9L)
+  let vector = @types.v128_from_int64_pair(7L, 9L)
   let parent = store.alloc_exn(instance.tag_addrs[1], [
     ExnRef(child),
     V128(vector),
@@ -554,7 +554,8 @@ test "fresh guest exception roots allocated struct SIMD and callable payloads" {
   assert_true(store.is_gc_valid(reference))
   assert_eq(function_, instance.func_addrs[0])
   assert_eq(
-    vector, b"\x01\x00\x00\x00\x02\x00\x00\x00\x03\x00\x00\x00\x04\x00\x00\x00",
+    @types.v128_to_bytes(vector),
+    b"\x01\x00\x00\x00\x02\x00\x00\x00\x03\x00\x00\x00\x04\x00\x00\x00",
   )
   assert_eq(context.call_core_func(store, instance, 0, []), [I32(99)])
   exception.close()

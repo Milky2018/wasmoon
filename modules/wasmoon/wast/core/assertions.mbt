@@ -90,12 +90,12 @@ pub fn wast_value_to_runtime(
     I64(n) => I64(n)
     F32(n) => F32(n)
     F64(n) => F64(n)
-    V128(bytes) => V128(bytes)
+    V128(bytes) => V128(@types.v128_from_bytes(bytes))
     F32CanonicalNan | F32ArithmeticNan => F32((0.0 : Float) / (0.0 : Float))
     F64CanonicalNan | F64ArithmeticNan => F64(0.0 / 0.0)
     V128Pattern(_) =>
       // For patterns, use a placeholder - actual matching is done in values_match
-      V128(Bytes::make(16, b'\x00'))
+      V128(@types.v128_zero())
     RefNull(_) => Null
     RefExtern(n) => ExternRef(n)
     RefHost(n) => ExternRef(n) // ref.host is like ref.extern for testing
@@ -154,8 +154,11 @@ pub fn values_match(
     (StructRef(_), RefAny) => true
     (ArrayRef(_), RefAny) => true
     // V128 matching
-    (V128(a), V128(e)) => a == e
-    (V128(a), V128Pattern(lanes)) => v128_pattern_match(a, lanes)
+    (V128(a), V128(e)) =>
+      @types.v128_to_int64_pair(a) ==
+      @types.v128_to_int64_pair(@types.v128_from_bytes(e))
+    (V128(a), V128Pattern(lanes)) =>
+      v128_pattern_match(@types.v128_to_bytes(a), lanes)
     // Relaxed SIMD: Either matches if any alternative matches
     (_, Either(alternatives)) =>
       alternatives

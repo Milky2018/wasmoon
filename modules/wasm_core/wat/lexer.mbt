@@ -129,6 +129,22 @@ fn Lexer::advance_pos(self : Lexer) -> Unit {
 
 ///|
 fn Lexer::skip_line_comment(self : Lexer) -> Unit {
+  let len = self.input.length()
+  let nl = @simd.i16x8_splat(0x000A)
+  let cr = @simd.i16x8_splat(0x000D)
+  let high_surrogate = @simd.i16x8_splat(0xD800)
+  while self.pos + 8 <= len {
+    let chunk = @simd.v128_load_i16x8(self.input, self.pos)
+    let stop = @simd.v128_or_(
+      @simd.v128_or_(@simd.i16x8_eq(chunk, nl), @simd.i16x8_eq(chunk, cr)),
+      @simd.i16x8_ge_u(chunk, high_surrogate),
+    )
+    if @simd.v128_any_true(stop) {
+      break
+    }
+    self.pos += 8
+    self.column += 8
+  }
   while self.next_char() is Some(ch) && ch != '\n' && ch != '\r' {
     ()
   }
@@ -136,7 +152,25 @@ fn Lexer::skip_line_comment(self : Lexer) -> Unit {
 
 ///|
 fn Lexer::skip_whitespace(self : Lexer) -> Unit raise WatError {
+  let len = self.input.length()
+  let sp = @simd.i16x8_splat(0x0020)
+  let tab = @simd.i16x8_splat(0x0009)
   while !self.is_eof() {
+    while self.pos + 8 <= len {
+      let chunk = @simd.v128_load_i16x8(self.input, self.pos)
+      let ws = @simd.v128_or_(
+        @simd.i16x8_eq(chunk, sp),
+        @simd.i16x8_eq(chunk, tab),
+      )
+      if !@simd.i16x8_all_true(ws) {
+        break
+      }
+      self.pos += 8
+      self.column += 8
+    }
+    if self.is_eof() {
+      break
+    }
     let c = self.peek_char()
     if c is Some(' ') || c is Some('\t') || c is Some('\n') || c is Some('\r') {
       self.advance_pos()

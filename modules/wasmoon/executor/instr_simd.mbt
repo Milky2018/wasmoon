@@ -7,1118 +7,402 @@ fn ExecContext::exec_simd(
   instr : @types.Instruction,
 ) -> Unit raise {
   match instr {
-    V128Const(bytes) => self.stack.push(V128(bytes))
+    V128Const(bytes) => self.stack.push(V128(@types.v128_from_bytes(bytes)))
 
     // Splat operations - broadcast scalar to all lanes
     I8x16Splat => {
       let v = self.stack.pop_i32()
-      let b = v.to_byte()
-      let bytes = Bytes::make(16, b)
-      self.stack.push(V128(bytes))
+      self.stack.push(V128(@simd.i8x16_splat(v.to_byte())))
     }
     I16x8Splat => {
       let v = self.stack.pop_i32()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for _ in 0..<8 {
-        write_i16_lane(buf, v)
-      }
-      self.stack.push(V128(buf.contents()))
+      self.stack.push(V128(@simd.i16x8_splat(v.to_uint16())))
     }
     I32x4Splat => {
       let v = self.stack.pop_i32()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for _ in 0..<4 {
-        buf.write_int_le(v)
-      }
-      self.stack.push(V128(buf.contents()))
+      self.stack.push(V128(@simd.i32x4_splat(v.reinterpret_as_uint())))
     }
     I64x2Splat => {
       let v = self.stack.pop_i64()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for _ in 0..<2 {
-        buf.write_int64_le(v)
-      }
-      self.stack.push(V128(buf.contents()))
+      self.stack.push(V128(@simd.i64x2_splat(v.reinterpret_as_uint64())))
     }
     F32x4Splat => {
       let f = self.stack.pop_f32()
-      let v = f.reinterpret_as_int()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for _ in 0..<4 {
-        buf.write_int_le(v)
-      }
-      self.stack.push(V128(buf.contents()))
+      self.stack.push(V128(@simd.f32x4_splat(f)))
     }
     F64x2Splat => {
       let f = self.stack.pop_f64()
-      let v = f.reinterpret_as_int64()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for _ in 0..<2 {
-        buf.write_int64_le(v)
-      }
-      self.stack.push(V128(buf.contents()))
+      self.stack.push(V128(@simd.f64x2_splat(f)))
     }
 
     // Extract lane operations
     I8x16ExtractLaneS(lane) => {
-      let v128 = self.stack.pop_v128()
-      let v = v128[lane].to_int()
-      // Sign-extend from i8
-      let result = if v >= 128 { v - 256 } else { v }
-      self.stack.push(I32(result))
+      let v = self.stack.pop_v128()
+      self.stack.push(
+        I32(@simd.i8x16_extract_lane_s(v, lane).reinterpret_as_int()),
+      )
     }
     I8x16ExtractLaneU(lane) => {
-      let v128 = self.stack.pop_v128()
-      self.stack.push(I32(v128[lane].to_int()))
+      let v = self.stack.pop_v128()
+      self.stack.push(
+        I32(@simd.i8x16_extract_lane_u(v, lane).reinterpret_as_int()),
+      )
     }
     I16x8ExtractLaneS(lane) => {
-      let v128 = self.stack.pop_v128()
-      self.stack.push(I32(sign_i16(get_i16_lane(v128, lane))))
+      let v = self.stack.pop_v128()
+      self.stack.push(
+        I32(@simd.i16x8_extract_lane_s(v, lane).reinterpret_as_int()),
+      )
     }
     I16x8ExtractLaneU(lane) => {
-      let v128 = self.stack.pop_v128()
-      self.stack.push(I32(get_i16_lane(v128, lane)))
+      let v = self.stack.pop_v128()
+      self.stack.push(
+        I32(@simd.i16x8_extract_lane_u(v, lane).reinterpret_as_int()),
+      )
     }
     I32x4ExtractLane(lane) => {
-      let v128 = self.stack.pop_v128()
-      self.stack.push(I32(get_i32_lane(v128, lane)))
+      let v = self.stack.pop_v128()
+      self.stack.push(
+        I32(@simd.i32x4_extract_lane(v, lane).reinterpret_as_int()),
+      )
     }
     I64x2ExtractLane(lane) => {
-      let v128 = self.stack.pop_v128()
-      self.stack.push(I64(get_i64_lane(v128, lane)))
+      let v = self.stack.pop_v128()
+      self.stack.push(
+        I64(@simd.i64x2_extract_lane(v, lane).reinterpret_as_int64()),
+      )
     }
     F32x4ExtractLane(lane) => {
-      let v128 = self.stack.pop_v128()
-      self.stack.push(F32(get_f32_lane(v128, lane)))
+      let v = self.stack.pop_v128()
+      self.stack.push(F32(@simd.f32x4_extract_lane(v, lane)))
     }
     F64x2ExtractLane(lane) => {
-      let v128 = self.stack.pop_v128()
-      self.stack.push(F64(get_f64_lane(v128, lane)))
+      let v = self.stack.pop_v128()
+      self.stack.push(F64(@simd.f64x2_extract_lane(v, lane)))
     }
 
     // Replace lane operations
     I8x16ReplaceLane(lane) => {
-      let v = self.stack.pop_i32()
-      let v128 = self.stack.pop_v128()
-      let result = v128_replace_i8(v128, lane, v.to_byte())
-      self.stack.push(V128(result))
+      let val = self.stack.pop_i32()
+      let v = self.stack.pop_v128()
+      self.stack.push(
+        V128(@simd.i8x16_replace_lane(v, val.reinterpret_as_uint(), lane)),
+      )
     }
     I16x8ReplaceLane(lane) => {
-      let v = self.stack.pop_i32()
-      let v128 = self.stack.pop_v128()
-      let result = v128_replace_i16(v128, lane, v)
-      self.stack.push(V128(result))
+      let val = self.stack.pop_i32()
+      let v = self.stack.pop_v128()
+      self.stack.push(
+        V128(@simd.i16x8_replace_lane(v, val.reinterpret_as_uint(), lane)),
+      )
     }
     I32x4ReplaceLane(lane) => {
-      let v = self.stack.pop_i32()
-      let v128 = self.stack.pop_v128()
-      let result = v128_replace_i32(v128, lane, v)
-      self.stack.push(V128(result))
+      let val = self.stack.pop_i32()
+      let v = self.stack.pop_v128()
+      self.stack.push(
+        V128(@simd.i32x4_replace_lane(v, val.reinterpret_as_uint(), lane)),
+      )
     }
     I64x2ReplaceLane(lane) => {
-      let v = self.stack.pop_i64()
-      let v128 = self.stack.pop_v128()
-      let result = v128_replace_i64(v128, lane, v)
-      self.stack.push(V128(result))
+      let val = self.stack.pop_i64()
+      let v = self.stack.pop_v128()
+      self.stack.push(
+        V128(@simd.i64x2_replace_lane(v, val.reinterpret_as_uint64(), lane)),
+      )
     }
     F32x4ReplaceLane(lane) => {
       let f = self.stack.pop_f32()
-      let v128 = self.stack.pop_v128()
-      let result = v128_replace_i32(v128, lane, f.reinterpret_as_int())
-      self.stack.push(V128(result))
+      let v = self.stack.pop_v128()
+      self.stack.push(V128(@simd.f32x4_replace_lane(v, f, lane)))
     }
     F64x2ReplaceLane(lane) => {
       let f = self.stack.pop_f64()
-      let v128 = self.stack.pop_v128()
-      let result = v128_replace_i64(v128, lane, f.reinterpret_as_int64())
-      self.stack.push(V128(result))
+      let v = self.stack.pop_v128()
+      self.stack.push(V128(@simd.f64x2_replace_lane(v, f, lane)))
     }
 
     // Bitwise operations
-    V128Not => {
-      let a = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<16 {
-        buf.write_byte((a[i].to_int() ^ 0xFF).to_byte())
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    V128And => {
-      let b = self.stack.pop_v128()
-      let a = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<16 {
-        buf.write_byte((a[i].to_int() & b[i].to_int()).to_byte())
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    V128AndNot => {
-      let b = self.stack.pop_v128()
-      let a = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<16 {
-        buf.write_byte((a[i].to_int() & (b[i].to_int() ^ 0xFF)).to_byte())
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    V128Or => {
-      let b = self.stack.pop_v128()
-      let a = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<16 {
-        buf.write_byte((a[i].to_int() | b[i].to_int()).to_byte())
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    V128Xor => {
-      let b = self.stack.pop_v128()
-      let a = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<16 {
-        buf.write_byte((a[i].to_int() ^ b[i].to_int()).to_byte())
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    V128Bitselect => {
-      let c = self.stack.pop_v128() // mask
-      let b = self.stack.pop_v128()
-      let a = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<16 {
-        let mask = c[i].to_int()
-        let val = (a[i].to_int() & mask) | (b[i].to_int() & (mask ^ 0xFF))
-        buf.write_byte(val.to_byte())
-      }
-      self.stack.push(V128(buf.contents()))
-    }
+    V128Not => self.exec_v128_unop(@simd.v128_not)
+    V128And => self.exec_v128_binop(@simd.v128_and_)
+    V128AndNot => self.exec_v128_binop(@simd.v128_andnot)
+    V128Or => self.exec_v128_binop(@simd.v128_or_)
+    V128Xor => self.exec_v128_binop(@simd.v128_xor)
+    V128Bitselect => self.exec_v128_ternop(@simd.v128_bitselect)
     V128AnyTrue => {
       let v = self.stack.pop_v128()
-      let any = for i in 0..<16 {
-        if v[i] != b'\x00' {
-          break true
-        }
-      } nobreak {
-        false
-      }
-      self.stack.push(I32(if any { 1 } else { 0 }))
+      self.stack.push(I32(if @simd.v128_any_true(v) { 1 } else { 0 }))
     }
 
     // i8x16 comparisons
-    I8x16Eq => self.exec_v128_cmp_i8(fn(a, b) { a == b })
-    I8x16Ne => self.exec_v128_cmp_i8(fn(a, b) { a != b })
-    I8x16LtS => self.exec_v128_cmp_i8(fn(a, b) { sign_i8(a) < sign_i8(b) })
-    I8x16LtU => self.exec_v128_cmp_i8(fn(a, b) { a < b })
-    I8x16GtS => self.exec_v128_cmp_i8(fn(a, b) { sign_i8(a) > sign_i8(b) })
-    I8x16GtU => self.exec_v128_cmp_i8(fn(a, b) { a > b })
-    I8x16LeS => self.exec_v128_cmp_i8(fn(a, b) { sign_i8(a) <= sign_i8(b) })
-    I8x16LeU => self.exec_v128_cmp_i8(fn(a, b) { a <= b })
-    I8x16GeS => self.exec_v128_cmp_i8(fn(a, b) { sign_i8(a) >= sign_i8(b) })
-    I8x16GeU => self.exec_v128_cmp_i8(fn(a, b) { a >= b })
+    I8x16Eq => self.exec_v128_binop(@simd.i8x16_eq)
+    I8x16Ne => self.exec_v128_binop(@simd.i8x16_ne)
+    I8x16LtS => self.exec_v128_binop(@simd.i8x16_lt_s)
+    I8x16LtU => self.exec_v128_binop(@simd.i8x16_lt_u)
+    I8x16GtS => self.exec_v128_binop(@simd.i8x16_gt_s)
+    I8x16GtU => self.exec_v128_binop(@simd.i8x16_gt_u)
+    I8x16LeS => self.exec_v128_binop(@simd.i8x16_le_s)
+    I8x16LeU => self.exec_v128_binop(@simd.i8x16_le_u)
+    I8x16GeS => self.exec_v128_binop(@simd.i8x16_ge_s)
+    I8x16GeU => self.exec_v128_binop(@simd.i8x16_ge_u)
 
     // i8x16 arithmetic
-    I8x16Add => self.exec_v128_binop_i8(fn(a, b) { ((a + b) & 0xFF).to_byte() })
-    I8x16Sub => self.exec_v128_binop_i8(fn(a, b) { ((a - b) & 0xFF).to_byte() })
-    I8x16AddSatS => self.exec_v128_binop_i8(fn(a, b) { sat_add_i8_s(a, b) })
-    I8x16AddSatU => self.exec_v128_binop_i8(fn(a, b) { sat_add_i8_u(a, b) })
-    I8x16SubSatS => self.exec_v128_binop_i8(fn(a, b) { sat_sub_i8_s(a, b) })
-    I8x16SubSatU => self.exec_v128_binop_i8(fn(a, b) { sat_sub_i8_u(a, b) })
-    I8x16MinS =>
-      self.exec_v128_binop_i8(fn(a, b) {
-        if sign_i8(a) < sign_i8(b) {
-          a.to_byte()
-        } else {
-          b.to_byte()
-        }
-      })
-    I8x16MinU =>
-      self.exec_v128_binop_i8(fn(a, b) {
-        if a < b {
-          a.to_byte()
-        } else {
-          b.to_byte()
-        }
-      })
-    I8x16MaxS =>
-      self.exec_v128_binop_i8(fn(a, b) {
-        if sign_i8(a) > sign_i8(b) {
-          a.to_byte()
-        } else {
-          b.to_byte()
-        }
-      })
-    I8x16MaxU =>
-      self.exec_v128_binop_i8(fn(a, b) {
-        if a > b {
-          a.to_byte()
-        } else {
-          b.to_byte()
-        }
-      })
-    I8x16AvgrU =>
-      self.exec_v128_binop_i8(fn(a, b) { ((a + b + 1) / 2).to_byte() })
-    I8x16Abs =>
-      self.exec_v128_unop_i8(fn(a) {
-        if sign_i8(a) < 0 {
-          (-sign_i8(a) & 0xFF).to_byte()
-        } else {
-          a.to_byte()
-        }
-      })
-    I8x16Neg => self.exec_v128_unop_i8(fn(a) { (-a & 0xFF).to_byte() })
-    I8x16Popcnt => self.exec_v128_unop_i8(fn(a) { popcount8(a).to_byte() })
+    I8x16Add => self.exec_v128_binop(@simd.i8x16_add)
+    I8x16Sub => self.exec_v128_binop(@simd.i8x16_sub)
+    I8x16AddSatS => self.exec_v128_binop(@simd.i8x16_add_sat_s)
+    I8x16AddSatU => self.exec_v128_binop(@simd.i8x16_add_sat_u)
+    I8x16SubSatS => self.exec_v128_binop(@simd.i8x16_sub_sat_s)
+    I8x16SubSatU => self.exec_v128_binop(@simd.i8x16_sub_sat_u)
+    I8x16MinS => self.exec_v128_binop(@simd.i8x16_min_s)
+    I8x16MinU => self.exec_v128_binop(@simd.i8x16_min_u)
+    I8x16MaxS => self.exec_v128_binop(@simd.i8x16_max_s)
+    I8x16MaxU => self.exec_v128_binop(@simd.i8x16_max_u)
+    I8x16AvgrU => self.exec_v128_binop(@simd.i8x16_avgr_u)
+    I8x16Abs => self.exec_v128_unop(@simd.i8x16_abs)
+    I8x16Neg => self.exec_v128_unop(@simd.i8x16_neg)
+    I8x16Popcnt => self.exec_v128_unop(@simd.i8x16_popcnt)
     I8x16AllTrue => {
       let v = self.stack.pop_v128()
-      let all = for i in 0..<16 {
-        if v[i] == b'\x00' {
-          break false
-        }
-      } nobreak {
-        true
-      }
-      self.stack.push(I32(if all { 1 } else { 0 }))
+      self.stack.push(I32(if @simd.i8x16_all_true(v) { 1 } else { 0 }))
     }
     I8x16Bitmask => {
       let v = self.stack.pop_v128()
-      let mut result = 0
-      for i in 0..<16 {
-        if v[i].to_int() >= 128 {
-          result = result | (1 << i)
-        }
-      }
-      self.stack.push(I32(result))
+      self.stack.push(I32(@simd.i8x16_bitmask(v)))
     }
-    I8x16Shl => {
-      let shift = self.stack.pop_i32() & 7 // mod 8
-      let v = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<16 {
-        buf.write_byte(((v[i].to_int() << shift) & 0xFF).to_byte())
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    I8x16ShrS => {
-      let shift = self.stack.pop_i32() & 7
-      let v = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<16 {
-        let signed = sign_i8(v[i].to_int())
-        buf.write_byte(((signed >> shift) & 0xFF).to_byte())
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    I8x16ShrU => {
-      let shift = self.stack.pop_i32() & 7
-      let v = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<16 {
-        buf.write_byte((v[i].to_int() >> shift).to_byte())
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    I8x16NarrowI16x8S => {
-      let b = self.stack.pop_v128()
-      let a = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<8 {
-        let va = get_i16_lane(a, i)
-        buf.write_byte(sat_i16_to_i8_s(va))
-      }
-      for i in 0..<8 {
-        let vb = get_i16_lane(b, i)
-        buf.write_byte(sat_i16_to_i8_s(vb))
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    I8x16NarrowI16x8U => {
-      let b = self.stack.pop_v128()
-      let a = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<8 {
-        let va = get_i16_lane(a, i)
-        buf.write_byte(sat_i16_to_u8(va))
-      }
-      for i in 0..<8 {
-        let vb = get_i16_lane(b, i)
-        buf.write_byte(sat_i16_to_u8(vb))
-      }
-      self.stack.push(V128(buf.contents()))
-    }
+    I8x16Shl => self.exec_v128_shift(@simd.i8x16_shl)
+    I8x16ShrS => self.exec_v128_shift(@simd.i8x16_shr_s)
+    I8x16ShrU => self.exec_v128_shift(@simd.i8x16_shr_u)
+    I8x16NarrowI16x8S => self.exec_v128_binop(@simd.i8x16_narrow_i16x8_s)
+    I8x16NarrowI16x8U => self.exec_v128_binop(@simd.i8x16_narrow_i16x8_u)
 
     // i16x8 comparisons
-    I16x8Eq => self.exec_v128_cmp_i16(fn(a, b) { a == b })
-    I16x8Ne => self.exec_v128_cmp_i16(fn(a, b) { a != b })
-    I16x8LtS => self.exec_v128_cmp_i16(fn(a, b) { sign_i16(a) < sign_i16(b) })
-    I16x8LtU => self.exec_v128_cmp_i16(fn(a, b) { a < b })
-    I16x8GtS => self.exec_v128_cmp_i16(fn(a, b) { sign_i16(a) > sign_i16(b) })
-    I16x8GtU => self.exec_v128_cmp_i16(fn(a, b) { a > b })
-    I16x8LeS => self.exec_v128_cmp_i16(fn(a, b) { sign_i16(a) <= sign_i16(b) })
-    I16x8LeU => self.exec_v128_cmp_i16(fn(a, b) { a <= b })
-    I16x8GeS => self.exec_v128_cmp_i16(fn(a, b) { sign_i16(a) >= sign_i16(b) })
-    I16x8GeU => self.exec_v128_cmp_i16(fn(a, b) { a >= b })
+    I16x8Eq => self.exec_v128_binop(@simd.i16x8_eq)
+    I16x8Ne => self.exec_v128_binop(@simd.i16x8_ne)
+    I16x8LtS => self.exec_v128_binop(@simd.i16x8_lt_s)
+    I16x8LtU => self.exec_v128_binop(@simd.i16x8_lt_u)
+    I16x8GtS => self.exec_v128_binop(@simd.i16x8_gt_s)
+    I16x8GtU => self.exec_v128_binop(@simd.i16x8_gt_u)
+    I16x8LeS => self.exec_v128_binop(@simd.i16x8_le_s)
+    I16x8LeU => self.exec_v128_binop(@simd.i16x8_le_u)
+    I16x8GeS => self.exec_v128_binop(@simd.i16x8_ge_s)
+    I16x8GeU => self.exec_v128_binop(@simd.i16x8_ge_u)
 
     // i16x8 arithmetic
-    I16x8Add => self.exec_v128_binop_i16(fn(a, b) { (a + b) & 0xFFFF })
-    I16x8Sub => self.exec_v128_binop_i16(fn(a, b) { (a - b) & 0xFFFF })
-    I16x8Mul => self.exec_v128_binop_i16(fn(a, b) { (a * b) & 0xFFFF })
-    I16x8AddSatS => self.exec_v128_binop_i16(fn(a, b) { sat_add_i16_s(a, b) })
-    I16x8AddSatU => self.exec_v128_binop_i16(fn(a, b) { sat_add_i16_u(a, b) })
-    I16x8SubSatS => self.exec_v128_binop_i16(fn(a, b) { sat_sub_i16_s(a, b) })
-    I16x8SubSatU => self.exec_v128_binop_i16(fn(a, b) { sat_sub_i16_u(a, b) })
-    I16x8MinS =>
-      self.exec_v128_binop_i16(fn(a, b) {
-        if sign_i16(a) < sign_i16(b) {
-          a
-        } else {
-          b
-        }
-      })
-    I16x8MinU =>
-      self.exec_v128_binop_i16(fn(a, b) { if a < b { a } else { b } })
-    I16x8MaxS =>
-      self.exec_v128_binop_i16(fn(a, b) {
-        if sign_i16(a) > sign_i16(b) {
-          a
-        } else {
-          b
-        }
-      })
-    I16x8MaxU =>
-      self.exec_v128_binop_i16(fn(a, b) { if a > b { a } else { b } })
-    I16x8AvgrU => self.exec_v128_binop_i16(fn(a, b) { (a + b + 1) / 2 })
-    I16x8Abs =>
-      self.exec_v128_unop_i16(fn(a) {
-        if sign_i16(a) < 0 {
-          -sign_i16(a) & 0xFFFF
-        } else {
-          a
-        }
-      })
-    I16x8Neg => self.exec_v128_unop_i16(fn(a) { -a & 0xFFFF })
-    I16x8Q15MulrSatS =>
-      self.exec_v128_binop_i16(fn(a, b) {
-        let sa = sign_i16(a)
-        let sb = sign_i16(b)
-        let result = (sa * sb + 0x4000) >> 15
-        // saturate
-        if result > 32767 {
-          32767
-        } else if result < -32768 {
-          -32768 & 0xFFFF
-        } else {
-          result & 0xFFFF
-        }
-      })
+    I16x8Add => self.exec_v128_binop(@simd.i16x8_add)
+    I16x8Sub => self.exec_v128_binop(@simd.i16x8_sub)
+    I16x8Mul => self.exec_v128_binop(@simd.i16x8_mul)
+    I16x8AddSatS => self.exec_v128_binop(@simd.i16x8_add_sat_s)
+    I16x8AddSatU => self.exec_v128_binop(@simd.i16x8_add_sat_u)
+    I16x8SubSatS => self.exec_v128_binop(@simd.i16x8_sub_sat_s)
+    I16x8SubSatU => self.exec_v128_binop(@simd.i16x8_sub_sat_u)
+    I16x8MinS => self.exec_v128_binop(@simd.i16x8_min_s)
+    I16x8MinU => self.exec_v128_binop(@simd.i16x8_min_u)
+    I16x8MaxS => self.exec_v128_binop(@simd.i16x8_max_s)
+    I16x8MaxU => self.exec_v128_binop(@simd.i16x8_max_u)
+    I16x8AvgrU => self.exec_v128_binop(@simd.i16x8_avgr_u)
+    I16x8Abs => self.exec_v128_unop(@simd.i16x8_abs)
+    I16x8Neg => self.exec_v128_unop(@simd.i16x8_neg)
+    I16x8Q15MulrSatS => self.exec_v128_binop(@simd.i16x8_q15mulr_sat_s)
     I16x8AllTrue => {
       let v = self.stack.pop_v128()
-      let all = for i in 0..<8 {
-        if get_i16_lane(v, i) == 0 {
-          break false
-        }
-      } nobreak {
-        true
-      }
-      self.stack.push(I32(if all { 1 } else { 0 }))
+      self.stack.push(I32(if @simd.i16x8_all_true(v) { 1 } else { 0 }))
     }
     I16x8Bitmask => {
       let v = self.stack.pop_v128()
-      let mut result = 0
-      for i in 0..<8 {
-        if get_i16_lane(v, i) >= 32768 {
-          result = result | (1 << i)
-        }
-      }
-      self.stack.push(I32(result))
+      self.stack.push(I32(@simd.i16x8_bitmask(v)))
     }
-    I16x8Shl => {
-      let shift = self.stack.pop_i32() & 15
-      let v = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<8 {
-        let lane = get_i16_lane(v, i)
-        let shifted = (lane << shift) & 0xFFFF
-        buf.write_byte(shifted.to_byte())
-        buf.write_byte((shifted >> 8).to_byte())
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    I16x8ShrS => {
-      let shift = self.stack.pop_i32() & 15
-      let v = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<8 {
-        let lane = sign_i16(get_i16_lane(v, i))
-        let shifted = (lane >> shift) & 0xFFFF
-        buf.write_byte(shifted.to_byte())
-        buf.write_byte((shifted >> 8).to_byte())
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    I16x8ShrU => {
-      let shift = self.stack.pop_i32() & 15
-      let v = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<8 {
-        let lane = get_i16_lane(v, i)
-        let shifted = lane >> shift
-        buf.write_byte(shifted.to_byte())
-        buf.write_byte((shifted >> 8).to_byte())
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    I16x8NarrowI32x4S => {
-      let b = self.stack.pop_v128()
-      let a = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<4 {
-        let v = sat_i32_to_i16_s(get_i32_lane(a, i))
-        buf.write_byte(v.to_byte())
-        buf.write_byte((v >> 8).to_byte())
-      }
-      for i in 0..<4 {
-        let v = sat_i32_to_i16_s(get_i32_lane(b, i))
-        buf.write_byte(v.to_byte())
-        buf.write_byte((v >> 8).to_byte())
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    I16x8NarrowI32x4U => {
-      let b = self.stack.pop_v128()
-      let a = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<4 {
-        let v = sat_i32_to_u16(get_i32_lane(a, i))
-        buf.write_byte(v.to_byte())
-        buf.write_byte((v >> 8).to_byte())
-      }
-      for i in 0..<4 {
-        let v = sat_i32_to_u16(get_i32_lane(b, i))
-        buf.write_byte(v.to_byte())
-        buf.write_byte((v >> 8).to_byte())
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    I16x8ExtendLowI8x16S => {
-      let v = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<8 {
-        let b = sign_i8(v[i].to_int())
-        buf.write_byte((b & 0xFF).to_byte())
-        buf.write_byte(((b >> 8) & 0xFF).to_byte())
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    I16x8ExtendHighI8x16S => {
-      let v = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 8..<16 {
-        let b = sign_i8(v[i].to_int())
-        buf.write_byte((b & 0xFF).to_byte())
-        buf.write_byte(((b >> 8) & 0xFF).to_byte())
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    I16x8ExtendLowI8x16U => {
-      let v = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<8 {
-        buf.write_byte(v[i])
-        buf.write_byte(b'\x00')
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    I16x8ExtendHighI8x16U => {
-      let v = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 8..<16 {
-        buf.write_byte(v[i])
-        buf.write_byte(b'\x00')
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    I16x8ExtAddPairwiseI8x16S => {
-      let v = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<8 {
-        let a = sign_i8(v[i * 2].to_int())
-        let b = sign_i8(v[i * 2 + 1].to_int())
-        let sum = (a + b) & 0xFFFF
-        buf.write_byte(sum.to_byte())
-        buf.write_byte((sum >> 8).to_byte())
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    I16x8ExtAddPairwiseI8x16U => {
-      let v = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<8 {
-        let a = v[i * 2].to_int()
-        let b = v[i * 2 + 1].to_int()
-        let sum = a + b
-        buf.write_byte(sum.to_byte())
-        buf.write_byte((sum >> 8).to_byte())
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    I16x8ExtMulLowI8x16S => {
-      let b = self.stack.pop_v128()
-      let a = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<8 {
-        let va = sign_i8(a[i].to_int())
-        let vb = sign_i8(b[i].to_int())
-        let prod = (va * vb) & 0xFFFF
-        buf.write_byte(prod.to_byte())
-        buf.write_byte((prod >> 8).to_byte())
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    I16x8ExtMulHighI8x16S => {
-      let b = self.stack.pop_v128()
-      let a = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 8..<16 {
-        let va = sign_i8(a[i].to_int())
-        let vb = sign_i8(b[i].to_int())
-        let prod = (va * vb) & 0xFFFF
-        buf.write_byte(prod.to_byte())
-        buf.write_byte((prod >> 8).to_byte())
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    I16x8ExtMulLowI8x16U => {
-      let b = self.stack.pop_v128()
-      let a = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<8 {
-        let prod = a[i].to_int() * b[i].to_int()
-        buf.write_byte(prod.to_byte())
-        buf.write_byte((prod >> 8).to_byte())
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    I16x8ExtMulHighI8x16U => {
-      let b = self.stack.pop_v128()
-      let a = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 8..<16 {
-        let prod = a[i].to_int() * b[i].to_int()
-        buf.write_byte(prod.to_byte())
-        buf.write_byte((prod >> 8).to_byte())
-      }
-      self.stack.push(V128(buf.contents()))
-    }
+    I16x8Shl => self.exec_v128_shift(@simd.i16x8_shl)
+    I16x8ShrS => self.exec_v128_shift(@simd.i16x8_shr_s)
+    I16x8ShrU => self.exec_v128_shift(@simd.i16x8_shr_u)
+    I16x8NarrowI32x4S => self.exec_v128_binop(@simd.i16x8_narrow_i32x4_s)
+    I16x8NarrowI32x4U => self.exec_v128_binop(@simd.i16x8_narrow_i32x4_u)
+    I16x8ExtendLowI8x16S => self.exec_v128_unop(@simd.i16x8_extend_low_i8x16_s)
+    I16x8ExtendHighI8x16S =>
+      self.exec_v128_unop(@simd.i16x8_extend_high_i8x16_s)
+    I16x8ExtendLowI8x16U => self.exec_v128_unop(@simd.i16x8_extend_low_i8x16_u)
+    I16x8ExtendHighI8x16U =>
+      self.exec_v128_unop(@simd.i16x8_extend_high_i8x16_u)
+    I16x8ExtAddPairwiseI8x16S =>
+      self.exec_v128_unop(@simd.i16x8_extadd_pairwise_i8x16_s)
+    I16x8ExtAddPairwiseI8x16U =>
+      self.exec_v128_unop(@simd.i16x8_extadd_pairwise_i8x16_u)
+    I16x8ExtMulLowI8x16S => self.exec_v128_binop(@simd.i16x8_extmul_low_i8x16_s)
+    I16x8ExtMulHighI8x16S =>
+      self.exec_v128_binop(@simd.i16x8_extmul_high_i8x16_s)
+    I16x8ExtMulLowI8x16U => self.exec_v128_binop(@simd.i16x8_extmul_low_i8x16_u)
+    I16x8ExtMulHighI8x16U =>
+      self.exec_v128_binop(@simd.i16x8_extmul_high_i8x16_u)
 
     // i32x4 comparisons
-    I32x4Eq => self.exec_v128_cmp_i32(fn(a, b) { a == b })
-    I32x4Ne => self.exec_v128_cmp_i32(fn(a, b) { a != b })
-    I32x4LtS => self.exec_v128_cmp_i32(fn(a, b) { a < b }) // i32 is already signed
-    I32x4LtU =>
-      self.exec_v128_cmp_i32(fn(a, b) {
-        a.reinterpret_as_uint() < b.reinterpret_as_uint()
-      })
-    I32x4GtS => self.exec_v128_cmp_i32(fn(a, b) { a > b })
-    I32x4GtU =>
-      self.exec_v128_cmp_i32(fn(a, b) {
-        a.reinterpret_as_uint() > b.reinterpret_as_uint()
-      })
-    I32x4LeS => self.exec_v128_cmp_i32(fn(a, b) { a <= b })
-    I32x4LeU =>
-      self.exec_v128_cmp_i32(fn(a, b) {
-        a.reinterpret_as_uint() <= b.reinterpret_as_uint()
-      })
-    I32x4GeS => self.exec_v128_cmp_i32(fn(a, b) { a >= b })
-    I32x4GeU =>
-      self.exec_v128_cmp_i32(fn(a, b) {
-        a.reinterpret_as_uint() >= b.reinterpret_as_uint()
-      })
+    I32x4Eq => self.exec_v128_binop(@simd.i32x4_eq)
+    I32x4Ne => self.exec_v128_binop(@simd.i32x4_ne)
+    I32x4LtS => self.exec_v128_binop(@simd.i32x4_lt_s)
+    I32x4LtU => self.exec_v128_binop(@simd.i32x4_lt_u)
+    I32x4GtS => self.exec_v128_binop(@simd.i32x4_gt_s)
+    I32x4GtU => self.exec_v128_binop(@simd.i32x4_gt_u)
+    I32x4LeS => self.exec_v128_binop(@simd.i32x4_le_s)
+    I32x4LeU => self.exec_v128_binop(@simd.i32x4_le_u)
+    I32x4GeS => self.exec_v128_binop(@simd.i32x4_ge_s)
+    I32x4GeU => self.exec_v128_binop(@simd.i32x4_ge_u)
 
     // i32x4 arithmetic
-    I32x4Add => self.exec_v128_binop_i32(fn(a, b) { a + b })
-    I32x4Sub => self.exec_v128_binop_i32(fn(a, b) { a - b })
-    I32x4Mul => self.exec_v128_binop_i32(fn(a, b) { a * b })
-    I32x4MinS =>
-      self.exec_v128_binop_i32(fn(a, b) { if a < b { a } else { b } })
-    I32x4MinU =>
-      self.exec_v128_binop_i32(fn(a, b) {
-        if a.reinterpret_as_uint() < b.reinterpret_as_uint() {
-          a
-        } else {
-          b
-        }
-      })
-    I32x4MaxS =>
-      self.exec_v128_binop_i32(fn(a, b) { if a > b { a } else { b } })
-    I32x4MaxU =>
-      self.exec_v128_binop_i32(fn(a, b) {
-        if a.reinterpret_as_uint() > b.reinterpret_as_uint() {
-          a
-        } else {
-          b
-        }
-      })
-    I32x4Abs => self.exec_v128_unop_i32(fn(a) { if a < 0 { -a } else { a } })
-    I32x4Neg => self.exec_v128_unop_i32(fn(a) { -a })
+    I32x4Add => self.exec_v128_binop(@simd.i32x4_add)
+    I32x4Sub => self.exec_v128_binop(@simd.i32x4_sub)
+    I32x4Mul => self.exec_v128_binop(@simd.i32x4_mul)
+    I32x4MinS => self.exec_v128_binop(@simd.i32x4_min_s)
+    I32x4MinU => self.exec_v128_binop(@simd.i32x4_min_u)
+    I32x4MaxS => self.exec_v128_binop(@simd.i32x4_max_s)
+    I32x4MaxU => self.exec_v128_binop(@simd.i32x4_max_u)
+    I32x4Abs => self.exec_v128_unop(@simd.i32x4_abs)
+    I32x4Neg => self.exec_v128_unop(@simd.i32x4_neg)
     I32x4AllTrue => {
       let v = self.stack.pop_v128()
-      let all = for i in 0..<4 {
-        if get_i32_lane(v, i) == 0 {
-          break false
-        }
-      } nobreak {
-        true
-      }
-      self.stack.push(I32(if all { 1 } else { 0 }))
+      self.stack.push(I32(if @simd.i32x4_all_true(v) { 1 } else { 0 }))
     }
     I32x4Bitmask => {
       let v = self.stack.pop_v128()
-      let mut result = 0
-      for i in 0..<4 {
-        if get_i32_lane(v, i) < 0 {
-          result = result | (1 << i)
-        }
-      }
-      self.stack.push(I32(result))
+      self.stack.push(I32(@simd.i32x4_bitmask(v)))
     }
-    I32x4Shl => {
-      let shift = self.stack.pop_i32() & 31
-      let v = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<4 {
-        let lane = get_i32_lane(v, i) << shift
-        buf.write_int_le(lane)
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    I32x4ShrS => {
-      let shift = self.stack.pop_i32() & 31
-      let v = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<4 {
-        let lane = get_i32_lane(v, i) >> shift
-        buf.write_int_le(lane)
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    I32x4ShrU => {
-      let shift = self.stack.pop_i32() & 31
-      let v = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<4 {
-        let lane = get_i32_lane(v, i).reinterpret_as_uint() >> shift
-        buf.write_int_le(lane.reinterpret_as_int())
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    I32x4ExtendLowI16x8S => {
-      let v = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<4 {
-        let h = sign_i16(get_i16_lane(v, i))
-        buf.write_int_le(h)
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    I32x4ExtendHighI16x8S => {
-      let v = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 4..<8 {
-        let h = sign_i16(get_i16_lane(v, i))
-        buf.write_int_le(h)
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    I32x4ExtendLowI16x8U => {
-      let v = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<4 {
-        buf.write_int_le(get_i16_lane(v, i))
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    I32x4ExtendHighI16x8U => {
-      let v = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 4..<8 {
-        buf.write_int_le(get_i16_lane(v, i))
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    I32x4ExtAddPairwiseI16x8S => {
-      let v = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<4 {
-        let a = sign_i16(get_i16_lane(v, i * 2))
-        let b = sign_i16(get_i16_lane(v, i * 2 + 1))
-        buf.write_int_le(a + b)
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    I32x4ExtAddPairwiseI16x8U => {
-      let v = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<4 {
-        let a = get_i16_lane(v, i * 2)
-        let b = get_i16_lane(v, i * 2 + 1)
-        buf.write_int_le(a + b)
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    I32x4ExtMulLowI16x8S => {
-      let b = self.stack.pop_v128()
-      let a = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<4 {
-        let va = sign_i16(get_i16_lane(a, i))
-        let vb = sign_i16(get_i16_lane(b, i))
-        buf.write_int_le(va * vb)
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    I32x4ExtMulHighI16x8S => {
-      let b = self.stack.pop_v128()
-      let a = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 4..<8 {
-        let va = sign_i16(get_i16_lane(a, i))
-        let vb = sign_i16(get_i16_lane(b, i))
-        buf.write_int_le(va * vb)
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    I32x4ExtMulLowI16x8U => {
-      let b = self.stack.pop_v128()
-      let a = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<4 {
-        buf.write_int_le(get_i16_lane(a, i) * get_i16_lane(b, i))
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    I32x4ExtMulHighI16x8U => {
-      let b = self.stack.pop_v128()
-      let a = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 4..<8 {
-        buf.write_int_le(get_i16_lane(a, i) * get_i16_lane(b, i))
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    I32x4DotI16x8S => {
-      let b = self.stack.pop_v128()
-      let a = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<4 {
-        let a0 = sign_i16(get_i16_lane(a, i * 2))
-        let a1 = sign_i16(get_i16_lane(a, i * 2 + 1))
-        let b0 = sign_i16(get_i16_lane(b, i * 2))
-        let b1 = sign_i16(get_i16_lane(b, i * 2 + 1))
-        buf.write_int_le(a0 * b0 + a1 * b1)
-      }
-      self.stack.push(V128(buf.contents()))
-    }
+    I32x4Shl => self.exec_v128_shift(@simd.i32x4_shl)
+    I32x4ShrS => self.exec_v128_shift(@simd.i32x4_shr_s)
+    I32x4ShrU => self.exec_v128_shift(@simd.i32x4_shr_u)
+    I32x4ExtendLowI16x8S => self.exec_v128_unop(@simd.i32x4_extend_low_i16x8_s)
+    I32x4ExtendHighI16x8S =>
+      self.exec_v128_unop(@simd.i32x4_extend_high_i16x8_s)
+    I32x4ExtendLowI16x8U => self.exec_v128_unop(@simd.i32x4_extend_low_i16x8_u)
+    I32x4ExtendHighI16x8U =>
+      self.exec_v128_unop(@simd.i32x4_extend_high_i16x8_u)
+    I32x4ExtAddPairwiseI16x8S =>
+      self.exec_v128_unop(@simd.i32x4_extadd_pairwise_i16x8_s)
+    I32x4ExtAddPairwiseI16x8U =>
+      self.exec_v128_unop(@simd.i32x4_extadd_pairwise_i16x8_u)
+    I32x4ExtMulLowI16x8S => self.exec_v128_binop(@simd.i32x4_extmul_low_i16x8_s)
+    I32x4ExtMulHighI16x8S =>
+      self.exec_v128_binop(@simd.i32x4_extmul_high_i16x8_s)
+    I32x4ExtMulLowI16x8U => self.exec_v128_binop(@simd.i32x4_extmul_low_i16x8_u)
+    I32x4ExtMulHighI16x8U =>
+      self.exec_v128_binop(@simd.i32x4_extmul_high_i16x8_u)
+    I32x4DotI16x8S => self.exec_v128_binop(@simd.i32x4_dot_i16x8_s)
 
     // i64x2 comparisons
-    I64x2Eq => self.exec_v128_cmp_i64(fn(a, b) { a == b })
-    I64x2Ne => self.exec_v128_cmp_i64(fn(a, b) { a != b })
-    I64x2LtS => self.exec_v128_cmp_i64(fn(a, b) { a < b })
-    I64x2GtS => self.exec_v128_cmp_i64(fn(a, b) { a > b })
-    I64x2LeS => self.exec_v128_cmp_i64(fn(a, b) { a <= b })
-    I64x2GeS => self.exec_v128_cmp_i64(fn(a, b) { a >= b })
+    I64x2Eq => self.exec_v128_binop(@simd.i64x2_eq)
+    I64x2Ne => self.exec_v128_binop(@simd.i64x2_ne)
+    I64x2LtS => self.exec_v128_binop(@simd.i64x2_lt_s)
+    I64x2GtS => self.exec_v128_binop(@simd.i64x2_gt_s)
+    I64x2LeS => self.exec_v128_binop(@simd.i64x2_le_s)
+    I64x2GeS => self.exec_v128_binop(@simd.i64x2_ge_s)
 
     // i64x2 arithmetic
-    I64x2Add => self.exec_v128_binop_i64(fn(a, b) { a + b })
-    I64x2Sub => self.exec_v128_binop_i64(fn(a, b) { a - b })
-    I64x2Mul => self.exec_v128_binop_i64(fn(a, b) { a * b })
-    I64x2Abs => self.exec_v128_unop_i64(fn(a) { if a < 0L { -a } else { a } })
-    I64x2Neg => self.exec_v128_unop_i64(fn(a) { -a })
+    I64x2Add => self.exec_v128_binop(@simd.i64x2_add)
+    I64x2Sub => self.exec_v128_binop(@simd.i64x2_sub)
+    I64x2Mul => self.exec_v128_binop(@simd.i64x2_mul)
+    I64x2Abs => self.exec_v128_unop(@simd.i64x2_abs)
+    I64x2Neg => self.exec_v128_unop(@simd.i64x2_neg)
     I64x2AllTrue => {
       let v = self.stack.pop_v128()
-      let all = for i in 0..<2 {
-        if get_i64_lane(v, i) == 0L {
-          break false
-        }
-      } nobreak {
-        true
-      }
-      self.stack.push(I32(if all { 1 } else { 0 }))
+      self.stack.push(I32(if @simd.i64x2_all_true(v) { 1 } else { 0 }))
     }
     I64x2Bitmask => {
       let v = self.stack.pop_v128()
-      let mut result = 0
-      for i in 0..<2 {
-        if get_i64_lane(v, i) < 0L {
-          result = result | (1 << i)
-        }
-      }
-      self.stack.push(I32(result))
+      self.stack.push(I32(@simd.i64x2_bitmask(v)))
     }
-    I64x2Shl => {
-      let shift = self.stack.pop_i32() & 63
-      let v = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<2 {
-        let lane = get_i64_lane(v, i) << shift
-        buf.write_int64_le(lane)
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    I64x2ShrS => {
-      let shift = self.stack.pop_i32() & 63
-      let v = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<2 {
-        let lane = get_i64_lane(v, i) >> shift
-        buf.write_int64_le(lane)
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    I64x2ShrU => {
-      let shift = self.stack.pop_i32() & 63
-      let v = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<2 {
-        let lane = get_i64_lane(v, i).reinterpret_as_uint64() >> shift
-        buf.write_int64_le(lane.reinterpret_as_int64())
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    I64x2ExtendLowI32x4S => {
-      let v = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<2 {
-        buf.write_int64_le(get_i32_lane(v, i).to_int64())
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    I64x2ExtendHighI32x4S => {
-      let v = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 2..<4 {
-        buf.write_int64_le(get_i32_lane(v, i).to_int64())
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    I64x2ExtendLowI32x4U => {
-      let v = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<2 {
-        buf.write_int64_le(get_i32_lane(v, i).reinterpret_as_uint().to_int64())
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    I64x2ExtendHighI32x4U => {
-      let v = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 2..<4 {
-        buf.write_int64_le(get_i32_lane(v, i).reinterpret_as_uint().to_int64())
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    I64x2ExtMulLowI32x4S => {
-      let b = self.stack.pop_v128()
-      let a = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<2 {
-        let va = get_i32_lane(a, i).to_int64()
-        let vb = get_i32_lane(b, i).to_int64()
-        buf.write_int64_le(va * vb)
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    I64x2ExtMulHighI32x4S => {
-      let b = self.stack.pop_v128()
-      let a = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 2..<4 {
-        let va = get_i32_lane(a, i).to_int64()
-        let vb = get_i32_lane(b, i).to_int64()
-        buf.write_int64_le(va * vb)
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    I64x2ExtMulLowI32x4U => {
-      let b = self.stack.pop_v128()
-      let a = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<2 {
-        let va = get_i32_lane(a, i).reinterpret_as_uint().to_int64()
-        let vb = get_i32_lane(b, i).reinterpret_as_uint().to_int64()
-        buf.write_int64_le(va * vb)
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    I64x2ExtMulHighI32x4U => {
-      let b = self.stack.pop_v128()
-      let a = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 2..<4 {
-        let va = get_i32_lane(a, i).reinterpret_as_uint().to_int64()
-        let vb = get_i32_lane(b, i).reinterpret_as_uint().to_int64()
-        buf.write_int64_le(va * vb)
-      }
-      self.stack.push(V128(buf.contents()))
-    }
+    I64x2Shl => self.exec_v128_shift(@simd.i64x2_shl)
+    I64x2ShrS => self.exec_v128_shift(@simd.i64x2_shr_s)
+    I64x2ShrU => self.exec_v128_shift(@simd.i64x2_shr_u)
+    I64x2ExtendLowI32x4S => self.exec_v128_unop(@simd.i64x2_extend_low_i32x4_s)
+    I64x2ExtendHighI32x4S =>
+      self.exec_v128_unop(@simd.i64x2_extend_high_i32x4_s)
+    I64x2ExtendLowI32x4U => self.exec_v128_unop(@simd.i64x2_extend_low_i32x4_u)
+    I64x2ExtendHighI32x4U =>
+      self.exec_v128_unop(@simd.i64x2_extend_high_i32x4_u)
+    I64x2ExtMulLowI32x4S => self.exec_v128_binop(@simd.i64x2_extmul_low_i32x4_s)
+    I64x2ExtMulHighI32x4S =>
+      self.exec_v128_binop(@simd.i64x2_extmul_high_i32x4_s)
+    I64x2ExtMulLowI32x4U => self.exec_v128_binop(@simd.i64x2_extmul_low_i32x4_u)
+    I64x2ExtMulHighI32x4U =>
+      self.exec_v128_binop(@simd.i64x2_extmul_high_i32x4_u)
 
     // f32x4 comparisons
-    F32x4Eq => self.exec_v128_cmp_f32(fn(a, b) { a == b })
-    F32x4Ne => self.exec_v128_cmp_f32(fn(a, b) { a != b })
-    F32x4Lt => self.exec_v128_cmp_f32(fn(a, b) { a < b })
-    F32x4Gt => self.exec_v128_cmp_f32(fn(a, b) { a > b })
-    F32x4Le => self.exec_v128_cmp_f32(fn(a, b) { a <= b })
-    F32x4Ge => self.exec_v128_cmp_f32(fn(a, b) { a >= b })
+    F32x4Eq => self.exec_v128_binop(@simd.f32x4_eq)
+    F32x4Ne => self.exec_v128_binop(@simd.f32x4_ne)
+    F32x4Lt => self.exec_v128_binop(@simd.f32x4_lt)
+    F32x4Gt => self.exec_v128_binop(@simd.f32x4_gt)
+    F32x4Le => self.exec_v128_binop(@simd.f32x4_le)
+    F32x4Ge => self.exec_v128_binop(@simd.f32x4_ge)
 
     // f32x4 arithmetic
-    F32x4Add => self.exec_v128_binop_f32(fn(a, b) { a + b })
-    F32x4Sub => self.exec_v128_binop_f32(fn(a, b) { a - b })
-    F32x4Mul => self.exec_v128_binop_f32(fn(a, b) { a * b })
-    F32x4Div => self.exec_v128_binop_f32(fn(a, b) { a / b })
-    F32x4Min => self.exec_v128_binop_f32(fn(a, b) { f32_min(a, b) })
-    F32x4Max => self.exec_v128_binop_f32(fn(a, b) { f32_max(a, b) })
-    F32x4Pmin =>
-      self.exec_v128_binop_f32(fn(a, b) { if b < a { b } else { a } })
-    F32x4Pmax =>
-      self.exec_v128_binop_f32(fn(a, b) { if a < b { b } else { a } })
-    F32x4Abs => self.exec_v128_unop_f32(f32_abs_bits)
-    F32x4Neg => self.exec_v128_unop_f32(f32_neg_bits)
-    F32x4Sqrt => self.exec_v128_unop_f32(fn(a) { a.sqrt() })
-    F32x4Ceil => self.exec_v128_unop_f32(f32_ceil_signed)
-    F32x4Floor => self.exec_v128_unop_f32(f32_floor_signed)
-    F32x4Trunc => self.exec_v128_unop_f32(f32_trunc_signed)
-    F32x4Nearest => self.exec_v128_unop_f32(f32_nearest_signed)
+    F32x4Add => self.exec_v128_binop(@simd.f32x4_add)
+    F32x4Sub => self.exec_v128_binop(@simd.f32x4_sub)
+    F32x4Mul => self.exec_v128_binop(@simd.f32x4_mul)
+    F32x4Div => self.exec_v128_binop(@simd.f32x4_div)
+    F32x4Min =>
+      self.exec_v128_binop(fn(a, b) { quiet_f32x4_nans(@simd.f32x4_min(a, b)) })
+    F32x4Max =>
+      self.exec_v128_binop(fn(a, b) { quiet_f32x4_nans(@simd.f32x4_max(a, b)) })
+    F32x4Pmin => self.exec_v128_binop(@simd.f32x4_pmin)
+    F32x4Pmax => self.exec_v128_binop(@simd.f32x4_pmax)
+    F32x4Abs => self.exec_v128_unop(@simd.f32x4_abs)
+    F32x4Neg => self.exec_v128_unop(@simd.f32x4_neg)
+    F32x4Sqrt => self.exec_v128_unop(@simd.f32x4_sqrt)
+    F32x4Ceil =>
+      self.exec_v128_unop(fn(a) { quiet_f32x4_nans(@simd.f32x4_ceil(a)) })
+    F32x4Floor =>
+      self.exec_v128_unop(fn(a) { quiet_f32x4_nans(@simd.f32x4_floor(a)) })
+    F32x4Trunc =>
+      self.exec_v128_unop(fn(a) { quiet_f32x4_nans(@simd.f32x4_trunc(a)) })
+    F32x4Nearest =>
+      self.exec_v128_unop(fn(a) { quiet_f32x4_nans(@simd.f32x4_nearest(a)) })
 
     // f64x2 comparisons
-    F64x2Eq => self.exec_v128_cmp_f64(fn(a, b) { a == b })
-    F64x2Ne => self.exec_v128_cmp_f64(fn(a, b) { a != b })
-    F64x2Lt => self.exec_v128_cmp_f64(fn(a, b) { a < b })
-    F64x2Gt => self.exec_v128_cmp_f64(fn(a, b) { a > b })
-    F64x2Le => self.exec_v128_cmp_f64(fn(a, b) { a <= b })
-    F64x2Ge => self.exec_v128_cmp_f64(fn(a, b) { a >= b })
+    F64x2Eq => self.exec_v128_binop(@simd.f64x2_eq)
+    F64x2Ne => self.exec_v128_binop(@simd.f64x2_ne)
+    F64x2Lt => self.exec_v128_binop(@simd.f64x2_lt)
+    F64x2Gt => self.exec_v128_binop(@simd.f64x2_gt)
+    F64x2Le => self.exec_v128_binop(@simd.f64x2_le)
+    F64x2Ge => self.exec_v128_binop(@simd.f64x2_ge)
 
     // f64x2 arithmetic
-    F64x2Add => self.exec_v128_binop_f64(fn(a, b) { a + b })
-    F64x2Sub => self.exec_v128_binop_f64(fn(a, b) { a - b })
-    F64x2Mul => self.exec_v128_binop_f64(fn(a, b) { a * b })
-    F64x2Div => self.exec_v128_binop_f64(fn(a, b) { a / b })
-    F64x2Min => self.exec_v128_binop_f64(fn(a, b) { f64_min(a, b) })
-    F64x2Max => self.exec_v128_binop_f64(fn(a, b) { f64_max(a, b) })
-    F64x2Pmin =>
-      self.exec_v128_binop_f64(fn(a, b) { if b < a { b } else { a } })
-    F64x2Pmax =>
-      self.exec_v128_binop_f64(fn(a, b) { if a < b { b } else { a } })
-    F64x2Abs => self.exec_v128_unop_f64(f64_abs_bits)
-    F64x2Neg => self.exec_v128_unop_f64(f64_neg_bits)
-    F64x2Sqrt => self.exec_v128_unop_f64(fn(a) { a.sqrt() })
-    F64x2Ceil => self.exec_v128_unop_f64(f64_ceil_signed)
-    F64x2Floor => self.exec_v128_unop_f64(f64_floor_signed)
-    F64x2Trunc => self.exec_v128_unop_f64(f64_trunc_signed)
-    F64x2Nearest => self.exec_v128_unop_f64(f64_nearest_signed)
+    F64x2Add => self.exec_v128_binop(@simd.f64x2_add)
+    F64x2Sub => self.exec_v128_binop(@simd.f64x2_sub)
+    F64x2Mul => self.exec_v128_binop(@simd.f64x2_mul)
+    F64x2Div => self.exec_v128_binop(@simd.f64x2_div)
+    F64x2Min =>
+      self.exec_v128_binop(fn(a, b) { quiet_f64x2_nans(@simd.f64x2_min(a, b)) })
+    F64x2Max =>
+      self.exec_v128_binop(fn(a, b) { quiet_f64x2_nans(@simd.f64x2_max(a, b)) })
+    F64x2Pmin => self.exec_v128_binop(@simd.f64x2_pmin)
+    F64x2Pmax => self.exec_v128_binop(@simd.f64x2_pmax)
+    F64x2Abs => self.exec_v128_unop(@simd.f64x2_abs)
+    F64x2Neg => self.exec_v128_unop(@simd.f64x2_neg)
+    F64x2Sqrt => self.exec_v128_unop(@simd.f64x2_sqrt)
+    F64x2Ceil =>
+      self.exec_v128_unop(fn(a) { quiet_f64x2_nans(@simd.f64x2_ceil(a)) })
+    F64x2Floor =>
+      self.exec_v128_unop(fn(a) { quiet_f64x2_nans(@simd.f64x2_floor(a)) })
+    F64x2Trunc =>
+      self.exec_v128_unop(fn(a) { quiet_f64x2_nans(@simd.f64x2_trunc(a)) })
+    F64x2Nearest =>
+      self.exec_v128_unop(fn(a) { quiet_f64x2_nans(@simd.f64x2_nearest(a)) })
 
     // Conversions
-    I32x4TruncSatF32x4S => {
-      let v = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<4 {
-        let f = get_f32_lane(v, i)
-        let r = trunc_sat_f32_to_i32_s(f)
-        buf.write_int_le(r)
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    I32x4TruncSatF32x4U => {
-      let v = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<4 {
-        let f = get_f32_lane(v, i)
-        let r = trunc_sat_f32_to_u32(f)
-        buf.write_int_le(r.reinterpret_as_int())
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    F32x4ConvertI32x4S => {
-      let v = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<4 {
-        let n = get_i32_lane(v, i)
-        buf.write_float_le(Float::from_int(n))
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    F32x4ConvertI32x4U => {
-      let v = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<4 {
-        let n = get_i32_lane(v, i).reinterpret_as_uint().to_int64().to_double()
-        buf.write_float_le(Float::from_double(n))
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    I32x4TruncSatF64x2SZero => {
-      let v = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<2 {
-        let f = get_f64_lane(v, i)
-        let r = trunc_sat_f64_to_i32_s(f)
-        buf.write_int_le(r)
-      }
-      buf.write_int_le(0)
-      buf.write_int_le(0)
-      self.stack.push(V128(buf.contents()))
-    }
-    I32x4TruncSatF64x2UZero => {
-      let v = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<2 {
-        let f = get_f64_lane(v, i)
-        let r = trunc_sat_f64_to_u32(f)
-        buf.write_int_le(r.reinterpret_as_int())
-      }
-      buf.write_int_le(0)
-      buf.write_int_le(0)
-      self.stack.push(V128(buf.contents()))
-    }
-    F64x2ConvertLowI32x4S => {
-      let v = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<2 {
-        let n = get_i32_lane(v, i)
-        buf.write_double_le(n.to_double())
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    F64x2ConvertLowI32x4U => {
-      let v = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<2 {
-        let n = get_i32_lane(v, i).reinterpret_as_uint().to_int64().to_double()
-        buf.write_double_le(n)
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    F32x4DemoteF64x2Zero => {
-      let v = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<2 {
-        let f = get_f64_lane(v, i)
-        buf.write_float_le(Float::from_double(f))
-      }
-      buf.write_float_le(0.0)
-      buf.write_float_le(0.0)
-      self.stack.push(V128(buf.contents()))
-    }
-    F64x2PromoteLowF32x4 => {
-      let v = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<2 {
-        let f = get_f32_lane(v, i)
-        buf.write_double_le(f.to_double())
-      }
-      self.stack.push(V128(buf.contents()))
-    }
+    I32x4TruncSatF32x4S => self.exec_v128_unop(@simd.i32x4_trunc_sat_f32x4_s)
+    I32x4TruncSatF32x4U => self.exec_v128_unop(@simd.i32x4_trunc_sat_f32x4_u)
+    F32x4ConvertI32x4S => self.exec_v128_unop(@simd.f32x4_convert_i32x4_s)
+    F32x4ConvertI32x4U => self.exec_v128_unop(@simd.f32x4_convert_i32x4_u)
+    I32x4TruncSatF64x2SZero =>
+      self.exec_v128_unop(@simd.i32x4_trunc_sat_f64x2_s_zero)
+    I32x4TruncSatF64x2UZero =>
+      self.exec_v128_unop(@simd.i32x4_trunc_sat_f64x2_u_zero)
+    F64x2ConvertLowI32x4S =>
+      self.exec_v128_unop(@simd.f64x2_convert_low_i32x4_s)
+    F64x2ConvertLowI32x4U =>
+      self.exec_v128_unop(@simd.f64x2_convert_low_i32x4_u)
+    F32x4DemoteF64x2Zero => self.exec_v128_unop(@simd.f32x4_demote_f64x2_zero)
+    F64x2PromoteLowF32x4 => self.exec_v128_unop(@simd.f64x2_promote_low_f32x4)
 
     // Shuffle and Swizzle
     I8x16Shuffle(lanes) => {
-      let b = self.stack.pop_v128()
-      let a = self.stack.pop_v128()
+      let b = @types.v128_to_bytes(self.stack.pop_v128())
+      let a = @types.v128_to_bytes(self.stack.pop_v128())
       let buf : @buffer.Buffer = Buffer(capacity=16)
       for i in 0..<16 {
         let lane = lanes[i]
@@ -1128,22 +412,9 @@ fn ExecContext::exec_simd(
           buf.write_byte(b[lane - 16])
         }
       }
-      self.stack.push(V128(buf.contents()))
+      self.stack.push(V128(@types.v128_from_bytes(buf.contents())))
     }
-    I8x16Swizzle => {
-      let s = self.stack.pop_v128() // selector
-      let a = self.stack.pop_v128() // source
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<16 {
-        let idx = s[i].to_int()
-        if idx < 16 {
-          buf.write_byte(a[idx])
-        } else {
-          buf.write_byte(b'\x00')
-        }
-      }
-      self.stack.push(V128(buf.contents()))
-    }
+    I8x16Swizzle => self.exec_v128_binop(@simd.i8x16_swizzle)
 
     // Memory operations
     V128Load(memidx, _align, offset) => {
@@ -1162,10 +433,10 @@ fn ExecContext::exec_simd(
       for i in 0..<16 {
         buf.write_byte(mem.load_byte_at(effective_addr + i.to_int64()))
       }
-      self.stack.push(V128(buf.contents()))
+      self.stack.push(V128(@types.v128_from_bytes(buf.contents())))
     }
     V128Store(memidx, _align, offset) => {
-      let v = self.stack.pop_v128()
+      let v = @types.v128_to_bytes(self.stack.pop_v128())
       let mem_addr = self.instance.mem_addrs[memidx]
       let mem = self.store.get_mem(mem_addr)
       let base_addr = self.pop_mem_addr(mem)
@@ -1198,7 +469,7 @@ fn ExecContext::exec_simd(
       for _ in 0..<16 {
         buf.write_byte(b)
       }
-      self.stack.push(V128(buf.contents()))
+      self.stack.push(V128(@types.v128_from_bytes(buf.contents())))
     }
     V128Load16Splat(memidx, _align, offset) => {
       let mem_addr = self.instance.mem_addrs[memidx]
@@ -1218,7 +489,7 @@ fn ExecContext::exec_simd(
         buf.write_byte(v.to_byte())
         buf.write_byte((v >> 8).to_byte())
       }
-      self.stack.push(V128(buf.contents()))
+      self.stack.push(V128(@types.v128_from_bytes(buf.contents())))
     }
     V128Load32Splat(memidx, _align, offset) => {
       let mem_addr = self.instance.mem_addrs[memidx]
@@ -1237,7 +508,7 @@ fn ExecContext::exec_simd(
       for _ in 0..<4 {
         buf.write_int_le(v)
       }
-      self.stack.push(V128(buf.contents()))
+      self.stack.push(V128(@types.v128_from_bytes(buf.contents())))
     }
     V128Load64Splat(memidx, _align, offset) => {
       let mem_addr = self.instance.mem_addrs[memidx]
@@ -1256,7 +527,7 @@ fn ExecContext::exec_simd(
       for _ in 0..<2 {
         buf.write_int64_le(v)
       }
-      self.stack.push(V128(buf.contents()))
+      self.stack.push(V128(@types.v128_from_bytes(buf.contents())))
     }
     V128Load32Zero(memidx, _align, offset) => {
       let mem_addr = self.instance.mem_addrs[memidx]
@@ -1276,7 +547,7 @@ fn ExecContext::exec_simd(
       for _ in 0..<12 {
         buf.write_byte(b'\x00')
       }
-      self.stack.push(V128(buf.contents()))
+      self.stack.push(V128(@types.v128_from_bytes(buf.contents())))
     }
     V128Load64Zero(memidx, _align, offset) => {
       let mem_addr = self.instance.mem_addrs[memidx]
@@ -1296,7 +567,7 @@ fn ExecContext::exec_simd(
       for _ in 0..<8 {
         buf.write_byte(b'\x00')
       }
-      self.stack.push(V128(buf.contents()))
+      self.stack.push(V128(@types.v128_from_bytes(buf.contents())))
     }
     V128Load8x8S(memidx, _align, offset) => {
       let mem_addr = self.instance.mem_addrs[memidx]
@@ -1317,7 +588,7 @@ fn ExecContext::exec_simd(
         buf.write_byte((v & 0xFF).to_byte())
         buf.write_byte(((v >> 8) & 0xFF).to_byte())
       }
-      self.stack.push(V128(buf.contents()))
+      self.stack.push(V128(@types.v128_from_bytes(buf.contents())))
     }
     V128Load8x8U(memidx, _align, offset) => {
       let mem_addr = self.instance.mem_addrs[memidx]
@@ -1337,7 +608,7 @@ fn ExecContext::exec_simd(
         buf.write_byte(b)
         buf.write_byte(b'\x00')
       }
-      self.stack.push(V128(buf.contents()))
+      self.stack.push(V128(@types.v128_from_bytes(buf.contents())))
     }
     V128Load16x4S(memidx, _align, offset) => {
       let mem_addr = self.instance.mem_addrs[memidx]
@@ -1356,7 +627,7 @@ fn ExecContext::exec_simd(
         let h = mem.load_i32_16s_at(effective_addr + i.to_int64() * 2L)
         buf.write_int_le(h)
       }
-      self.stack.push(V128(buf.contents()))
+      self.stack.push(V128(@types.v128_from_bytes(buf.contents())))
     }
     V128Load16x4U(memidx, _align, offset) => {
       let mem_addr = self.instance.mem_addrs[memidx]
@@ -1375,7 +646,7 @@ fn ExecContext::exec_simd(
         let h = mem.load_i32_16u_at(effective_addr + i.to_int64() * 2L)
         buf.write_int_le(h)
       }
-      self.stack.push(V128(buf.contents()))
+      self.stack.push(V128(@types.v128_from_bytes(buf.contents())))
     }
     V128Load32x2S(memidx, _align, offset) => {
       let mem_addr = self.instance.mem_addrs[memidx]
@@ -1394,7 +665,7 @@ fn ExecContext::exec_simd(
         let w = mem.load_i32_at(effective_addr + i.to_int64() * 4L)
         buf.write_int64_le(w.to_int64())
       }
-      self.stack.push(V128(buf.contents()))
+      self.stack.push(V128(@types.v128_from_bytes(buf.contents())))
     }
     V128Load32x2U(memidx, _align, offset) => {
       let mem_addr = self.instance.mem_addrs[memidx]
@@ -1413,7 +684,7 @@ fn ExecContext::exec_simd(
         let w = mem.load_i32_at(effective_addr + i.to_int64() * 4L)
         buf.write_int64_le(w.reinterpret_as_uint().to_int64())
       }
-      self.stack.push(V128(buf.contents()))
+      self.stack.push(V128(@types.v128_from_bytes(buf.contents())))
     }
     V128Load8Lane(memidx, _align, offset, lane) => {
       let v128 = self.stack.pop_v128()
@@ -1429,8 +700,7 @@ fn ExecContext::exec_simd(
         raise @runtime.RuntimeError::OutOfBoundsMemoryAccess
       }
       let b = mem.load_byte_at(effective_addr)
-      let result = v128_replace_i8(v128, lane, b)
-      self.stack.push(V128(result))
+      self.stack.push(V128(@simd.i8x16_replace_lane(v128, b.to_uint(), lane)))
     }
     V128Load16Lane(memidx, _align, offset, lane) => {
       let v128 = self.stack.pop_v128()
@@ -1446,8 +716,9 @@ fn ExecContext::exec_simd(
         raise @runtime.RuntimeError::OutOfBoundsMemoryAccess
       }
       let h = mem.load_i32_16u_at(effective_addr)
-      let result = v128_replace_i16(v128, lane, h)
-      self.stack.push(V128(result))
+      self.stack.push(
+        V128(@simd.i16x8_replace_lane(v128, h.reinterpret_as_uint(), lane)),
+      )
     }
     V128Load32Lane(memidx, _align, offset, lane) => {
       let v128 = self.stack.pop_v128()
@@ -1463,8 +734,9 @@ fn ExecContext::exec_simd(
         raise @runtime.RuntimeError::OutOfBoundsMemoryAccess
       }
       let w = mem.load_i32_at(effective_addr)
-      let result = v128_replace_i32(v128, lane, w)
-      self.stack.push(V128(result))
+      self.stack.push(
+        V128(@simd.i32x4_replace_lane(v128, w.reinterpret_as_uint(), lane)),
+      )
     }
     V128Load64Lane(memidx, _align, offset, lane) => {
       let v128 = self.stack.pop_v128()
@@ -1480,8 +752,9 @@ fn ExecContext::exec_simd(
         raise @runtime.RuntimeError::OutOfBoundsMemoryAccess
       }
       let d = mem.load_i64_at(effective_addr)
-      let result = v128_replace_i64(v128, lane, d)
-      self.stack.push(V128(result))
+      self.stack.push(
+        V128(@simd.i64x2_replace_lane(v128, d.reinterpret_as_uint64(), lane)),
+      )
     }
     V128Store8Lane(memidx, _align, offset, lane) => {
       let v128 = self.stack.pop_v128()
@@ -1496,7 +769,10 @@ fn ExecContext::exec_simd(
       if is_mem_oob(effective_addr, 1L, mem) {
         raise @runtime.RuntimeError::OutOfBoundsMemoryAccess
       }
-      mem.store_byte_at(effective_addr, v128[lane])
+      mem.store_byte_at(
+        effective_addr,
+        @simd.i8x16_extract_lane_u(v128, lane).to_byte(),
+      )
     }
     V128Store16Lane(memidx, _align, offset, lane) => {
       let v128 = self.stack.pop_v128()
@@ -1511,7 +787,7 @@ fn ExecContext::exec_simd(
       if is_mem_oob(effective_addr, 2L, mem) {
         raise @runtime.RuntimeError::OutOfBoundsMemoryAccess
       }
-      let v = get_i16_lane(v128, lane)
+      let v = @simd.i16x8_extract_lane_u(v128, lane).reinterpret_as_int()
       mem.store_i32_16_at(effective_addr, v)
     }
     V128Store32Lane(memidx, _align, offset, lane) => {
@@ -1527,7 +803,7 @@ fn ExecContext::exec_simd(
       if is_mem_oob(effective_addr, 4L, mem) {
         raise @runtime.RuntimeError::OutOfBoundsMemoryAccess
       }
-      let v = get_i32_lane(v128, lane)
+      let v = @simd.i32x4_extract_lane(v128, lane).reinterpret_as_int()
       mem.store_i32_at(effective_addr, v)
     }
     V128Store64Lane(memidx, _align, offset, lane) => {
@@ -1543,7 +819,7 @@ fn ExecContext::exec_simd(
       if is_mem_oob(effective_addr, 8L, mem) {
         raise @runtime.RuntimeError::OutOfBoundsMemoryAccess
       }
-      let v = get_i64_lane(v128, lane)
+      let v = @simd.i64x2_extract_lane(v128, lane).reinterpret_as_int64()
       mem.store_i64_at(effective_addr, v)
     }
 
@@ -1551,233 +827,36 @@ fn ExecContext::exec_simd(
     // Relaxed SIMD instructions
     // =========================================
 
-    I8x16RelaxedSwizzle => {
-      // Same as swizzle - out-of-range indices return 0 on ARM (TBL behavior)
-      let s = self.stack.pop_v128()
-      let a = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<16 {
-        let idx = s[i].to_int()
-        if idx < 16 {
-          buf.write_byte(a[idx])
-        } else {
-          buf.write_byte(b'\x00')
-        }
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    I32x4RelaxedTruncF32x4S => {
-      // Use native truncation - same as saturating for most values
-      let v = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<4 {
-        let f = get_f32_lane(v, i)
-        let n = trunc_sat_f32_to_i32_s(f)
-        buf.write_int_le(n)
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    I32x4RelaxedTruncF32x4U => {
-      let v = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<4 {
-        let f = get_f32_lane(v, i)
-        let n = trunc_sat_f32_to_u32(f).reinterpret_as_int()
-        buf.write_int_le(n)
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    I32x4RelaxedTruncF64x2SZero => {
-      let v = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<2 {
-        let f = get_f64_lane(v, i)
-        let n = trunc_sat_f64_to_i32_s(f)
-        buf.write_int_le(n)
-      }
-      // Zero-extend: add two zero i32 lanes
-      buf.write_int_le(0)
-      buf.write_int_le(0)
-      self.stack.push(V128(buf.contents()))
-    }
-    I32x4RelaxedTruncF64x2UZero => {
-      let v = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<2 {
-        let f = get_f64_lane(v, i)
-        let n = trunc_sat_f64_to_u32(f).reinterpret_as_int()
-        buf.write_int_le(n)
-      }
-      buf.write_int_le(0)
-      buf.write_int_le(0)
-      self.stack.push(V128(buf.contents()))
-    }
-    F32x4RelaxedMadd => {
-      // FMA: a * b + c (may or may not be fused)
-      let c = self.stack.pop_v128()
-      let b = self.stack.pop_v128()
-      let a = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<4 {
-        let fa = get_f32_lane(a, i)
-        let fb = get_f32_lane(b, i)
-        let fc = get_f32_lane(c, i)
-        let result = fa * fb + fc
-        buf.write_float_le(result)
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    F32x4RelaxedNmadd => {
-      // -a * b + c
-      let c = self.stack.pop_v128()
-      let b = self.stack.pop_v128()
-      let a = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<4 {
-        let fa = get_f32_lane(a, i)
-        let fb = get_f32_lane(b, i)
-        let fc = get_f32_lane(c, i)
-        let result = -fa * fb + fc
-        buf.write_float_le(result)
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    F64x2RelaxedMadd => {
-      let c = self.stack.pop_v128()
-      let b = self.stack.pop_v128()
-      let a = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<2 {
-        let fa = get_f64_lane(a, i)
-        let fb = get_f64_lane(b, i)
-        let fc = get_f64_lane(c, i)
-        let result = fa * fb + fc
-        buf.write_double_le(result)
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    F64x2RelaxedNmadd => {
-      let c = self.stack.pop_v128()
-      let b = self.stack.pop_v128()
-      let a = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<2 {
-        let fa = get_f64_lane(a, i)
-        let fb = get_f64_lane(b, i)
-        let fc = get_f64_lane(c, i)
-        let result = -fa * fb + fc
-        buf.write_double_le(result)
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    I8x16RelaxedLaneselect => {
-      // BSL: (a & mask) | (b & ~mask) - same as bitselect
-      let mask = self.stack.pop_v128()
-      let b = self.stack.pop_v128()
-      let a = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<16 {
-        let result = (a[i].to_int() & mask[i].to_int()) |
-          (b[i].to_int() & mask[i].to_int().lnot())
-        buf.write_byte(result.to_byte())
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    I16x8RelaxedLaneselect => {
-      let mask = self.stack.pop_v128()
-      let b = self.stack.pop_v128()
-      let a = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<8 {
-        let va = get_i16_lane(a, i)
-        let vb = get_i16_lane(b, i)
-        let vm = get_i16_lane(mask, i)
-        let result = (va & vm) | (vb & vm.lnot())
-        write_i16_lane(buf, result)
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    I32x4RelaxedLaneselect => {
-      let mask = self.stack.pop_v128()
-      let b = self.stack.pop_v128()
-      let a = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<4 {
-        let va = get_i32_lane(a, i)
-        let vb = get_i32_lane(b, i)
-        let vm = get_i32_lane(mask, i)
-        let result = (va & vm) | (vb & vm.lnot())
-        buf.write_int_le(result)
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    I64x2RelaxedLaneselect => {
-      let mask = self.stack.pop_v128()
-      let b = self.stack.pop_v128()
-      let a = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<2 {
-        let va = get_i64_lane(a, i)
-        let vb = get_i64_lane(b, i)
-        let vm = get_i64_lane(mask, i)
-        let result = (va & vm) | (vb & vm.lnot())
-        buf.write_int64_le(result)
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    F32x4RelaxedMin =>
-      // Use native min (may differ in NaN handling)
-      self.exec_v128_binop_f32(fn(a, b) { f32_min(a, b) })
-    F32x4RelaxedMax => self.exec_v128_binop_f32(fn(a, b) { f32_max(a, b) })
-    F64x2RelaxedMin => self.exec_v128_binop_f64(fn(a, b) { f64_min(a, b) })
-    F64x2RelaxedMax => self.exec_v128_binop_f64(fn(a, b) { f64_max(a, b) })
-    I16x8RelaxedQ15mulrS => {
-      // Same as q15mulr_sat_s - SQRDMULH on ARM
-      let b = self.stack.pop_v128()
-      let a = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<8 {
-        let va = sign_extend_i16(get_i16_lane(a, i))
-        let vb = sign_extend_i16(get_i16_lane(b, i))
-        let product = va * vb
-        let result = ((product + 0x4000) >> 15) & 0xFFFF
-        write_i16_lane(buf, result)
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    I16x8RelaxedDotI8x16I7x16S => {
-      // Dot product: pairs of i8*i8 summed to i16
-      let b = self.stack.pop_v128()
-      let a = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<8 {
-        let a0 = sign_extend_i8(a[i * 2].to_int())
-        let a1 = sign_extend_i8(a[i * 2 + 1].to_int())
-        let b0 = sign_extend_i8(b[i * 2].to_int())
-        let b1 = sign_extend_i8(b[i * 2 + 1].to_int())
-        let sum = a0 * b0 + a1 * b1
-        write_i16_lane(buf, sum)
-      }
-      self.stack.push(V128(buf.contents()))
-    }
-    I32x4RelaxedDotI8x16I7x16AddS => {
-      // Dot product with accumulator: 4 pairs of i8*i8 summed + i32 acc
-      let c = self.stack.pop_v128() // accumulator
-      let b = self.stack.pop_v128()
-      let a = self.stack.pop_v128()
-      let buf : @buffer.Buffer = Buffer(capacity=16)
-      for i in 0..<4 {
-        let mut sum = get_i32_lane(c, i)
-        for j in 0..<4 {
-          let idx = i * 4 + j
-          let va = sign_extend_i8(a[idx].to_int())
-          let vb = sign_extend_i8(b[idx].to_int())
-          sum = sum + va * vb
-        }
-        buf.write_int_le(sum)
-      }
-      self.stack.push(V128(buf.contents()))
-    }
+    I8x16RelaxedSwizzle => self.exec_v128_binop(@simd.i8x16_relaxed_swizzle)
+    I32x4RelaxedTruncF32x4S =>
+      self.exec_v128_unop(@simd.i32x4_relaxed_trunc_f32x4_s)
+    I32x4RelaxedTruncF32x4U =>
+      self.exec_v128_unop(@simd.i32x4_relaxed_trunc_f32x4_u)
+    I32x4RelaxedTruncF64x2SZero =>
+      self.exec_v128_unop(@simd.i32x4_relaxed_trunc_f64x2_s_zero)
+    I32x4RelaxedTruncF64x2UZero =>
+      self.exec_v128_unop(@simd.i32x4_relaxed_trunc_f64x2_u_zero)
+    F32x4RelaxedMadd => self.exec_v128_ternop(@simd.f32x4_relaxed_madd)
+    F32x4RelaxedNmadd => self.exec_v128_ternop(@simd.f32x4_relaxed_nmadd)
+    F64x2RelaxedMadd => self.exec_v128_ternop(@simd.f64x2_relaxed_madd)
+    F64x2RelaxedNmadd => self.exec_v128_ternop(@simd.f64x2_relaxed_nmadd)
+    I8x16RelaxedLaneselect =>
+      self.exec_v128_ternop(@simd.i8x16_relaxed_laneselect)
+    I16x8RelaxedLaneselect =>
+      self.exec_v128_ternop(@simd.i16x8_relaxed_laneselect)
+    I32x4RelaxedLaneselect =>
+      self.exec_v128_ternop(@simd.i32x4_relaxed_laneselect)
+    I64x2RelaxedLaneselect =>
+      self.exec_v128_ternop(@simd.i64x2_relaxed_laneselect)
+    F32x4RelaxedMin => self.exec_v128_binop(@simd.f32x4_relaxed_min)
+    F32x4RelaxedMax => self.exec_v128_binop(@simd.f32x4_relaxed_max)
+    F64x2RelaxedMin => self.exec_v128_binop(@simd.f64x2_relaxed_min)
+    F64x2RelaxedMax => self.exec_v128_binop(@simd.f64x2_relaxed_max)
+    I16x8RelaxedQ15mulrS => self.exec_v128_binop(@simd.i16x8_relaxed_q15mulr_s)
+    I16x8RelaxedDotI8x16I7x16S =>
+      self.exec_v128_binop(@simd.i16x8_relaxed_dot_i8x16_i7x16_s)
+    I32x4RelaxedDotI8x16I7x16AddS =>
+      self.exec_v128_ternop(@simd.i32x4_relaxed_dot_i8x16_i7x16_add_s)
 
     // All remaining instructions handled
     _ => abort("SIMD instruction not yet implemented: \{instr}")

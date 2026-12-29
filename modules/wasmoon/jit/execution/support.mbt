@@ -605,15 +605,10 @@ fn encode_exception_value_for_jit(
     StructRef(idx) | ArrayRef(idx) => Some([encode_store_heap_ref(store, idx)])
     I31(n) => Some([@wasmoon_jit.encode_i31(n)])
     ExnRef(idx) => Some([store.encode_native_exception(idx)])
-    V128(bytes) =>
-      if bytes.length() == 16 {
-        Some([
-          @types.bytes_to_int64_le(bytes, 0),
-          @types.bytes_to_int64_le(bytes, 8),
-        ])
-      } else {
-        None
-      }
+    V128(v) => {
+      let (lo, hi) = @types.v128_to_int64_pair(v)
+      Some([lo, hi])
+    }
   }
 }
 
@@ -692,7 +687,7 @@ fn decode_value(
     V128 => {
       let lo = frame.argument(slot_idx)
       let hi = frame.argument(slot_idx + 1)
-      (V128(@types.int64_pair_to_v128_le(lo, hi)), 2)
+      (V128(@types.v128_from_int64_pair(lo, hi)), 2)
     }
     _ =>
       (
@@ -749,14 +744,10 @@ fn encode_value(
       }
     V128 =>
       match value {
-        V128(bytes) =>
-          if bytes.length() >= 16 {
-            let lo = @types.bytes_to_int64_le(bytes, 0)
-            let hi = @types.bytes_to_int64_le(bytes, 8)
-            Some([lo, hi])
-          } else {
-            None
-          }
+        V128(v) => {
+          let (lo, hi) = @types.v128_to_int64_pair(v)
+          Some([lo, hi])
+        }
         _ => None
       }
     // References.

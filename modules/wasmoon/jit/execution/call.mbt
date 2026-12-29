@@ -71,7 +71,7 @@ pub fn decode_jit_entry_results(
       F32 => F32(@types.FromInt64::from_int64_bits(results[slot]))
       F64 => F64(@types.FromInt64::from_int64_bits(results[slot]))
       V128 =>
-        V128(@types.int64_pair_to_v128_le(results[slot], results[slot + 1]))
+        V128(@types.v128_from_int64_pair(results[slot], results[slot + 1]))
       _ =>
         decode_ref_value(ty, results[slot], store, jit_module, instance) catch {
           error => raise HostInvocation(error)

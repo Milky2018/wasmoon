@@ -57,9 +57,10 @@ test "segment constructors use canonical compact layouts in both engines" {
         I64(value) => assert_eq(value, 42L)
         F32(value) => assert_eq(value.reinterpret_as_int(), 42)
         F64(value) => assert_eq(value.reinterpret_as_int64(), 42L)
-        V128(bytes) =>
+        V128(v) =>
           assert_eq(
-            bytes, b"\x2a\x00\x00\x00\x00\x00\x00\x00\x21\x43\x65\x87\xa9\xcb\xed\xff",
+            @types.v128_to_bytes(v),
+            b"\x2a\x00\x00\x00\x00\x00\x00\x00\x21\x43\x65\x87\xa9\xcb\xed\xff",
           )
         StructRef(child) => assert_eq(store.struct_get(child, 0), I32(42))
         _ => fail("incorrect segment element representation")
@@ -114,13 +115,21 @@ test "vector data initialization preserves high words bounds and surrounding ele
     }
     assert_eq(call(0, [I32(1), I32(1), I32(2)]), [])
     let before = Array::makei(4, i => call(1, [I32(i)]))
-    assert_eq(before[0], [V128(@types.int64_pair_to_v128_le(-1L, -2L))])
+    assert_eq(before[0], [V128(@types.v128_from_int64_pair(-1L, -2L))])
     assert_eq(before[3], before[0])
     assert_eq(before[1], [
-      V128(b"\x01\x02\x03\x04\x05\x06\x07\x08\x11\x12\x13\x14\x15\x16\x17\x18"),
+      V128(
+        @types.v128_from_bytes(
+          b"\x01\x02\x03\x04\x05\x06\x07\x08\x11\x12\x13\x14\x15\x16\x17\x18",
+        ),
+      ),
     ])
     assert_eq(before[2], [
-      V128(b"\x21\x22\x23\x24\x25\x26\x27\x28\x31\x32\x33\x34\x35\x36\x37\x38"),
+      V128(
+        @types.v128_from_bytes(
+          b"\x21\x22\x23\x24\x25\x26\x27\x28\x31\x32\x33\x34\x35\x36\x37\x38",
+        ),
+      ),
     ])
     let bad_ranges : Array[(Array[@types.Value], String)] = [
       ([I32(1), I32(2), I32(2)], "out of bounds memory access"),
@@ -229,8 +238,7 @@ fn assert_segment_bits(
     ("i64", I64(word)) => assert_eq(word, lo)
     ("f32", F32(word)) => assert_eq(word.reinterpret_as_int(), lo.to_int())
     ("f64", F64(word)) => assert_eq(word.reinterpret_as_int64(), lo)
-    ("v128", V128(bytes)) =>
-      assert_eq(bytes, @types.int64_pair_to_v128_le(lo, hi))
+    ("v128", V128(v)) => assert_eq(@types.v128_to_int64_pair(v), (lo, hi))
     _ => fail("segment element has the wrong value type")
   }
 }

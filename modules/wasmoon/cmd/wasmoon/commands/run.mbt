@@ -35,7 +35,8 @@ fn format_value(v : @types.Value) -> String {
     ContRef(handle) => "contref:\{handle}"
     FuncRef(idx) => "funcref:\{idx}"
     ExternRef(idx) => "externref:\{idx}"
-    V128(bytes) => {
+    V128(v) => {
+      let bytes = @types.v128_to_bytes(v)
       let mut hex = "v128:"
       for i in 0..<bytes.length() {
         hex = hex + @types.to_hex_byte(bytes[i].to_int())

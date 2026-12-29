@@ -676,7 +676,8 @@ fn read_value_from_bytes(
       }
       F64(bits.reinterpret_as_double())
     }
-    Val(V128) => V128(Bytes::makei(16, i => bytes[offset + i]))
+    Val(V128) =>
+      V128(@types.v128_from_bytes(Bytes::makei(16, i => bytes[offset + i])))
     Val(_) =>
       // Reference types are not valid for data segments
       Null
@@ -1039,7 +1040,7 @@ fn default_value_for_storage_type(
     Val(F32) => F32(0.0)
     Val(F64) => F64(0.0)
     // Not a reference type, so the catch-all below would have made it Null.
-    Val(V128) => V128(Bytes::make(16, b'\x00'))
+    Val(V128) => V128(@types.v128_zero())
     Val(FuncRef) | Val(RefNullFuncTyped(_)) => Null
     Val(ExternRef) => Null
     Val(RefNullStruct(_)) => Null

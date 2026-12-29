@@ -83,7 +83,7 @@ fn ExecContext::canonicalize_nan_result(
     _ => return
   }
   let value = self.stack.pop_v128()
-  let bytes = value.to_array()
+  let bytes = @types.v128_to_bytes(value).to_array()
   let exponent = if width == 4 { 0x7f800000L } else { 0x7ff0000000000000L }
   let payload = if width == 4 { 0x007fffffL } else { 0x000fffffffffffffL }
   let canonical = if width == 4 { 0x7fc00000L } else { 0x7ff8000000000000L }
@@ -98,5 +98,5 @@ fn ExecContext::canonicalize_nan_result(
       }
     }
   }
-  self.stack.push(V128(Bytes::from_array(bytes)))
+  self.stack.push(V128(@types.v128_from_bytes(Bytes::from_array(bytes))))
 }

@@ -1,4 +1,10 @@
 import {
   "moonbitlang/core/buffer",
   "moonbitlang/core/debug",
+  "moonbitlang/core/simd",
 }
+
+options(
+  "allow-experimental-packages": [ "moonbitlang/core/simd" ],
+  warnings: "-alert_experimental",
+)

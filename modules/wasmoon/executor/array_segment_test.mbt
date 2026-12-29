@@ -38,11 +38,19 @@ test "vector segment construction preserves both words and byte strides" {
   store.collect_garbage() |> ignore
   assert_eq(
     store.array_get(array, 0),
-    V128(b"\x01\x02\x03\x04\x05\x06\x07\x08\x11\x12\x13\x14\x15\x16\x17\x18"),
+    V128(
+      @types.v128_from_bytes(
+        b"\x01\x02\x03\x04\x05\x06\x07\x08\x11\x12\x13\x14\x15\x16\x17\x18",
+      ),
+    ),
   )
   assert_eq(
     store.array_get(array, 1),
-    V128(b"\x21\x22\x23\x24\x25\x26\x27\x28\x31\x32\x33\x34\x35\x36\x37\x38"),
+    V128(
+      @types.v128_from_bytes(
+        b"\x21\x22\x23\x24\x25\x26\x27\x28\x31\x32\x33\x34\x35\x36\x37\x38",
+      ),
+    ),
   )
 }
 
@@ -67,12 +75,20 @@ test "vector segment initialization preserves adjacent values and failed ranges"
     @executor.call_exported_func(store, instance, "get", [I32(i)])
   })
   assert_eq(before[1], [
-    V128(b"\x01\x02\x03\x04\x05\x06\x07\x08\x11\x12\x13\x14\x15\x16\x17\x18"),
+    V128(
+      @types.v128_from_bytes(
+        b"\x01\x02\x03\x04\x05\x06\x07\x08\x11\x12\x13\x14\x15\x16\x17\x18",
+      ),
+    ),
   ])
   assert_eq(before[2], [
-    V128(b"\x21\x22\x23\x24\x25\x26\x27\x28\x31\x32\x33\x34\x35\x36\x37\x38"),
+    V128(
+      @types.v128_from_bytes(
+        b"\x21\x22\x23\x24\x25\x26\x27\x28\x31\x32\x33\x34\x35\x36\x37\x38",
+      ),
+    ),
   ])
-  assert_eq(before[0], [V128(@types.int64_pair_to_v128_le(-1L, -2L))])
+  assert_eq(before[0], [V128(@types.v128_from_int64_pair(-1L, -2L))])
   assert_eq(before[3], before[0])
   try
     @executor.call_exported_func(store, instance, "init", [

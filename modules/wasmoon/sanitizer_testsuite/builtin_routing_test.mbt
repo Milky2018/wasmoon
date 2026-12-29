@@ -82,7 +82,11 @@ test "builtin-named overrides preserve mixed stack arguments and overflow result
   }
   types.push(V128)
   values.push(
-    V128(b"\x01\x23\x45\x67\x89\xab\xcd\xef\xfe\xdc\xba\x98\x76\x54\x32\x10"),
+    V128(
+      @types.v128_from_bytes(
+        b"\x01\x23\x45\x67\x89\xab\xcd\xef\xfe\xdc\xba\x98\x76\x54\x32\x10",
+      ),
+    ),
   )
   let signature = "i32 i64 f32 f64 ".repeat(10) + "v128"
   let arguments = Array::makei(types.length(), i => "local.get \{i}").join(" ")

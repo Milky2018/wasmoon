@@ -90,7 +90,8 @@ fn values_equal(
         _ => false
       }
     (ExternRef(a), ExternRef(e)) => a == e
-    (V128(a), V128(e)) => a.length() == 16 && a == e
+    (V128(a), V128(e)) =>
+      @types.v128_to_int64_pair(a) == @types.v128_to_int64_pair(e)
     _ => false
   }
 }
