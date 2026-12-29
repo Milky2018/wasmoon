@@ -4,16 +4,16 @@ priv struct VCodeFunctionView[Inst] {
   function : @vcode.Function[Inst]
   starts : FixedArray[Int32]
   instructions : FixedArray[Int32]
-  returns_twice : (Inst) -> Bool
   reads_value_homes : (Inst) -> Bool
+  returns_twice : (Inst) -> Bool
   reusable_inputs : (Inst) -> Int32
 }
 
 ///|
 fn[Inst] VCodeFunctionView::VCodeFunctionView(
   function : @vcode.Function[Inst],
-  returns_twice~ : (Inst) -> Bool = _ => false,
   reads_value_homes~ : (Inst) -> Bool = _ => true,
+  returns_twice~ : (Inst) -> Bool = _ => false,
   reusable_inputs~ : (Inst) -> Int32 = _ => 0,
 ) -> VCodeFunctionView[Inst] {
   // Each allocation pass walks the same validated instruction order.
@@ -33,8 +33,8 @@ fn[Inst] VCodeFunctionView::VCodeFunctionView(
     function,
     starts,
     instructions,
-    returns_twice,
     reads_value_homes,
+    returns_twice,
     reusable_inputs,
   }
 }

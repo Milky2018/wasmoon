@@ -39,7 +39,7 @@ impl FunctionView with fn has_spill_slot_classes(_self) {
 }
 
 ///|
-/// A second return restores registers but leaves the caller's stack modified.
+/// A second return restores registers but leaves the stack frame modified.
 impl FunctionView with fn instruction_returns_twice(_self, _instruction) {
   false
 }

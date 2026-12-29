@@ -224,13 +224,20 @@ fn[F : FunctionView] build_function_range_fragments(
           open_values,
         )
       }
-      // Between late defs and early uses, open values survive the call.
-      // A longjmp restores registers, but writes on the first-return path
-      // can still overwrite a shared stack slot needed on the second return.
+      // Between Late and Early, open values cross the call. A nonlocal
+      // return can resume here after a path that appears disjoint in the CFG.
       if function.instruction_returns_twice(instruction) {
+        let private_spills = match ranges.private_spills {
+          Some(values) => values
+          None => {
+            let values = FixedArray::make(function.value_count(), false)
+            ranges.private_spills = Some(values)
+            values
+          }
+        }
         for value in open_values {
           if open_ends[value] is Some(_) {
-            ranges.private_spills.set(value, true)
+            private_spills[value] = true
           }
         }
       }

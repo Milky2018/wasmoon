@@ -289,59 +289,6 @@ test "direct output preserves implicit GC operands and spilled root homes" {
 }
 
 ///|
-test "only returns-twice calls isolate a spill needed on the second return" {
-  let builder : @vcode.Builder[Bool] = Builder("second_return", [I64])
-  let saved = builder.parameter(0)
-  let entry = builder.entry_block()
-  let body = builder.create_block([])
-  let handler = builder.create_block([])
-  let metadata = @vcode.InstructionMetadata::empty()
-  builder.append_body(entry, true, [], [], [], metadata) |> ignore
-  builder.set_terminator(
-    entry,
-    false,
-    [],
-    [Edge(body, []), Edge(handler, [])],
-    [],
-    metadata,
-  )
-  |> ignore
-  let (_, results) = builder.append_body(
-    body,
-    false,
-    [],
-    [@vcode.Output::any_location(I64)],
-    [],
-    metadata,
-  )
-  builder.set_terminator(
-    body,
-    false,
-    [@vcode.Input::any_location(results[0])],
-    [],
-    [],
-    metadata,
-  )
-  |> ignore
-  builder.set_terminator(
-    handler,
-    false,
-    [@vcode.Input::any_location(saved)],
-    [],
-    [],
-    metadata,
-  )
-  |> ignore
-  let function = builder.finish()
-  let environment = @vcode_regalloc.VCodeAllocationEnvironment([], [])
-  let ordinary = @vcode_regalloc.allocate_vcode(function, environment)
-  let twice = @vcode_regalloc.allocate_vcode(function, environment, returns_twice=op =>
-    op)
-  inspect(ordinary.stack_slot_count(), content="1")
-  inspect(twice.stack_slot_count(), content="2")
-}
-
-///|
 test "forced integer and vector spills retain byte sizes and alignments" {
   let builder : @vcode.Builder[Unit] = Builder("mixed_spill_layouts", [
     I64,
@@ -574,4 +521,41 @@ test "allocation preserves a live value across a clobber in a reordered block" {
     VCodeAllocationEnvironment([r0], [PhysicalReg(1, Int)]),
   )
   assert_true(allocation.operand_location(last, 0) is Some(Register(_)))
+}
+
+///|
+test "returns-twice calls protect spill homes on the second return" {
+  let b : @vcode.Builder[Bool] = Builder("second_return", [])
+  let entry = b.entry_block()
+  let body = b.create_block([])
+  let handler = b.create_block([])
+  let meta = @vcode.InstructionMetadata::empty()
+  let r0 = @vcode.PhysicalReg(0, Int)
+  let output = @vcode.Output::any(I64)
+  let (_, saved) = b.append_body(entry, false, [], [output], [], meta)
+  b.append_body(entry, true, [], [], [r0], meta) |> ignore
+  b.set_terminator(
+    entry,
+    false,
+    [],
+    [Edge(handler, []), Edge(body, [])],
+    [],
+    meta,
+  )
+  |> ignore
+  let (_, temp) = b.append_body(body, false, [], [output], [], meta)
+  b.append_body(body, false, [], [], [r0], meta) |> ignore
+  for (block, value) in [(handler, saved[0]), (body, temp[0])] {
+    b.set_terminator(block, false, [@vcode.Input::any(value)], [], [], meta)
+    |> ignore
+  }
+  let function = b.finish()
+  let env = @vcode_regalloc.VCodeAllocationEnvironment([r0], [
+    PhysicalReg(1, Int),
+  ])
+  let ordinary = @vcode_regalloc.allocate_vcode(function, env)
+  inspect(ordinary.stack_slot_count(), content="1")
+  let allocation = @vcode_regalloc.allocate_vcode(function, env, returns_twice=op =>
+    op)
+  inspect(allocation.stack_slot_count(), content="2")
 }

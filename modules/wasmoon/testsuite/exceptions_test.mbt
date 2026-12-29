@@ -737,6 +737,25 @@ test "exception_try_table_with_params" {
 }
 
 ///|
+test "a callee throw preserves a spilled operand below try_table" {
+  // The first return spills 55 across the call. The second return must
+  // still see the sum computed before setjmp, even though the body returns.
+  let source =
+    #|(module
+    #|  (tag $e)
+    #|  (func $throw (param f64) (result f64) throw $e)
+    #|  (func (export "run") (param f64) (result f64)
+    #|    local.get 0 f64.const 1 f64.add
+    #|    (block $caught
+    #|      (try_table (catch $e $caught)
+    #|        f64.const 55 call $throw return))))
+  inspect(
+    @testsuite.compare_jit_interp(source, "run", [F64(41.0)]),
+    content="matched",
+  )
+}
+
+///|
 test "catch observes private struct writes before a local or callee throw" {
   for throw_site in ["throw $e", "call $raise"] {
     let source =

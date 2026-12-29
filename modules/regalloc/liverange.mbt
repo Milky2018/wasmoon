@@ -224,7 +224,7 @@ fn LiveRange::add_use(self : LiveRange, use_pos : UsePosition) -> Unit {
 ///|
 priv struct LiveRangeSet {
   ranges : Array[LiveRange]
-  private_spills : SparseVRegSet
+  mut private_spills : FixedArray[Bool]?
   block_order : Array[Int32]
   block_ends : Array[Int32]
   blocks_by_order : Array[Int32]
@@ -239,7 +239,7 @@ priv struct LiveRangeSet {
 fn LiveRangeSet::LiveRangeSet(block_order : Array[Int32]) -> LiveRangeSet {
   {
     ranges: [],
-    private_spills: SparseVRegSet(),
+    private_spills: None,
     block_order,
     block_ends: Array::make(block_order.length(), -1),
     blocks_by_order: [],
