@@ -82,6 +82,7 @@ pub fn AllocationSession::AllocationSession() -> AllocationSession {
 /// directly (`reads_value_homes`) and instructions whose destructive two-address
 /// encoding prefers reusing a non-overlapping input register (`reusable_inputs`).
 /// Without `reads_value_homes`, every input home is treated as observable.
+/// Mark calls such as setjmp with `returns_twice` to preserve live spills.
 pub fn[Inst] AllocationSession::allocate_selected_vcode(
   self : AllocationSession,
   function : @vcode.Function[Inst],
@@ -90,6 +91,7 @@ pub fn[Inst] AllocationSession::allocate_selected_vcode(
   on_statistics~ : ((@vcode.RegallocLoopStatistics) -> Unit)? = None,
   verify~ : Bool = true,
   reads_value_homes~ : (Inst) -> Bool = _ => true,
+  returns_twice~ : (Inst) -> Bool = _ => false,
   reusable_inputs~ : (Inst) -> Int32 = _ => 0,
 ) -> @vcode.Allocation raise VCodeAllocationError {
   // Translate the allocator's phase enum to a name here so neither the
@@ -129,6 +131,7 @@ pub fn[Inst] AllocationSession::allocate_selected_vcode(
   let function_view = VCodeFunctionView(
     function,
     reads_value_homes~,
+    returns_twice~,
     reusable_inputs~,
   )
   if on_phase is Some(notify) {
@@ -181,6 +184,7 @@ pub fn[Inst] allocate_selected_vcode(
   on_statistics~ : ((@vcode.RegallocLoopStatistics) -> Unit)? = None,
   verify~ : Bool = true,
   reads_value_homes~ : (Inst) -> Bool = _ => true,
+  returns_twice~ : (Inst) -> Bool = _ => false,
   reusable_inputs~ : (Inst) -> Int32 = _ => 0,
 ) -> @vcode.Allocation raise VCodeAllocationError {
   AllocationSession().allocate_selected_vcode(
@@ -190,6 +194,7 @@ pub fn[Inst] allocate_selected_vcode(
     on_statistics~,
     verify~,
     reads_value_homes~,
+    returns_twice~,
     reusable_inputs~,
   )
 }
@@ -199,6 +204,7 @@ pub fn[Inst] allocate_vcode(
   function : @vcode.Function[Inst],
   environment : VCodeAllocationEnvironment,
   reads_value_homes~ : (Inst) -> Bool = _ => true,
+  returns_twice~ : (Inst) -> Bool = _ => false,
   reusable_inputs~ : (Inst) -> Int32 = _ => 0,
 ) -> @vcode.Allocation raise VCodeAllocationError {
   @vcode.verify_selected(function) catch {
@@ -208,6 +214,7 @@ pub fn[Inst] allocate_vcode(
     function,
     environment,
     reads_value_homes~,
+    returns_twice~,
     reusable_inputs~,
   )
 }

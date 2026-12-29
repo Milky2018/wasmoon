@@ -5,6 +5,7 @@ priv struct VCodeFunctionView[Inst] {
   starts : FixedArray[Int32]
   instructions : FixedArray[Int32]
   reads_value_homes : (Inst) -> Bool
+  returns_twice : (Inst) -> Bool
   reusable_inputs : (Inst) -> Int32
 }
 
@@ -12,6 +13,7 @@ priv struct VCodeFunctionView[Inst] {
 fn[Inst] VCodeFunctionView::VCodeFunctionView(
   function : @vcode.Function[Inst],
   reads_value_homes~ : (Inst) -> Bool = _ => true,
+  returns_twice~ : (Inst) -> Bool = _ => false,
   reusable_inputs~ : (Inst) -> Int32 = _ => 0,
 ) -> VCodeFunctionView[Inst] {
   // Each allocation pass walks the same validated instruction order.
@@ -27,7 +29,14 @@ fn[Inst] VCodeFunctionView::VCodeFunctionView(
     }
     starts[block + 1] = start + count
   }
-  { function, starts, instructions, reads_value_homes, reusable_inputs, }
+  {
+    function,
+    starts,
+    instructions,
+    reads_value_homes,
+    returns_twice,
+    reusable_inputs,
+  }
 }
 
 ///|
@@ -201,6 +210,15 @@ impl[Inst] @regalloc.FunctionView for VCodeFunctionView[Inst] with fn instructio
   instruction,
 ) -> ArrayView[@regalloc.PhysicalReg] {
   self.function.allocation_instruction_clobbers(instruction)
+}
+
+///|
+impl[Inst] @regalloc.FunctionView for VCodeFunctionView[Inst] with fn instruction_returns_twice(
+  self,
+  instruction,
+) -> Bool {
+  let handle = self.function.instruction_at(instruction).unwrap()
+  (self.returns_twice)(self.function.instruction(handle).unwrap())
 }
 
 ///|
