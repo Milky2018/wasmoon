@@ -220,21 +220,18 @@ fn hoist_loop_invariants_once(
         } else {
           None
         }
+        let (facts, reads) = if guarded is Some(_) {
+          (LoopMemoryFacts::new(func), body_reads)
+        } else {
+          (memory, header_reads)
+        }
         let hoisted = hoist_from_loop(
           func,
           loop_,
           guarded.unwrap_or(preheader),
           value_to_block,
-          if guarded is Some(_) {
-            LoopMemoryFacts::new(func)
-          } else {
-            memory
-          },
-          if guarded is Some(_) {
-            body_reads
-          } else {
-            header_reads
-          },
+          facts,
+          reads,
         )
         if hoisted || guarded is Some(_) {
           result.mark_changed()

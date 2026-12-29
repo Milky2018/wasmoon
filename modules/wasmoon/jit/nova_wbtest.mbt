@@ -33,22 +33,27 @@ fn lazy_module(
 }
 
 ///|
-test "Nova bounds return debits past large untaken branches and still promotes" {
+test "Nova charges exactly 5116 for late returns and tail calls" {
   let arm = "local.get 0 i32.const 1 i32.add local.set 0 ".repeat(2048)
-  let jm = lazy_module(
-    "(module (func (param i32) (result i32) local.get 0 if \{arm} end local.get 0))",
-    budget=Some(10 * (4096 + 1020)),
-  )
-  defer jm.close()
-  let entry = jm.get_func(0).unwrap()
-  for _ in 0..<10 {
-    assert_eq(jm.call_with_context(entry, [0L]), [0L])
+  for (exit, bodies) in [("return", 1), ("return_call $id", 2)] {
+    let wat =
+      #|(module
+      #| (func (param i32) (result i32)
+      $|   local.get 0 if \{arm} end local.get 0 \{exit})
+      #| (func $id (param i32) (result i32) local.get 0))
+    // The low bit marks returns. Straddle ten debits by one even step.
+    for (offset, promoted) in [(-2, 1), (2, 0)] {
+      let jm = lazy_module(wat, budget=Some(10 * (4096 + 1020) + offset))
+      defer jm.close()
+      let entry = jm.get_func(0).unwrap()
+      for _ in 0..<10 {
+        assert_eq(jm.call_with_context(entry, [0L]), [0L])
+      }
+      assert_eq(jm.nova_counts(), (bodies, 0))
+      assert_eq(jm.call_with_context(entry, [1L]), [2049L])
+      assert_eq(jm.nova_counts(), (bodies, promoted))
+    }
   }
-  assert_eq(jm.nova_counts(), (1, 0))
-  for _ in 0..<3 {
-    assert_eq(jm.call_with_context(entry, [1L]), [2049L])
-  }
-  assert_eq(jm.nova_counts(), (1, 1))
 }
 
 ///|

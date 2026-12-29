@@ -216,14 +216,16 @@ try {
 ### Commit Message Format
 
 ```
-<type>: <description>
+<type>[(<scope>)]: <description>
 
 [optional body]
 
 [optional footer]
 ```
 
-Types: `feat`, `fix`, `refactor`, `docs`, `test`, `chore`
+Types: `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `chore`
+
+The scope is optional. For example, use `perf(tiered)` for a tiering performance change.
 
 ## Adding New Instructions
 

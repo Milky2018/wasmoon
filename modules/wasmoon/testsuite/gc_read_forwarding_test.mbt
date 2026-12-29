@@ -7,10 +7,10 @@ test "standalone casts retain null and subtype checks beyond the inline budget" 
     let params = "anyref ".repeat(count + 1)
     let args = "struct.new_default $child ".repeat(count)
     for
-      (last, nullable) in [
-        ("struct.new_default $child", ""),
-        ("ref.null any", "null "),
-        ("ref.null any", ""),
+      (last, nullable, expects_trap) in [
+        ("struct.new_default $child", "", false),
+        ("ref.null any", "null ", false),
+        ("ref.null any", "", true),
       ] {
       let wat =
         #|(module
@@ -21,7 +21,7 @@ test "standalone casts retain null and subtype checks beyond the inline budget" 
         $|   local.get \{count} ref.cast (ref \{nullable}\{target}) ref.is_null)
         $| (func (export "test") (result i32) \{args} \{last} call $check))
       let result = @testsuite.compare_jit_interp(wat, "test", [])
-      if last == "ref.null any" && nullable == "" {
+      if expects_trap {
         assert_true(@testsuite.compare_result_errors_contain(result, "cast"))
       } else {
         assert_true(result.matched())
