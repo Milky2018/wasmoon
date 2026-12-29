@@ -12,13 +12,13 @@ fn index_arg(wide : Bool) -> HelperArg {
 /// the current block, allowing ALU/FPU/load instructions to target the local's
 /// resident register directly in place without an intermediate move.
 #inline
-fn Compiler::next_target_slot(self : Compiler) -> Int32 {
+fn Compiler::next_target_slot(self : Compiler) -> SlotHint {
   let frame = self.frames[self.frames.length() - 1]
   if frame.cursor < frame.body.length() &&
     frame.body[frame.cursor] is LocalSet(i) {
-    self.cache.locals[i + 1].slot()
+    SlotHint(self.cache.locals[i + 1].slot())
   } else {
-    -1
+    no_slot_hint
   }
 }
 
@@ -374,15 +374,11 @@ fn Compiler::emit(self : Compiler, op : @types.Instruction) -> Unit raise Error 
           true
         }
         let rreg = cache.read_fpr(rhs, 1, wide)
-        let r_pid = cache.fpr.to_pid[rreg]
         let lreg = cache.read_fpr(lhs, 0, wide)
-        let l_pid = cache.fpr.to_pid[lreg]
         if out.arm {
-          let pin = (if r_pid >= 0 { 1 << r_pid } else { 0 }) |
-            (if l_pid >= 0 { 1 << l_pid } else { 0 })
           let dst = cache.float_result(
             wide,
-            pinned_mask=pin,
+            pinned_mask=cache.fpr_pin_mask(rreg, r1=lreg),
             target_slot=self.next_target_slot(),
           )
           let true_cond = arm_condition(invert_condition(false_cond))
@@ -396,23 +392,12 @@ fn Compiler::emit(self : Compiler, op : @types.Instruction) -> Unit raise Error 
             dst.reinterpret_as_uint(),
           )
         } else {
-          let dst = if l_pid >= 0 &&
-            cache.fpr.use_count[l_pid] == 0 &&
-            lreg != rreg {
-            cache.fpr.inc(l_pid)
-            cache.set_fpr_wide(l_pid, wide)
-            cache.push(FloatReg(lreg, wide))
-            lreg
-          } else {
-            let pin = if r_pid >= 0 { 1 << r_pid } else { 0 }
-            let d = cache.float_result(
-              wide,
-              pinned_mask=pin,
-              target_slot=self.next_target_slot(),
-            )
-            out.fp_mov(d, lreg)
-            d
-          }
+          let dst = cache.float_select_x64_dst(
+            wide,
+            lreg,
+            rreg,
+            target_slot=self.next_target_slot(),
+          )
           let done = out.label()
           out.jump(done, cond=invert_condition(false_cond))
           out.fp_mov(dst, rreg)
@@ -420,14 +405,10 @@ fn Compiler::emit(self : Compiler, op : @types.Instruction) -> Unit raise Error 
         }
       } else if !(lhs is Vector(_)) && !(lhs is Root(_)) && !(rhs is Root(_)) {
         let rreg = cache.read_reg(rhs, 1)
-        let r_pid = cache.gpr.to_pid[rreg]
         if out.arm {
           let lreg = cache.read_reg(lhs, 0)
-          let l_pid = cache.gpr.to_pid[lreg]
-          let pin = (if r_pid >= 0 { 1 << r_pid } else { 0 }) |
-            (if l_pid >= 0 { 1 << l_pid } else { 0 })
           let dst = cache.reserve_result(
-            pinned_mask=pin,
+            pinned_mask=cache.gpr_pin_mask(rreg, r1=lreg),
             target_slot=self.next_target_slot(),
           )
           let true_cond = arm_condition(invert_condition(false_cond))
@@ -440,23 +421,11 @@ fn Compiler::emit(self : Compiler, op : @types.Instruction) -> Unit raise Error 
             dst.reinterpret_as_uint(),
           )
         } else {
-          let l_reg = cache.resident_reg(lhs)
-          let l_pid = if l_reg >= 0 { cache.gpr.to_pid[l_reg] } else { -1 }
-          let dst = if l_pid >= 0 &&
-            cache.gpr.use_count[l_pid] == 0 &&
-            l_reg != rreg {
-            cache.gpr.inc(l_pid)
-            cache.push(Reg(l_reg))
-            l_reg
-          } else {
-            let pin = if r_pid >= 0 { 1 << r_pid } else { 0 }
-            let d = cache.reserve_result(
-              pinned_mask=pin,
-              target_slot=self.next_target_slot(),
-            )
-            cache.read(lhs, d)
-            d
-          }
+          let dst = cache.int_select_x64_dst(
+            lhs,
+            rreg,
+            target_slot=self.next_target_slot(),
+          )
           out.x.x86_emit_cmovcc_rr(false_cond, dst, rreg)
         }
       } else {
@@ -568,11 +537,11 @@ fn Compiler::emit(self : Compiler, op : @types.Instruction) -> Unit raise Error 
         if copy {
           let rreg = cache.read_fpr(cache.pop(), 1, wide)
           let lreg = cache.read_fpr(cache.pop(), 0, wide)
-          let r_pid = cache.fpr.to_pid[rreg]
-          let l_pid = cache.fpr.to_pid[lreg]
-          let pin = (if r_pid >= 0 { 1 << r_pid } else { 0 }) |
-            (if l_pid >= 0 { 1 << l_pid } else { 0 })
-          let dst = cache.float_result(wide, pinned_mask=pin, target_slot=tgt)
+          let dst = cache.float_result(
+            wide,
+            pinned_mask=cache.fpr_pin_mask(rreg, r1=lreg),
+            target_slot=tgt,
+          )
           cache.load_const_fpr(dst, sign, wide)
           // bsl v_dst.16b, v_rreg.16b, v_lreg.16b
           out.a.emit_word(
@@ -583,9 +552,11 @@ fn Compiler::emit(self : Compiler, op : @types.Instruction) -> Unit raise Error 
           )
         } else {
           let src = cache.float_input(0, wide)
-          let src_pid = cache.fpr.to_pid[src]
-          let pin = if src_pid >= 0 { 1 << src_pid } else { 0 }
-          let dst = cache.float_result(wide, pinned_mask=pin, target_slot=tgt)
+          let dst = cache.float_result(
+            wide,
+            pinned_mask=cache.fpr_pin_mask(src),
+            target_slot=tgt,
+          )
           let base = if op is F32Neg || op is F64Neg {
             0x1e214000U
           } else {
@@ -608,25 +579,16 @@ fn Compiler::emit(self : Compiler, op : @types.Instruction) -> Unit raise Error 
         out.fp_mov(cache.float_result(wide, target_slot=tgt), 2)
       } else if op is F32Neg || op is F64Neg {
         let sreg = cache.read_fpr(cache.pop(), 0, wide)
-        let s_pid = cache.fpr.to_pid[sreg]
         cache.load_const_fpr(1, sign, wide)
-        let dst = if s_pid >= 0 && cache.fpr.use_count[s_pid] == 0 {
-          cache.fpr.inc(s_pid)
-          cache.set_fpr_wide(s_pid, wide)
-          cache.push(FloatReg(sreg, wide))
-          sreg
-        } else {
-          let pin = if s_pid >= 0 { 1 << s_pid } else { 0 }
-          let d = cache.float_result(wide, pinned_mask=pin, target_slot=tgt)
-          out.fp_mov(d, sreg)
-          d
-        }
+        let dst = cache.float_unary_inplace_x64_dst(wide, sreg, target_slot=tgt)
         out.x.x86_emit_xmm(Xorps, dst, 1)
       } else {
         let sreg = cache.read_fpr(cache.pop(), 0, wide)
-        let s_pid = cache.fpr.to_pid[sreg]
-        let pin = if s_pid >= 0 { 1 << s_pid } else { 0 }
-        let dst = cache.float_result(wide, pinned_mask=pin, target_slot=tgt)
+        let dst = cache.float_result(
+          wide,
+          pinned_mask=cache.fpr_pin_mask(sreg),
+          target_slot=tgt,
+        )
         cache.load_const_fpr(dst, sign, wide)
         out.x.x86_emit_xmm(Andnps, dst, sreg)
       }
@@ -752,48 +714,11 @@ fn Compiler::emit(self : Compiler, op : @types.Instruction) -> Unit raise Error 
     I64LeU => self.compare(RawLs, true)
     I64GeS => self.compare(RawGe, true)
     I64GeU => self.compare(RawHs, true)
-    I32WrapI64 | I64ExtendI32U => {
-      let top = cache.pop()
-      if top is Const(n) {
-        cache.push(Const(n & 0xffffffffL))
-      } else {
-        let tgt = self.next_target_slot()
-        if top is Reg(r) {
-          let pid = cache.gpr.to_pid[r]
-          if pid >= 0 && cache.gpr.use_count[pid] == 0 {
-            cache.gpr.inc(pid)
-            cache.push(Reg(r))
-            out.mov(r, r, wide=false)
-            return
-          }
-          let pin = if pid >= 0 { 1 << pid } else { 0 }
-          let dst = cache.reserve_result(pinned_mask=pin, target_slot=tgt)
-          out.mov(dst, r, wide=false)
-        } else {
-          let src = cache.resident_reg(top)
-          if src >= 0 {
-            let pid = cache.gpr.to_pid[src]
-            let pin = if pid >= 0 { 1 << pid } else { 0 }
-            let dst = cache.reserve_result(pinned_mask=pin, target_slot=tgt)
-            out.mov(dst, src, wide=false)
-          } else {
-            let dst = cache.reserve_result(target_slot=tgt)
-            match top {
-              Slot(i) if !out.arm || i < 2048 =>
-                if out.arm {
-                  out.arm_mem(0xb9400000U, dst, out.sp, i * 2)
-                } else {
-                  out.x.x86_emit_mov_r32_m32(dst, out.sp, i * 8)
-                }
-              _ => {
-                cache.read(top, dst)
-                out.mov(dst, dst, wide=false)
-              }
-            }
-          }
-        }
-      }
-    }
+    I32WrapI64 | I64ExtendI32U =>
+      cache.emit_zero_extend_32(
+        cache.pop(),
+        target_slot=self.next_target_slot(),
+      )
     I32Extend8S
     | I64Extend8S
     | I32Extend16S

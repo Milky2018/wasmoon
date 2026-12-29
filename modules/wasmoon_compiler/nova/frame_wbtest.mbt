@@ -70,8 +70,8 @@ test "Nova checks shifted argument and result slots before emitting a call" {
 test "Nova x64 frame saves and restores pinned callee-saved GPRs before asymmetric tail-frame overwrite" {
   let out = Asm::new(
     false,
-    vmctx_reg=3,
-    mem0_reg=13,
+    vmctx_reg=OptPhysReg(3),
+    mem0_reg=OptPhysReg(13),
     mem0_base_offset=8,
     saved_regs=x64_saved_3_13_14_15,
   )

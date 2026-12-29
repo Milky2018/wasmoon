@@ -201,11 +201,11 @@ fn Asm::finish(
   }
   head.emit_callee_saves(true, unwind~)
   let incoming_vmctx = if self.arm { 0 } else { 7 }
-  if self.mem0_reg >= 0 {
-    head.load(self.mem0_reg, incoming_vmctx, self.mem0_base_offset)
+  if self.mem0_reg.is_some() {
+    head.load(self.mem0_reg.id(), incoming_vmctx, self.mem0_base_offset)
   }
-  if self.vmctx_reg >= 0 {
-    head.mov(self.vmctx_reg, incoming_vmctx)
+  if self.vmctx_reg.is_some() {
+    head.mov(self.vmctx_reg.id(), incoming_vmctx)
   }
   let delta = head.pc()
   let code = head.code

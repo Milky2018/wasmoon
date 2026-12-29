@@ -80,8 +80,8 @@ priv struct Compiler {
   mut handlers : Int32
   mut live : Bool
   mut ordinal : Int32
-  loop_g_slots : FixedArray[Int32]
-  loop_f_slots : FixedArray[Int32]
+  loop_g_seed : LoopSeedSet
+  loop_f_seed : LoopSeedSet
 }
 
 ///|
@@ -107,12 +107,10 @@ fn Compiler::preseed_loop_locals(
   body : ReadOnlyArray[@types.Instruction],
 ) -> Unit {
   let cache = self.cache
-  let g_slots = self.loop_g_slots
-  let f_slots = self.loop_f_slots
-  let mut g_len = 0
-  let mut g_written_mask = 0
-  let mut f_len = 0
-  let mut f_written_mask = 0
+  let g_seed = self.loop_g_seed
+  let f_seed = self.loop_f_seed
+  g_seed.reset()
+  f_seed.reset()
   let mut budget = 64
   let mut top_call_seen = false
   let work = self.ctx.scratch.preseed_stack
@@ -136,44 +134,8 @@ fn Compiler::preseed_loop_locals(
         let slot = cache.locals[i + 1].slot()
         if slot <= MAX_CACHEABLE_SLOT {
           match cache.slot_kind[slot] {
-            IntSlot => {
-              let mut found = false
-              for idx in 0..<g_len {
-                if g_slots[idx] == slot {
-                  if is_write {
-                    g_written_mask = g_written_mask | (1 << idx)
-                  }
-                  found = true
-                  break
-                }
-              }
-              if !found && allow_new && g_len < 16 {
-                g_slots[g_len] = slot
-                if is_write {
-                  g_written_mask = g_written_mask | (1 << g_len)
-                }
-                g_len += 1
-              }
-            }
-            F32Slot | F64Slot => {
-              let mut found = false
-              for idx in 0..<f_len {
-                if f_slots[idx] == slot {
-                  if is_write {
-                    f_written_mask = f_written_mask | (1 << idx)
-                  }
-                  found = true
-                  break
-                }
-              }
-              if !found && allow_new && f_len < 16 {
-                f_slots[f_len] = slot
-                if is_write {
-                  f_written_mask = f_written_mask | (1 << f_len)
-                }
-                f_len += 1
-              }
-            }
+            IntSlot => g_seed.record(slot, is_write~, allow_new~)
+            F32Slot | F64Slot => f_seed.record(slot, is_write~, allow_new~)
             _ => ()
           }
         }
@@ -195,9 +157,8 @@ fn Compiler::preseed_loop_locals(
       _ => ()
     }
   }
-  cache.preseed_loop_pools(
-    g_slots, g_len, g_written_mask, f_slots, f_len, f_written_mask,
-  )
+  cache.preseed_loop_pool(GprBank, g_seed)
+  cache.preseed_loop_pool(FprBank, f_seed)
 }
 
 ///|
@@ -650,8 +611,8 @@ pub fn Context::compile_function(
     self.poll is Some(_),
     sig.params.length() + code.locals.length(),
   )
-  let vmctx_reg = if pin_vmctx { if self.arm { 19 } else { 3 } } else { -1 }
-  let mem0_reg = if pin_mem0 { if self.arm { 20 } else { 13 } } else { -1 }
+  let vmctx_reg = phys_reg_if(pin_vmctx, if self.arm { 19 } else { 3 })
+  let mem0_reg = phys_reg_if(pin_mem0, if self.arm { 20 } else { 13 })
   let saved_regs : ReadOnlyArray[Int32] = if self.arm {
     match (pin_vmctx, pin_mem0) {
       (true, true) => arm_saved_19_20
@@ -723,8 +684,8 @@ pub fn Context::compile_function(
     },
     slow_paths: scratch.slow_paths_buf,
     osr_signatures: scratch.osr_signatures_buf,
-    loop_g_slots: scratch.loop_g_slots,
-    loop_f_slots: scratch.loop_f_slots,
+    loop_g_seed: scratch.loop_g_seed,
+    loop_f_seed: scratch.loop_f_seed,
   }
   c.enter(
     code.body,

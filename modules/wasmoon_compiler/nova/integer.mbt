@@ -307,42 +307,12 @@ fn CacheState::count_bits(
 /// local slot. The following br_if consumes the arithmetic flags directly.
 fn Compiler::counter_update(self : Compiler, subtract : Bool) -> Bool {
   let frame = self.frames[self.frames.length() - 1]
-  let cache = self.cache
-  let n = cache.stack.length()
   guard frame.cursor + 1 < frame.body.length() &&
     frame.body[frame.cursor] is LocalTee(i) &&
     frame.body[frame.cursor + 1] is BrIf(_) &&
-    cache.stack[n - 1] is Const(k) &&
-    k >= -4095L &&
-    k <= 4095L else {
+    self.cache.try_add_local_counter_imm(i, subtract) else {
     return false
   }
-  let slot = cache.locals[i + 1].slot()
-  guard cache.slot_kind[slot] == IntSlot else { return false }
-  let pid = cache.slot_reg[slot]
-  guard pid >= 0 &&
-    cache.stack[n - 2] is Reg(r) &&
-    r == cache.gpr.regs[pid] &&
-    cache.gpr.use_count[pid] == 2 else {
-    return false
-  }
-  ignore(cache.pop())
-  ignore(cache.pop())
-  if cache.out.checked_local is Some((_, checked_slot, _)) &&
-    checked_slot == slot {
-    cache.out.checked_local = None
-  }
-  cache.gpr.dirty = cache.gpr.dirty | (1 << pid)
-  cache.out.add_immediate(
-    if subtract {
-      -k.to_int()
-    } else {
-      k.to_int()
-    },
-    false,
-    dst=r,
-    flags=true,
-  )
   self.condition = Some(RawNe)
   frame.cursor += 1
   self.ordinal += 1

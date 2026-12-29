@@ -38,8 +38,8 @@ fn CacheState::address32(
 ///|
 /// Return a base register holding `memory0_base` without bounds checking.
 fn Asm::mem0_base(out : Asm, ctx : Context) -> Int32 {
-  if out.mem0_reg >= 0 {
-    return out.mem0_reg
+  if out.mem0_reg.is_some() {
+    return out.mem0_reg.id()
   }
   if out.arm && out.cached_memory == 0 {
     return 16
@@ -158,7 +158,7 @@ fn CacheState::guarded_mem0_scalar(
   store : Bool,
   signed : Bool,
   fp : Bool,
-  target_slot~ : Int32 = -1,
+  target_slot~ : SlotHint = no_slot_hint,
 ) -> Unit {
   let out = self.out
   let mut use_fp = fp
@@ -179,16 +179,7 @@ fn CacheState::guarded_mem0_scalar(
   }
   let addr = self.pop()
   let areg = if addr is Const(_) { -1 } else { self.resident_reg(addr) }
-  let addr_pin = if !use_fp && areg >= 0 {
-    let pid = self.gpr.to_pid[areg]
-    if pid >= 0 {
-      1 << pid
-    } else {
-      0
-    }
-  } else {
-    0
-  }
+  let addr_pin = if !use_fp { self.gpr_pin_mask(areg) } else { 0 }
   let base = out.mem0_base(ctx)
   let reg = if store {
     val_reg
@@ -327,7 +318,7 @@ fn CacheState::float_access(
   offset : Int64,
   bytes : Int32,
   store~ : Bool = false,
-  target_slot~ : Int32 = -1,
+  target_slot~ : SlotHint = no_slot_hint,
 ) -> Unit {
   if ctx.use_guard_pages(index) && offset >= 0L && offset <= 0xffffffffL {
     self.guarded_mem0_scalar(
@@ -354,7 +345,7 @@ fn CacheState::access(
   store~ : Bool = false,
   signed~ : Bool = false,
   fp~ : Bool = false,
-  target_slot~ : Int32 = -1,
+  target_slot~ : SlotHint = no_slot_hint,
 ) -> Unit {
   if ctx.use_guard_pages(index) && offset >= 0L && offset <= 0xffffffffL {
     self.guarded_mem0_scalar(
@@ -431,16 +422,7 @@ fn CacheState::access(
     }
     out.memory_base(ctx, index, check~)
   }
-  let addr_pin = if !use_fp && address_reg >= 0 {
-    let pid = self.gpr.to_pid[address_reg]
-    if pid >= 0 {
-      1 << pid
-    } else {
-      0
-    }
-  } else {
-    0
-  }
+  let addr_pin = if !use_fp { self.gpr_pin_mask(address_reg) } else { 0 }
   let reg = if store {
     value
   } else if use_fp {

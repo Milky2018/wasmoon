@@ -10,12 +10,14 @@ fn Compiler::round_float(self : Compiler, wide : Bool, mode : Int32) -> Unit {
       2 => 0x1e24c000U // frintp
       _ => 0x1e25c000U // frintz
     }
-    let src_pid = self.cache.fpr.to_pid[src]
-    let pin = if src_pid >= 0 { 1 << src_pid } else { 0 }
     let dst = if self.ctx.canonical {
       0
     } else {
-      self.cache.float_result(wide, pinned_mask=pin, target_slot=tgt)
+      self.cache.float_result(
+        wide,
+        pinned_mask=self.cache.fpr_pin_mask(src),
+        target_slot=tgt,
+      )
     }
     out.a.emit_word(
       op |
@@ -57,12 +59,14 @@ fn Compiler::resize_float(self : Compiler, widen : Bool) -> Unit {
   let tgt = self.next_target_slot()
   let src = self.cache.float_input(0, !widen)
   if out.arm {
-    let src_pid = self.cache.fpr.to_pid[src]
-    let pin = if src_pid >= 0 { 1 << src_pid } else { 0 }
     let dst = if self.ctx.canonical {
       0
     } else {
-      self.cache.float_result(widen, pinned_mask=pin, target_slot=tgt)
+      self.cache.float_result(
+        widen,
+        pinned_mask=self.cache.fpr_pin_mask(src),
+        target_slot=tgt,
+      )
     }
     let op = if widen { 0x1e22c000U } else { 0x1e624000U }
     out.a.emit_word(op | (src * 32 + dst).reinterpret_as_uint())

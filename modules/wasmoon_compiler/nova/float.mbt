@@ -119,31 +119,13 @@ fn CacheState::float_input(
   dst : Int32,
   wide : Bool,
 ) -> Int32 {
-  let loc = self.pop()
-  let out = self.out
-  if loc is FloatReg(r, _) {
-    if out.arm {
-      return r
-    }
-    out.x.x86_emit_xmm(Movaps, dst, r)
-  } else if loc is Const(bits) {
-    self.load_const_fpr(dst, bits, wide)
-  } else if loc is Slot(i) && (i >= self.base || self.slot_reg[i] < 0) {
-    out.fp_slot(dst, i * 8, false)
-  } else if loc is Slot(i) &&
-    i < self.base &&
-    self.slot_reg[i] >= 0 &&
-    (self.slot_kind[i] == F32Slot || self.slot_kind[i] == F64Slot) {
-    let r = self.fpr.regs[self.slot_reg[i]]
-    if out.arm {
-      return r
-    }
-    out.x.x86_emit_xmm(Movaps, dst, r)
+  let r = self.read_fpr(self.pop(), dst, wide)
+  if self.out.arm {
+    r
   } else {
-    self.read(loc, dst)
-    out.gpr_to_fpr(dst, dst, wide)
+    self.out.fp_mov(dst, r)
+    dst
   }
-  dst
 }
 
 ///|
@@ -151,20 +133,23 @@ fn CacheState::float_result(
   self : CacheState,
   wide : Bool,
   pinned_mask~ : Int32 = 0,
-  target_slot~ : Int32 = -1,
+  target_slot~ : SlotHint = no_slot_hint,
 ) -> Int32 {
-  if target_slot > 0 && target_slot < self.base {
-    let kind = self.slot_kind[target_slot]
-    if (wide && kind == F64Slot) || (!wide && kind == F32Slot) {
-      let pid = self.slot_reg[target_slot]
-      if pid >= 0 &&
-        self.fpr.use_count[pid] == 1 &&
-        (pinned_mask & (1 << pid)) == 0 {
-        self.fpr.inc(pid)
-        self.set_fpr_wide(pid, wide)
-        let r = self.fpr.regs[pid]
-        self.push(FloatReg(r, wide))
-        return r
+  if target_slot.is_some() {
+    let slot = target_slot.slot()
+    if slot < self.base {
+      let kind = self.slot_kind[slot]
+      if (wide && kind == F64Slot) || (!wide && kind == F32Slot) {
+        let pid = self.slot_reg[slot]
+        if pid >= 0 &&
+          self.fpr.use_count[pid] == 1 &&
+          (pinned_mask & (1 << pid)) == 0 {
+          self.fpr.inc(pid)
+          self.set_fpr_wide(pid, wide)
+          let r = self.fpr.regs[pid]
+          self.push(FloatReg(r, wide))
+          return r
+        }
       }
     }
   }
@@ -177,11 +162,55 @@ fn CacheState::float_result(
 }
 
 ///|
+fn CacheState::float_arm_op_dst(
+  self : CacheState,
+  wide : Bool,
+  lhs : Int32,
+  rhs : Int32,
+  unary~ : Bool = false,
+  target_slot~ : SlotHint = no_slot_hint,
+) -> Int32 {
+  let lhs_pid = self.fpr.to_pid[lhs]
+  let rhs_pid = if unary { -1 } else { self.fpr.to_pid[rhs] }
+  let tgt_pid = if target_slot.is_some() && target_slot.slot() < self.base {
+    let slot = target_slot.slot()
+    let k = self.slot_kind[slot]
+    if (wide && k == F64Slot) || (!wide && k == F32Slot) {
+      self.slot_reg[slot]
+    } else {
+      -1
+    }
+  } else {
+    -1
+  }
+  if tgt_pid >= 0 && self.fpr.use_count[tgt_pid] == 1 {
+    self.fpr.inc(tgt_pid)
+    self.set_fpr_wide(tgt_pid, wide)
+    let r = self.fpr.regs[tgt_pid]
+    self.push(FloatReg(r, wide))
+    r
+  } else if lhs_pid >= 0 && self.fpr.use_count[lhs_pid] == 0 {
+    self.fpr.inc(lhs_pid)
+    self.set_fpr_wide(lhs_pid, wide)
+    self.push(FloatReg(lhs, wide))
+    lhs
+  } else if rhs_pid >= 0 && self.fpr.use_count[rhs_pid] == 0 {
+    self.fpr.inc(rhs_pid)
+    self.set_fpr_wide(rhs_pid, wide)
+    self.push(FloatReg(rhs, wide))
+    rhs
+  } else {
+    let pin = self.fpr_pin_mask(lhs, r1=if unary { -1 } else { rhs })
+    self.float_result(wide, pinned_mask=pin, target_slot~)
+  }
+}
+
+///|
 fn Compiler::float_op(
   self : Compiler,
   op : FloatOp,
   wide : Bool,
-  target_slot~ : Int32 = -1,
+  target_slot~ : SlotHint = no_slot_hint,
 ) -> Unit {
   let out = self.cache.out
   let compare = match op {
@@ -209,39 +238,13 @@ fn Compiler::float_op(
     let dst = if compare || self.ctx.canonical {
       0
     } else {
-      let lhs_pid = self.cache.fpr.to_pid[lhs]
-      let rhs_pid = if op is Root { -1 } else { self.cache.fpr.to_pid[rhs] }
-      let tgt_pid = if target_slot > 0 && target_slot < self.cache.base {
-        let k = self.cache.slot_kind[target_slot]
-        if (wide && k == F64Slot) || (!wide && k == F32Slot) {
-          self.cache.slot_reg[target_slot]
-        } else {
-          -1
-        }
-      } else {
-        -1
-      }
-      if tgt_pid >= 0 && self.cache.fpr.use_count[tgt_pid] == 1 {
-        self.cache.fpr.inc(tgt_pid)
-        self.cache.set_fpr_wide(tgt_pid, wide)
-        let r = self.cache.fpr.regs[tgt_pid]
-        self.cache.push(FloatReg(r, wide))
-        r
-      } else if lhs_pid >= 0 && self.cache.fpr.use_count[lhs_pid] == 0 {
-        self.cache.fpr.inc(lhs_pid)
-        self.cache.set_fpr_wide(lhs_pid, wide)
-        self.cache.push(FloatReg(lhs, wide))
-        lhs
-      } else if rhs_pid >= 0 && self.cache.fpr.use_count[rhs_pid] == 0 {
-        self.cache.fpr.inc(rhs_pid)
-        self.cache.set_fpr_wide(rhs_pid, wide)
-        self.cache.push(FloatReg(rhs, wide))
-        rhs
-      } else {
-        let pin = (if lhs_pid >= 0 { 1 << lhs_pid } else { 0 }) |
-          (if rhs_pid >= 0 { 1 << rhs_pid } else { 0 })
-        self.cache.float_result(wide, pinned_mask=pin, target_slot~)
-      }
+      self.cache.float_arm_op_dst(
+        wide,
+        lhs,
+        rhs,
+        unary=op is Root,
+        target_slot~,
+      )
     }
     let base = if op is Root {
       word

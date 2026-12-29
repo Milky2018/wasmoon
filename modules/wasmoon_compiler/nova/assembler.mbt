@@ -1,4 +1,60 @@
 ///|
+#valtype
+#derive(Eq)
+priv enum RegBank {
+  GprBank
+  FprBank
+}
+
+///|
+/// Unboxed 1-element tuple struct for an optional physical register ID.
+priv struct OptPhysReg(Int32)
+
+///|
+let no_phys_reg : OptPhysReg = OptPhysReg(-1)
+
+///|
+#inline
+fn OptPhysReg::is_some(self : OptPhysReg) -> Bool {
+  self.0 >= 0
+}
+
+///|
+#inline
+fn OptPhysReg::id(self : OptPhysReg) -> Int32 {
+  self.0
+}
+
+///|
+#inline
+fn phys_reg_if(cond : Bool, id : Int32) -> OptPhysReg {
+  if cond {
+    OptPhysReg(id)
+  } else {
+    no_phys_reg
+  }
+}
+
+///|
+/// Unboxed 1-element tuple struct for an optional local-slot lookahead hint.
+priv struct SlotHint(Int32)
+
+///|
+let no_slot_hint : SlotHint = SlotHint(-1)
+
+///|
+#inline
+fn SlotHint::is_some(self : SlotHint) -> Bool {
+  self.0 > 0
+}
+
+///|
+#inline
+fn SlotHint::slot(self : SlotHint) -> Int32 {
+  self.0
+}
+
+///|
 /// Both targets reserve registers 0..2 for arithmetic (including x64 DIV
 /// and shifts). Integer operands use 8..10 and also 12..15 on AArch64.
 /// Registers 3..7 on AArch64 and 6..7 on x64 cache local writes.
@@ -11,8 +67,8 @@ priv struct Asm {
   x : @x64.CodeBuffer
   sp : Int32
   fp : Int32
-  vmctx_reg : Int32
-  mem0_reg : Int32
+  vmctx_reg : OptPhysReg
+  mem0_reg : OptPhysReg
   mem0_base_offset : Int32
   saved_regs : ReadOnlyArray[Int32]
   labels : Array[Int32]
@@ -36,8 +92,8 @@ fn Asm::new(
   arm : Bool,
   mutable_callee~ : ((Int32) -> Bool)? = None,
   symbol~ : String = "",
-  vmctx_reg~ : Int32 = -1,
-  mem0_reg~ : Int32 = -1,
+  vmctx_reg~ : OptPhysReg = no_phys_reg,
+  mem0_reg~ : OptPhysReg = no_phys_reg,
   mem0_base_offset~ : Int32 = -1,
   saved_regs~ : ReadOnlyArray[Int32] = [],
 ) -> Asm {
@@ -81,8 +137,8 @@ fn Asm::new(
 ///|
 #inline
 fn Asm::vmctx_source(self : Asm, scratch : Int32) -> Int32 {
-  if self.vmctx_reg >= 0 {
-    self.vmctx_reg
+  if self.vmctx_reg.is_some() {
+    self.vmctx_reg.id()
   } else {
     self.load(scratch, self.sp, 0)
     scratch
@@ -92,8 +148,8 @@ fn Asm::vmctx_source(self : Asm, scratch : Int32) -> Int32 {
 ///|
 #inline
 fn Asm::load_vmctx_to(self : Asm, dst : Int32) -> Unit {
-  if self.vmctx_reg >= 0 {
-    self.mov(dst, self.vmctx_reg)
+  if self.vmctx_reg.is_some() {
+    self.mov(dst, self.vmctx_reg.id())
   } else {
     self.load(dst, self.sp, 0)
   }
@@ -308,6 +364,34 @@ fn Asm::store(self : Asm, src : Int32, offset : Int32) -> Unit {
     self.arm_mem(0xf9000000U, src, self.sp, offset / 8)
   } else {
     self.x.x86_emit_mov_m64_r64(self.sp, offset, src)
+  }
+}
+
+///|
+#inline
+fn Asm::bank_mov(self : Asm, bank : RegBank, dst : Int32, src : Int32) -> Unit {
+  if bank == FprBank {
+    self.fp_mov(dst, src)
+  } else if dst != src {
+    self.mov(dst, src)
+  }
+}
+
+///|
+#inline
+fn Asm::bank_slot(
+  self : Asm,
+  bank : RegBank,
+  reg : Int32,
+  offset : Int32,
+  store : Bool,
+) -> Unit {
+  if bank == FprBank {
+    self.fp_slot(reg, offset, store)
+  } else if store {
+    self.store(reg, offset)
+  } else {
+    self.load(reg, self.sp, offset)
   }
 }
 

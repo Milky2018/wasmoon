@@ -7,8 +7,8 @@ priv struct CompileScratch {
   gpr_pool : RegPool
   fpr_pool : RegPool
   reconcile_scratch : FixedArray[Int32]
-  loop_g_slots : FixedArray[Int32]
-  loop_f_slots : FixedArray[Int32]
+  loop_g_seed : LoopSeedSet
+  loop_f_seed : LoopSeedSet
   locals_buf : Array[Location]
   stack_buf : Array[Location]
   homes_buf : Array[Int32]
@@ -27,8 +27,8 @@ fn CompileScratch::new() -> CompileScratch {
     gpr_pool: RegPool::new(),
     fpr_pool: RegPool::new(),
     reconcile_scratch: FixedArray::make(12, -1),
-    loop_g_slots: FixedArray::make(16, -1),
-    loop_f_slots: FixedArray::make(16, -1),
+    loop_g_seed: LoopSeedSet::new(),
+    loop_f_seed: LoopSeedSet::new(),
     locals_buf: Array(capacity=64),
     stack_buf: Array(capacity=32),
     homes_buf: Array(capacity=32),
@@ -293,50 +293,23 @@ fn CacheState::enter(
       let kind = self.slot_kind[slot]
       if !poll_at_entry && kind == IntSlot && r.class is Int {
         let src_reg = if rcx_in_r11 && r.id == 1 { 11 } else { r.id }
-        incoming_gpr_mask = incoming_gpr_mask & (1 << src_reg).lnot()
-        let direct_pid = self.gpr.to_pid[src_reg]
-        if direct_pid >= 0 && self.gpr.use_count[direct_pid] == 0 {
-          self.bind_local_gpr(slot, direct_pid, dirty=true)
-        } else {
-          let mut chosen = -1
-          for pid, phys in self.gpr.regs {
-            if self.gpr.use_count[pid] == 0 &&
-              (incoming_gpr_mask & (1 << phys)) == 0 {
-              chosen = pid
-              break
-            }
-          }
-          if chosen >= 0 {
-            out.mov(self.gpr.regs[chosen], src_reg)
-            self.bind_local_gpr(slot, chosen, dirty=true)
-          } else {
-            out.store(src_reg, dst)
-          }
-        }
+        incoming_gpr_mask = self.seed_incoming_param(
+          GprBank,
+          slot,
+          src_reg,
+          true,
+          incoming_gpr_mask,
+        )
       } else if !poll_at_entry &&
         (kind == F32Slot || kind == F64Slot) &&
         !(r.class is Int) {
-        let wide = kind == F64Slot
-        incoming_fpr_mask = incoming_fpr_mask & (1 << r.id).lnot()
-        let direct_pid = self.fpr.to_pid[r.id]
-        if direct_pid >= 0 && self.fpr.use_count[direct_pid] == 0 {
-          self.bind_local_fpr(slot, direct_pid, wide, dirty=true)
-        } else {
-          let mut chosen = -1
-          for pid, phys in self.fpr.regs {
-            if self.fpr.use_count[pid] == 0 &&
-              (incoming_fpr_mask & (1 << phys)) == 0 {
-              chosen = pid
-              break
-            }
-          }
-          if chosen >= 0 {
-            out.fp_mov(self.fpr.regs[chosen], r.id)
-            self.bind_local_fpr(slot, chosen, wide, dirty=true)
-          } else {
-            out.fp_slot(r.id, dst, true)
-          }
-        }
+        incoming_fpr_mask = self.seed_incoming_param(
+          FprBank,
+          slot,
+          r.id,
+          kind == F64Slot,
+          incoming_fpr_mask,
+        )
       } else if r.class is Int {
         let src_reg = if rcx_in_r11 && r.id == 1 { 11 } else { r.id }
         incoming_gpr_mask = incoming_gpr_mask & (1 << src_reg).lnot()
@@ -464,8 +437,8 @@ fn CacheState::pass_arguments(
     let src = total + (if i == 0 { 0 } else { 8 * homes[i - 1] })
     match arg {
       CallRegister(r) =>
-        if i == 0 && out.vmctx_reg >= 0 {
-          out.mov(r.id, out.vmctx_reg)
+        if i == 0 && out.vmctx_reg.is_some() {
+          out.mov(r.id, out.vmctx_reg.id())
         } else if r.class is Int && i > 0 && first is Some(first) {
           match self.stack[first + i - 1] {
             Slot(j) | Root(j) => out.load(r.id, out.sp, total + j * 8)
@@ -579,8 +552,8 @@ fn CacheState::invoke(
     out.mutable_callee is Some(is_mutable) &&
     is_mutable(i) {
     let target = if out.arm { 16 } else { 0 }
-    let ctx_reg = if out.vmctx_reg >= 0 {
-      out.vmctx_reg
+    let ctx_reg = if out.vmctx_reg.is_some() {
+      out.vmctx_reg.id()
     } else if out.arm {
       0
     } else {
