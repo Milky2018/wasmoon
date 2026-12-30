@@ -59,38 +59,12 @@ let arity_single_v128 : ReadOnlyArray[@native.ValueType] = [V128]
 let arity_single_ref : ReadOnlyArray[@native.ValueType] = [GcRef64]
 
 ///|
-priv struct ScanFrame[T] {
+// Only the eager AST needs a stack of suspended instruction ranges.
+#valtype
+priv struct ScanFrame {
   ops : ArrayView[@types.Instruction]
-  mut cursor : Int32
-  state : T
-}
-
-///|
-fn[T] ScanFrame::child(
-  self : ScanFrame[T],
-  flat : @parser.FlatBody?,
-  inner : ReadOnlyArray[@types.Instruction],
-) -> ArrayView[@types.Instruction] {
-  guard flat is Some(b) else { return inner[:] }
-  let start = self.ops.start_offset() + self.cursor
-  let (_, end) = b.bounds(start - 1)
-  self.cursor += end - start
-  b.instructions()[start:end]
-}
-
-///|
-fn[T] ScanFrame::arms(
-  self : ScanFrame[T],
-  flat : @parser.FlatBody?,
-  yes : ReadOnlyArray[@types.Instruction],
-  no : ReadOnlyArray[@types.Instruction],
-) -> (ArrayView[@types.Instruction], ArrayView[@types.Instruction]) {
-  guard flat is Some(b) else { return (yes[:], no[:]) }
-  let start = self.ops.start_offset() + self.cursor
-  let (split, end) = b.bounds(start - 1)
-  self.cursor += end - start
-  let ops = b.instructions()
-  (ops[start:split], ops[split:end])
+  cursor : Int32
+  nested_end : Int32
 }
 
 ///|
@@ -119,7 +93,7 @@ priv struct Compiler {
   locals : ReadOnlyArray[@types.ValueType]
   cache : CacheState
   frames : Array[Control]
-  preseed_stack : Array[ScanFrame[Bool]]
+  preseed_stack : Array[ScanFrame]
   index : Int32
   budget : Int32?
   plan : @abi.InternalCallPlan
@@ -165,17 +139,22 @@ fn Compiler::preseed_loop_locals(
   let mut top_call_seen = false
   let work = self.preseed_stack
   work.clear()
-  work.push({ ops: body, cursor: 0, state: true, })
-
-  while !work.is_empty() && budget > 0 {
-    let frame = work[work.length() - 1]
-    if frame.cursor >= frame.ops.length() {
-      ignore(work.pop())
+  // In preorder only the outermost conditional changes the call policy.
+  // The stack is needed only for nested AST bodies.
+  let mut if_end = 0
+  let mut ops = body
+  let mut cursor = 0
+  while budget > 0 {
+    if cursor >= ops.length() {
+      guard work.pop() is Some(next) else { break }
+      ops = next.ops
+      cursor = next.cursor
+      if_end = next.nested_end
       continue
     }
-    let op = frame.ops[frame.cursor]
-    frame.cursor += 1
-    let at_top = frame.state
+    let op = ops[cursor]
+    let at_top = cursor >= if_end
+    cursor += 1
     budget -= 1
     match op {
       LocalGet(i) | LocalSet(i) | LocalTee(i) => {
@@ -190,25 +169,39 @@ fn Compiler::preseed_loop_locals(
           }
         }
       }
-      Block(_, inner) | Loop(_, inner) => {
-        let ops = frame.child(self.flat, inner)
-        work.push({ ops, cursor: 0, state: at_top, })
-      }
-      If(_, yes, no) => {
-        let (yes, no) = frame.arms(self.flat, yes, no)
-        if !no.is_empty() {
-          work.push({ ops: no, cursor: 0, state: false, })
+      Block(_, inner) | Loop(_, inner) =>
+        if self.flat is None {
+          work.push({ ops, cursor, nested_end: if_end, })
+          ops = inner[:]
+          cursor = 0
+          if_end = if at_top { 0 } else { ops.length() }
         }
-        work.push({ ops: yes, cursor: 0, state: false, })
-      }
+      If(_, yes, no) =>
+        if self.flat is Some(b) {
+          if at_top {
+            let start = body.start_offset()
+            if_end = b.bounds(start + cursor - 1).1 - start
+          }
+        } else {
+          work.push({ ops, cursor, nested_end: if_end, })
+          if !no.is_empty() {
+            work.push({ ops: no[:], cursor: 0, nested_end: no.length(), })
+          }
+          ops = yes[:]
+          cursor = 0
+          if_end = ops.length()
+        }
       Call(_)
       | ReturnCall(_)
       | CallIndirect(_, _)
       | ReturnCallIndirect(_, _)
       | CallRef(_)
       | ReturnCallRef(_) => if at_top { top_call_seen = true }
-      TryTable(_, _, inner) => {
-        frame.child(self.flat, inner) |> ignore
+      TryTable(_, _, _) => {
+        if self.flat is Some(b) {
+          let start = body.start_offset()
+          cursor = b.bounds(start + cursor - 1).1 - start
+        }
         if at_top {
           top_call_seen = true
         }
@@ -620,10 +613,13 @@ fn Context::scan_pins(
   // Reuse this walk to prove which of the first 32 locals are never read.
   // An OSR transfer can consume locals independently of local.get.
   let mut unread = if has_budget || total_locals == 0 { 0 } else { -1 }
-  let stack : Array[ScanFrame[Int32]] = Array(capacity=8)
-  stack.push({ ops: body, cursor: 0, state: 1, })
-
-  while !stack.is_empty() {
+  // Nested loops all have the same weight. In preorder the outermost
+  // loop's exclusive end suffices, even across blocks and both if arms.
+  let mut loop_end = 0
+  let stack : Array[ScanFrame] = []
+  let mut ops = body
+  let mut cursor = 0
+  while true {
     if vmctx_score >= 2 &&
       (!can_guard_mem0 || mem0_score >= 2) &&
       (!need_x64_loop_check || has_loop || visited >= 20) &&
@@ -631,14 +627,16 @@ fn Context::scan_pins(
       unread = 0
       break
     }
-    let frame = stack[stack.length() - 1]
-    if frame.cursor >= frame.ops.length() {
-      ignore(stack.pop())
+    if cursor >= ops.length() {
+      guard stack.pop() is Some(next) else { break }
+      ops = next.ops
+      cursor = next.cursor
+      loop_end = next.nested_end
       continue
     }
-    let op = frame.ops[frame.cursor]
-    frame.cursor += 1
-    let weight = frame.state
+    let op = ops[cursor]
+    let weight = if cursor < loop_end { 4 } else { 1 }
+    cursor += 1
     visited += 1
     match op {
       LocalGet(i) => if i < 32 { unread = unread & (1 << i).lnot() }
@@ -651,21 +649,46 @@ fn Context::scan_pins(
         if has_budget || has_poll {
           vmctx_score += 4
         }
-        stack.push({ ops: frame.child(flat, inner), cursor: 0, state: 4, })
-      }
-      Block(_, inner) =>
-        stack.push({ ops: frame.child(flat, inner), cursor: 0, state: weight, })
-      TryTable(_, _, inner) => {
-        vmctx_score += weight
-        stack.push({ ops: frame.child(flat, inner), cursor: 0, state: weight, })
-      }
-      If(_, yes, no) => {
-        let (yes, no) = frame.arms(flat, yes, no)
-        if !no.is_empty() {
-          stack.push({ ops: no, cursor: 0, state: weight, })
+        if flat is Some(b) {
+          if weight == 1 {
+            loop_end = b.bounds(cursor - 1).1
+          }
+        } else {
+          stack.push({ ops, cursor, nested_end: loop_end, })
+          ops = inner[:]
+          cursor = 0
+          loop_end = ops.length()
         }
-        stack.push({ ops: yes, cursor: 0, state: weight, })
       }
+      Block(_, inner) | TryTable(_, _, inner) => {
+        if op is TryTable(_, _, _) {
+          vmctx_score += weight
+        }
+        if flat is None {
+          stack.push({ ops, cursor, nested_end: loop_end, })
+          ops = inner[:]
+          cursor = 0
+          loop_end = if weight == 4 { ops.length() } else { 0 }
+        }
+      }
+      If(_, yes, no) =>
+        if flat is None {
+          stack.push({ ops, cursor, nested_end: loop_end, })
+          if !no.is_empty() {
+            stack.push({
+              ops: no[:],
+              cursor: 0,
+              nested_end: if weight == 4 {
+                no.length()
+              } else {
+                0
+              },
+            })
+          }
+          ops = yes[:]
+          cursor = 0
+          loop_end = if weight == 4 { ops.length() } else { 0 }
+        }
       _ =>
         match classify_pin_leaf(op, can_guard_mem0) {
           PinVmctx => vmctx_score += weight

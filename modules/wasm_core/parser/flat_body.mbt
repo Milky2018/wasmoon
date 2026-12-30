@@ -34,7 +34,7 @@ pub fn FlatBody::bounds(self : FlatBody, index : Int32) -> (Int32, Int32) {
 
 ///|
 /// Immutable instructions with a single-byte LEB immediate can share their
-/// operand object. Only i32.const interprets bit 6 as a sign bit.
+/// operand object. Both constant opcodes interpret bit 6 as a sign bit.
 let short_get : FixedArray[@types.Instruction] = FixedArray::makei(128, i => {
   LocalGet(i)
 })
@@ -55,31 +55,33 @@ let short_const : FixedArray[@types.Instruction] = FixedArray::makei(128, i => {
 })
 
 ///|
+let short_const64 : FixedArray[@types.Instruction] = FixedArray::makei(128, i => {
+  I64Const((if i < 64 { i } else { i - 128 }).to_int64())
+})
+
+///|
 #inline
-fn Parser::read_flat_step(
+fn Parser::read_flat_leaf(
   self : Parser,
-  if_mask : Array[Bool],
+  opcode : Int32,
   body_end : Int32,
-  charge_work : Bool,
-) -> ScannedStep raise ParserError {
-  if !charge_work && self.pos + 1 < body_end {
-    let opcode = self.data[self.pos].to_int()
-    if (opcode >= 0x20 && opcode <= 0x22) || opcode == 0x41 {
-      let imm = self.data[self.pos + 1].to_int()
-      if imm < 128 {
-        self.pos += 2
-        return Leaf(
-          match opcode {
-            0x20 => short_get[imm]
-            0x21 => short_set[imm]
-            0x22 => short_tee[imm]
-            _ => short_const[imm]
-          },
-        )
+) -> @types.Instruction raise ParserError {
+  self.pos += 1
+  if ((opcode >= 0x20 && opcode <= 0x22) || opcode == 0x41 || opcode == 0x42) &&
+    self.pos < body_end {
+    let imm = self.data[self.pos].to_int()
+    if imm < 128 {
+      self.pos += 1
+      return match opcode {
+        0x20 => short_get[imm]
+        0x21 => short_set[imm]
+        0x22 => short_tee[imm]
+        0x41 => short_const[imm]
+        _ => short_const64[imm]
       }
     }
   }
-  self.read_scanned_step(if_mask)
+  self.read_instruction(opcode)
 }
 
 ///|
@@ -96,8 +98,9 @@ pub fn ModuleSkeleton::decode_flat_function_body(
   let body_end = p.pos + len
   let locals = []
   p.read_function_locals(locals)
-  // A large immediate or branch table need not imply a large instruction count.
-  let capacity = (len / 2).min(4096)
+  // Allow for single-byte operators mixed with two-byte locals. Cap the
+  // estimate since a single large immediate can dominate the body size.
+  let capacity = (len - len / 3).min(8192)
   let ops : Array[@types.Instruction] = Array(capacity~)
   let sites : Array[FlatSite] = Array(capacity~)
   let parents : Array[Int32] = []
@@ -105,8 +108,17 @@ pub fn ModuleSkeleton::decode_flat_function_body(
   while true {
     let byte_offset = p.pos
     let i = ops.length()
-    let op : @types.Instruction = match
-      p.read_flat_step(if_mask, body_end, charge_work) {
+    // All structured opcodes and delimiters are below local.get (0x20).
+    // On validated bodies, append leaves without a scan event.
+    if !charge_work && byte_offset < body_end {
+      let opcode = p.data[byte_offset].to_int()
+      if opcode >= 0x20 {
+        ops.push(p.read_flat_leaf(opcode, body_end))
+        sites.push({ byte_offset, split: i + 1, end: i + 1, })
+        continue
+      }
+    }
+    let op : @types.Instruction = match p.read_scanned_step(if_mask) {
       EndExpr => break
       Leaf(op) => {
         ops.push(op)

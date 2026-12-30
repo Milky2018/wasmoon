@@ -64,6 +64,28 @@ test "flat decoding distinguishes short, multibyte and padded immediates" {
 }
 
 ///|
+test "flat decoding sign extends short i64 constants and falls back for longer LEBs" {
+  let bytes = make_wasm_module([
+    [0x01, 0x04, 0x01, 0x60, 0x00, 0x00],
+    [0x03, 0x02, 0x01, 0x00],
+    // -64, 63, -65, 64, and a padded -1.
+    [
+      0x0a, 0x16, 0x01, 0x14, 0x00, 0x42, 0x40, 0x1a, 0x42, 0x3f, 0x1a, 0x42, 0xbf,
+      0x7f, 0x1a, 0x42, 0xc0, 0x00, 0x1a, 0x42, 0xff, 0x7f, 0x1a, 0x0b,
+    ],
+  ])
+  let (module_, sources) = @parser.parse_module_with_sources(bytes)
+  let flat = @parser.parse_module_skeleton(bytes).decode_flat_function_body(
+    0,
+    charge_work=false,
+  )
+  assert_eq(flat.instructions().to_owned(), module_.codes[0].body[:].to_owned())
+  for i, site in sources[0] {
+    assert_eq(flat.byte_offset(i), site.byte_offset)
+  }
+}
+
+///|
 test "source validation resumes after nested arms and checks leaf boundaries" {
   let body : Array[@types.Instruction] = [
     If(Empty, [Block(Empty, []), Nop], [Nop]),

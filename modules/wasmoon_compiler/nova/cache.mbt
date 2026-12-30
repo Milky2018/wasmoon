@@ -1812,15 +1812,16 @@ fn CacheState::matches_locals_snapshot(
   self : CacheState,
   snap : LocalCacheSnapshot,
 ) -> Bool {
+  if self.gpr.dirty != snap.gpr_dirty || self.fpr.dirty != snap.fpr_dirty {
+    return false
+  }
   let cur = self.snapshot_locals()
   cur.g0 == snap.g0 &&
   cur.g1 == snap.g1 &&
   cur.g2 == snap.g2 &&
   cur.f0 == snap.f0 &&
   cur.f1 == snap.f1 &&
-  cur.f2 == snap.f2 &&
-  cur.gpr_dirty == snap.gpr_dirty &&
-  cur.fpr_dirty == snap.fpr_dirty
+  cur.f2 == snap.f2
 }
 
 ///|

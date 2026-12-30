@@ -35,6 +35,42 @@ test "Nova flat decoding preserves control boundaries, source sites and OSR exit
 }
 
 ///|
+test "Nova flat scans resume after nested loops, conditional calls and try tables" {
+  let wat =
+    #|(module
+    #|  (func (param i32 i32 i32 i32)
+    #|    loop
+    #|      local.get 0 if
+    #|        local.get 1 if call 1 end
+    #|        block call 1 end
+    #|      else
+    #|        try_table local.get 3 drop end
+    #|      end
+    #|      local.get 2 i32.const 1 i32.add local.set 2
+    #|      loop nop end
+    #|      call 1
+    #|      local.get 3 br_if 0
+    #|    end)
+    #|  (func)
+    #|  (func (param i32 i32 i32 i32)
+    #|    loop block loop nop end end end
+    #|    call 1))
+  let bytes = @encoder.encode_bytes(@core_wat.parse(wat))
+  let (module_, sources) = @parser.parse_module_with_sources(bytes)
+  let tree = @validator.ValidatedModule::new(module_)
+  let flat = @validator.ValidatedModule::from_skeleton(
+    @parser.parse_module_skeleton(bytes),
+  )
+  for target in [NativeTarget::AArch64, X64] {
+    let a = NovaCompiler::prepare(tree, target, instruction_sources=sources)
+    let b = NovaCompiler::prepare(flat, target)
+    for i in [0, 2] {
+      assert_eq(b.compile_function(i), a.compile_function(i))
+    }
+  }
+}
+
+///|
 test "Nova forwards integer constants without crossing arms or shifting source sites" {
   let bytes = @encoder.encode_bytes(
     @core_wat.parse(
