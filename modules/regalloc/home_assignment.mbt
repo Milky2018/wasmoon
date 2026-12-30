@@ -190,6 +190,27 @@ fn overlapping_spill_fragment(
 }
 
 ///|
+#valtype
+priv struct SpillFragmentBounds {
+  start : Int64
+  end : Int64
+}
+
+///|
+#inline
+fn LiveRange::fragment_bounds(
+  self : LiveRange,
+  i : Int32,
+  block_order : Array[Int32],
+) -> SpillFragmentBounds {
+  let fragment = self.fragment_at(i)
+  {
+    start: ordered_program_point_key(fragment.start, block_order),
+    end: ordered_program_point_key(fragment.end, block_order),
+  }
+}
+
+///|
 /// Keep the union of occupied fragments. Members of the same affinity
 /// group can overlap, so a later start must not hide a longer interval.
 fn index_spill_fragments(
@@ -200,12 +221,9 @@ fn index_spill_fragments(
   for value in values {
     let live = ranges.get_by_vreg(value).unwrap()
     for i in 0..<live.fragment_count {
-      let fragment = live.fragment_at(i)
-      let mut start = ordered_program_point_key(
-        fragment.start,
-        ranges.block_order,
-      )
-      let mut end = ordered_program_point_key(fragment.end, ranges.block_order)
+      let bounds = live.fragment_bounds(i, ranges.block_order)
+      let mut start = bounds.start
+      let mut end = bounds.end
       while overlapping_spill_fragment(index, start, end) is Some((left, right)) {
         index.remove(left)
         start = start.min(left)
@@ -239,9 +257,7 @@ fn SpillHomeSlot::fits_holes(
   for value in candidates {
     let live = ranges.get_by_vreg(value).unwrap()
     for i in 0..<live.fragment_count {
-      let fragment = live.fragment_at(i)
-      let start = ordered_program_point_key(fragment.start, ranges.block_order)
-      let end = ordered_program_point_key(fragment.end, ranges.block_order)
+      let { start, end, } = live.fragment_bounds(i, ranges.block_order)
       if overlapping_spill_fragment(index, start, end) is Some(_) {
         return false
       }
@@ -315,24 +331,17 @@ fn spill_home_bounds(
   // Overlap of any real fragment proves interference. Using the full span
   // of a fragmented lifetime would incorrectly skip slots in its holes.
   if ranges.get_by_vreg(vreg) is Some(live) && live.fragment_count > 0 {
-    let r = live.fragment_at(0)
-    let first_start = ordered_program_point_key(r.start, ranges.block_order)
-    let first_end = ordered_program_point_key(r.end, ranges.block_order)
-    if live.fragment_count == 1 {
-      return {
-        first_start,
-        first_end,
-        last_start: first_start,
-        last_end: first_end,
-        fragment_count: 1,
-      }
+    let first = live.fragment_bounds(0, ranges.block_order)
+    let last = if live.fragment_count == 1 {
+      first
+    } else {
+      live.fragment_bounds(live.fragment_count - 1, ranges.block_order)
     }
-    let last = live.fragment_at(live.fragment_count - 1)
     {
-      first_start,
-      first_end,
-      last_start: ordered_program_point_key(last.start, ranges.block_order),
-      last_end: ordered_program_point_key(last.end, ranges.block_order),
+      first_start: first.start,
+      first_end: first.end,
+      last_start: last.start,
+      last_end: last.end,
       fragment_count: live.fragment_count,
     }
   } else {

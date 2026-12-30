@@ -186,6 +186,27 @@ fn LiveRange::add_range(self : LiveRange, range : ProgramRange) -> Unit {
 }
 
 ///|
+#inline
+fn LiveRange::replace_last_fragment(
+  self : LiveRange,
+  range : ProgramRange,
+) -> Unit {
+  if self.fragments is Some(items) {
+    items[self.fragment_count - 1] = range
+  } else {
+    self.fragment = range
+  }
+}
+
+///|
+#inline
+fn LiveRange::reverse_fragments(self : LiveRange) -> Unit {
+  if self.fragments is Some(items) {
+    items.rev_in_place()
+  }
+}
+
+///|
 fn LiveRange::sort_uses(self : LiveRange, block_order : Array[Int32]) -> Unit {
   guard self.uses is Some(uses) else {
     if self.use_count == 2 &&
@@ -412,12 +433,7 @@ fn add_live_range_fragment(
         ranges.block_order[next.start.block] ==
         ranges.block_order[end.block] + 1
       ) {
-      let merged = ProgramRange(start, next.end)
-      if live.fragments is Some(items) {
-        items[last] = merged
-      } else {
-        live.fragment = merged
-      }
+      live.replace_last_fragment(ProgramRange(start, next.end))
       return
     }
   }
