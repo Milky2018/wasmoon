@@ -712,7 +712,7 @@ test "segment spill costs do not wrap for deeply nested hot uses" {
   ranges.add_range(range)
   let metadata = AllocationSegment(
     range,
-    { start: 0, end: range.uses.length(), },
+    { start: 0, end: range.use_count, },
     fragment,
     [10],
     ranges,
@@ -759,8 +759,8 @@ test "segment preferences favor the first allocatable register on a tie" {
     )
     let meta = AllocationSegment(
       range,
-      { start: 0, end: range.uses.length(), },
-      range.ranges[0],
+      { start: 0, end: range.use_count, },
+      range.fragment_at(0),
       [],
       ranges,
       [r0, r1],

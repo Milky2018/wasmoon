@@ -90,7 +90,8 @@ fn bundle_range_fixed_contract(range : LiveRange) -> (PhysicalReg?, Bool, Bool) 
   let mut fixed_reg : PhysicalReg? = None
   let mut fixed_conflict = false
   let mut has_fixed_def = false
-  for use_position in range.uses {
+  for i in 0..<range.use_count {
+    let use_position = range.use_at(i)
     if use_position.constraint is FixedReg(reg) {
       match fixed_reg {
         None => fixed_reg = Some(reg)
@@ -144,8 +145,9 @@ fn bundle_span_runs_for_root(
   match span_cache[root] {
     Some(runs) => runs
     None => {
-      let spans = by_id[root].unwrap().ranges.map(range => {
-        bundle_span(range, block_order)
+      let live = by_id[root].unwrap()
+      let spans = Array::makei(live.fragment_count, i => {
+        bundle_span(live.fragment_at(i), block_order)
       })
       let runs : BundleSpanRuns = { levels: [Some(spans)], }
       span_cache[root] = Some(runs)

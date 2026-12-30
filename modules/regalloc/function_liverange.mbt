@@ -306,7 +306,9 @@ fn[F : FunctionView] build_function_range_fragments(
   ranges.compute_block_offsets()
   for range in ranges.ranges {
     range.sort_uses(ranges.block_order)
-    range.ranges.rev_in_place()
+    if range.fragments is Some(items) {
+      items.rev_in_place()
+    }
   }
 }
 

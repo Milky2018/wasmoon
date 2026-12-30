@@ -69,7 +69,7 @@ fn LiveRange::first_use_at_or_after(
   let mut hi = uses.end
   while lo < hi {
     let mid = lo + (hi - lo) / 2
-    if self.uses[mid].point.compare_with_order(point, block_order) < 0 {
+    if self.use_at(mid).point.compare_with_order(point, block_order) < 0 {
       lo = mid + 1
     } else {
       hi = mid
@@ -97,7 +97,7 @@ fn AllocationSegment::AllocationSegment(
   let mut preference_regs : Array[PhysicalReg]? = None
   let mut preference_counts : Array[Int32]? = None
   for use_index in uses.start..<uses.end {
-    let use_position = range.uses[use_index]
+    let use_position = range.use_at(use_index)
     use_cost = use_cost +
       use_weight(
         use_position.point,
@@ -210,11 +210,13 @@ fn build_allocation_segments(
       range.sort_ranges(ranges.block_order)
       range.sort_uses(ranges.block_order)
     }
-    let capacity = range.ranges.length()
+    let capacity = range.fragment_count
     let mut use_start = 0
-    for fragment in range.ranges {
-      while use_start < range.uses.length() &&
-            range.uses[use_start].point.compare_with_order(
+    let use_count = range.use_count
+    for i in 0..<capacity {
+      let fragment = range.fragment_at(i)
+      while use_start < use_count &&
+            range.use_at(use_start).point.compare_with_order(
               fragment.start,
               ranges.block_order,
             ) <
@@ -222,8 +224,8 @@ fn build_allocation_segments(
         use_start = use_start + 1
       }
       let mut use_end = use_start
-      while use_end < range.uses.length() &&
-            range.uses[use_end].point.compare_with_order(
+      while use_end < use_count &&
+            range.use_at(use_end).point.compare_with_order(
               fragment.end,
               ranges.block_order,
             ) <=

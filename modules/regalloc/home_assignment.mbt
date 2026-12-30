@@ -13,7 +13,7 @@ fn SpillHomeSlot::scan_pair(
   }
   let mut i = 0
   let mut j = 0
-  while i < left.ranges.length() && j < right.ranges.length() {
+  while i < left.fragment_count && j < right.fragment_count {
     if can_index {
       if self.scan_budget > 0 {
         self.scan_budget -= 1
@@ -22,8 +22,8 @@ fn SpillHomeSlot::scan_pair(
         return None
       }
     }
-    let a = left.ranges[i]
-    let b = right.ranges[j]
+    let a = left.fragment_at(i)
+    let b = right.fragment_at(j)
     if a.end.compare_with_order(b.start, ranges.block_order) < 0 {
       i += 1
     } else if b.end.compare_with_order(a.start, ranges.block_order) < 0 {
@@ -198,7 +198,9 @@ fn index_spill_fragments(
   values : ArrayView[VirtualReg],
 ) -> Unit {
   for value in values {
-    for fragment in ranges.get_by_vreg(value).unwrap().ranges {
+    let live = ranges.get_by_vreg(value).unwrap()
+    for i in 0..<live.fragment_count {
+      let fragment = live.fragment_at(i)
       let mut start = ordered_program_point_key(
         fragment.start,
         ranges.block_order,
@@ -235,7 +237,9 @@ fn SpillHomeSlot::fits_holes(
     self.indexed_count = self.occupants.length()
   }
   for value in candidates {
-    for fragment in ranges.get_by_vreg(value).unwrap().ranges {
+    let live = ranges.get_by_vreg(value).unwrap()
+    for i in 0..<live.fragment_count {
+      let fragment = live.fragment_at(i)
       let start = ordered_program_point_key(fragment.start, ranges.block_order)
       let end = ordered_program_point_key(fragment.end, ranges.block_order)
       if overlapping_spill_fragment(index, start, end) is Some(_) {
@@ -310,10 +314,11 @@ fn spill_home_bounds(
 ) -> SpillHomeBounds {
   // Overlap of any real fragment proves interference. Using the full span
   // of a fragmented lifetime would incorrectly skip slots in its holes.
-  if ranges.get_by_vreg(vreg) is Some(live) && live.ranges is [r, ..] {
+  if ranges.get_by_vreg(vreg) is Some(live) && live.fragment_count > 0 {
+    let r = live.fragment_at(0)
     let first_start = ordered_program_point_key(r.start, ranges.block_order)
     let first_end = ordered_program_point_key(r.end, ranges.block_order)
-    if live.ranges.length() == 1 {
+    if live.fragment_count == 1 {
       return {
         first_start,
         first_end,
@@ -322,13 +327,13 @@ fn spill_home_bounds(
         fragment_count: 1,
       }
     }
-    let last = live.ranges[live.ranges.length() - 1]
+    let last = live.fragment_at(live.fragment_count - 1)
     {
       first_start,
       first_end,
       last_start: ordered_program_point_key(last.start, ranges.block_order),
       last_end: ordered_program_point_key(last.end, ranges.block_order),
-      fragment_count: live.ranges.length(),
+      fragment_count: live.fragment_count,
     }
   } else {
     // Missing bounds prove neither interference nor disjointness.
