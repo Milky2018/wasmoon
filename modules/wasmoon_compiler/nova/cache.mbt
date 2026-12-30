@@ -1812,21 +1812,23 @@ fn CacheState::snapshot_locals(self : CacheState) -> LocalCacheSnapshot {
 ///|
 fn CacheState::restore_pool_snapshot(
   self : CacheState,
-  bank : RegBank,
+  pool : RegPool,
   snap : LocalCacheSnapshot,
 ) -> Unit {
-  let pool = self.pool(bank)
+  let bank = pool.bank
   let mask = snap.bank_mask(bank)
   let mut remaining = mask | pool.local_mask
-  if remaining == 0 {
-    return
+  let (w0, w1, w2) = if bank == GprBank {
+    (snap.g0, snap.g1, snap.g2)
+  } else {
+    (snap.f0, snap.f1, snap.f2)
   }
   while remaining != 0 {
     let pid = remaining.ctz()
     remaining = remaining & (remaining - 1)
     // A forward join can discard a binding without repacking the slots.
     let slot = if (mask & (1 << pid)) != 0 {
-      snap.bank_slot(bank, pid)
+      unpack_slot12(w0, w1, w2, pid)
     } else {
       -1
     }
@@ -1856,8 +1858,12 @@ fn CacheState::restore_locals_snapshot(
   self : CacheState,
   snap : LocalCacheSnapshot,
 ) -> Unit {
-  self.restore_pool_snapshot(GprBank, snap)
-  self.restore_pool_snapshot(FprBank, snap)
+  if (self.gpr.local_mask | snap.gpr_mask) != 0 {
+    self.restore_pool_snapshot(self.gpr, snap)
+  }
+  if (self.fpr.local_mask | snap.fpr_mask) != 0 {
+    self.restore_pool_snapshot(self.fpr, snap)
+  }
 }
 
 ///|
@@ -1927,15 +1933,17 @@ fn Asm::resolve_reg_moves(
 ///|
 fn CacheState::reconcile_pool_to(
   self : CacheState,
-  bank : RegBank,
+  pool : RegPool,
   target : LocalCacheSnapshot,
   forward : Bool,
   dead_slots : UInt64,
 ) -> Int32 {
-  let pool = self.pool(bank)
+  let bank = pool.bank
   let mut targets = target.bank_mask(bank)
-  if (pool.local_mask | targets) == 0 {
-    return 0
+  let (w0, w1, w2) = if bank == GprBank {
+    (target.g0, target.g1, target.g2)
+  } else {
+    (target.f0, target.f1, target.f2)
   }
   let out = self.out
   // Look up each target local's current register once. A dirty value can
@@ -1946,13 +1954,26 @@ fn CacheState::reconcile_pool_to(
   let mut destinations = 0
   let mut sources = 0
   let target_dirty = target.bank_dirty(bank)
+  // A forward edge can omit missing clean bindings except for loop
+  // registers. Backedges must recreate the entire header snapshot.
+  let required = if forward { target_dirty | pool.loop_mask } else { -1 }
+  let mut dropped = 0
   while targets != 0 {
     let dst_pid = targets.ctz()
     targets = targets & (targets - 1)
-    let slot = target.bank_slot(bank, dst_pid)
+    let slot = unpack_slot12(w0, w1, w2, dst_pid)
     let cur_pid = self.slot_reg[slot]
     if cur_pid < 0 {
-      loads = loads | (1 << dst_pid)
+      let bit = 1 << dst_pid
+      if (required & bit) == 0 ||
+        (slot < 64 && (dead_slots & (1UL << slot)) != 0UL) {
+        dropped = dropped | bit
+      } else {
+        // Reloads and moves have disjoint destinations. Save the slot
+        // until stores and moves have consumed the old register value.
+        scratch[dst_pid] = slot
+        loads = loads | bit
+      }
       continue
     }
     if (target_dirty & (1 << dst_pid)) != 0 {
@@ -1975,24 +1996,10 @@ fn CacheState::reconcile_pool_to(
   if destinations != 0 {
     out.resolve_reg_moves(bank, pool.regs, scratch, destinations, sources)
   }
-  // All earlier edges already have clean locals in their stack homes.
-  // Keep loop registers unless the value is dead. Resident bindings can
-  // still be reused by a later write without allocating a new register.
-  let mut dropped = if forward {
-    loads & (target_dirty | pool.loop_mask).lnot()
-  } else {
-    0
-  }
-  loads = loads & dropped.lnot()
   while loads != 0 {
     let pid = loads.ctz()
     loads = loads & (loads - 1)
-    let slot = target.bank_slot(bank, pid)
-    if slot < 64 && (dead_slots & (1UL << slot)) != 0UL {
-      dropped = dropped | (1 << pid)
-    } else {
-      out.bank_slot(bank, pool.regs[pid], slot * 8, false)
-    }
+    out.bank_slot(bank, pool.regs[pid], scratch[pid] * 8, false)
   }
   dropped
 }
@@ -2005,8 +2012,16 @@ fn CacheState::reconcile_locals_to(
   forward~ : Bool = false,
   dead_slots~ : UInt64 = 0UL,
 ) -> LocalCacheSnapshot? {
-  let g = self.reconcile_pool_to(GprBank, target, forward, dead_slots)
-  let f = self.reconcile_pool_to(FprBank, target, forward, dead_slots)
+  let g = if (self.gpr.local_mask | target.gpr_mask) != 0 {
+    self.reconcile_pool_to(self.gpr, target, forward, dead_slots)
+  } else {
+    0
+  }
+  let f = if (self.fpr.local_mask | target.fpr_mask) != 0 {
+    self.reconcile_pool_to(self.fpr, target, forward, dead_slots)
+  } else {
+    0
+  }
   if (g | f) == 0 {
     None
   } else {
