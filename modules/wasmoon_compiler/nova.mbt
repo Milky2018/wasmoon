@@ -214,6 +214,7 @@ fn NovaCompiler::ensure_body_decoded(
 /// and `FunctionCode` wrapping on the lazy installation hot path.
 pub struct CompiledNovaBody {
   function_index : Int32
+  conditional_paths : Int32
   entry_offset : Int32
   frame_size : Int32
   object : @code_object.UnlinkedCodeObject
@@ -252,7 +253,7 @@ fn NovaCompiler::compile_raw_object(
   index : Int32,
   budget~ : Int32? = None,
   mutable_callee~ : ((Int32) -> Bool)? = None,
-) -> (@code_object.UnlinkedCodeObject, Int32) raise JITCompileError {
+) -> ((@code_object.UnlinkedCodeObject, Int32), Int32) raise JITCompileError {
   let body_index = index - self.imports.length()
   let mut transient = false
   let sources = if self.is_lazy &&
@@ -279,7 +280,7 @@ fn NovaCompiler::compile_raw_object(
   defer (if transient {
     self.context.module_.codes[body_index] = { locals: [], body: [], }
   })
-  self.context.compile_function(
+  self.context.compile_body(
     index,
     budget~,
     mutable_callee~,
@@ -303,7 +304,7 @@ pub fn NovaCompiler::compile_function(
   budget~ : Int32? = None,
   mutable_callee~ : ((Int32) -> Bool)? = None,
 ) -> @artifact.FunctionCode raise JITCompileError {
-  let (object, frame_size) = self.compile_raw_object(
+  let ((object, frame_size), _) = self.compile_raw_object(
     index,
     budget~,
     mutable_callee~,
@@ -471,13 +472,14 @@ pub fn NovaCompiler::compile_single_body(
     raise LoweringFailed(index, "invalid Nova OSR entry")
   }
   if !optimize {
-    let (object, frame_size) = self.compile_raw_object(
+    let ((object, frame_size), conditional_paths) = self.compile_raw_object(
       index,
       budget~,
       mutable_callee~,
     )
     return {
       function_index: index,
+      conditional_paths,
       entry_offset: 0,
       frame_size,
       object,
@@ -546,6 +548,7 @@ pub fn NovaCompiler::compile_single_body(
   }
   {
     function_index: index,
+    conditional_paths: 0,
     entry_offset: code.entry_offset,
     frame_size: code.frame_size,
     object,

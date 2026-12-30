@@ -24,7 +24,7 @@ pub fn interpreter_component_engine() -> ComponentEngine {
 /// Select the component core execution engine matching a unified `@core_jit.Engine`.
 pub fn component_engine(
   engine : @core_jit.Engine,
-  tier_budget~ : Int32 = @core_jit.DEFAULT_TIERED_BUDGET,
+  tier_budget? : Int32,
   formbt~ : Bool = false,
   on_execution~ : (NativeComponentExecutionEvent) -> Unit = fn(_event) { () },
 ) -> ComponentEngine {
@@ -33,7 +33,7 @@ pub fn component_engine(
   } else {
     native_component_engine(
       core_engine=engine,
-      tier_budget~,
+      tier_budget?,
       formbt~,
       on_execution~,
     )
@@ -43,7 +43,7 @@ pub fn component_engine(
 ///|
 pub fn native_component_engine(
   core_engine~ : @core_jit.Engine = Eager,
-  tier_budget~ : Int32 = @core_jit.DEFAULT_TIERED_BUDGET,
+  tier_budget? : Int32,
   formbt~ : Bool = false,
   on_execution~ : (NativeComponentExecutionEvent) -> Unit = fn(_event) { () },
 ) -> ComponentEngine {
@@ -54,7 +54,7 @@ pub fn native_component_engine(
     open_session: fn() {
       @component_native.open_native_component_session(
         engine=core_engine,
-        tier_budget~,
+        tier_budget?,
         formbt=core_engine is (Eager | Tiered) && formbt,
         on_execution=fn(event) {
           on_execution(

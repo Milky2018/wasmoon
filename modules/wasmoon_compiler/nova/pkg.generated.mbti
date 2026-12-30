@@ -53,6 +53,7 @@ pub struct Context {
   canonical : Bool
   // private fields
 }
+pub fn Context::compile_body(Self, Int32, budget~ : Int32?, mutable_callee~ : ((Int32) -> Bool)?, sources~ : Array[@types.InstructionSource], osr~ : Map[(Int32, Int32), @types.FuncType]?) -> ((@code_object.UnlinkedCodeObject, Int32), Int32) raise
 pub fn Context::compile_function(Self, Int32, budget? : Int32?, mutable_callee? : ((Int32) -> Bool)?, sources? : Array[@types.InstructionSource], osr? : Map[(Int32, Int32), @types.FuncType]?) -> (@code_object.UnlinkedCodeObject, Int32) raise
 pub fn Context::new(@types.Module, Array[@native_types.Signature], @vcode.InternalAbi, arm~ : Bool, imports~ : Int32, poll~ : @native_types.ExternalSymbol?, memory0_offset~ : Int32, memory0_base_offset? : Int32, memories_offset~ : Int32, table_sizes_offset~ : Int32, globals_offset~ : Int32, inline_globals_offset? : Int32, global_value_stride? : Int32, symbols~ : @wasm_milkir.RuntimeSymbols, signature~ : (@types.FuncType) -> @native_types.Signature, canonical~ : Bool) -> Self
 pub fn Context::osr_code(Self, Int32, @native_types.Signature, ArrayView[Byte]) -> Array[Byte] raise

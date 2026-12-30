@@ -80,6 +80,7 @@ priv struct Compiler {
   mut handlers : Int32
   mut live : Bool
   mut ordinal : Int32
+  mut conditional_paths : Int32
   loop_g_seed : LoopSeedSet
   loop_f_seed : LoopSeedSet
 }
@@ -600,6 +601,19 @@ pub fn Context::compile_function(
   sources~ : Array[@types.InstructionSource] = [],
   osr~ : Map[(Int32, Int32), @types.FuncType]? = None,
 ) -> (@obj.UnlinkedCodeObject, Int32) raise Error {
+  self.compile_body(index, budget~, mutable_callee~, sources~, osr~).0
+}
+
+///|
+/// Count live conditional paths during emission, before lazy bodies are discarded.
+pub fn Context::compile_body(
+  self : Context,
+  index : Int32,
+  budget~ : Int32?,
+  mutable_callee~ : ((Int32) -> Bool)?,
+  sources~ : Array[@types.InstructionSource],
+  osr~ : Map[(Int32, Int32), @types.FuncType]?,
+) -> ((@obj.UnlinkedCodeObject, Int32), Int32) raise Error {
   guard index >= self.imports && index < self.signatures.length() else {
     raise CompileError("expected a defined function")
   }
@@ -674,6 +688,7 @@ pub fn Context::compile_function(
     handlers: 0,
     live: true,
     ordinal: 0,
+    conditional_paths: 0,
     index,
     budget,
     incoming: plan.stack_size,
@@ -741,7 +756,7 @@ pub fn Context::compile_function(
     cache.leave(plan)
   }
   c.emit_osr()
-  out.finish(cache.peak)
+  (out.finish(cache.peak), c.conditional_paths)
 }
 
 ///|

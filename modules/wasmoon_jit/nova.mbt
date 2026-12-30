@@ -28,6 +28,7 @@ pub using @code_object {type SourceMap}
 /// Lightweight metadata for a single lazy body bump-allocated in `ExecArena`.
 pub struct InstalledNovaBody {
   function_index : Int32
+  refill_budget : Int64
   code_address : Int64
   entry_address : Int64
   code_size : Int32
@@ -111,6 +112,23 @@ pub fn nova_initial_budget_cell(budget : Int32?) -> Int64 {
 }
 
 ///|
+/// Discount large straight-line bodies that MilkIR can often simplify cheaply.
+/// Above 12 KiB, spread out expensive promotions without delaying a hot
+/// function by more than two extra windows. Keep bit zero free for returns.
+fn nova_refill_budget(
+  budget : Int32?,
+  code_size : Int32,
+  conditional_paths : Int32,
+) -> Int64 {
+  let pivot = 12L * 1024L
+  let weight = code_size.to_int64().min(conditional_paths.to_int64() * 1024L)
+  guard weight > pivot && budget is Some(b) && @nova.supports_return_mark(b) else {
+    return 0L
+  }
+  (2L * b.to_int64() * (weight - pivot) / (weight + pivot)) & -2L
+}
+
+///|
 /// The VMContext table remains the source of instance-bound funcrefs.
 /// Only direct calls within this instance can bypass those bindings.
 fn NativeEntryTable::bind(
@@ -154,6 +172,24 @@ pub fn NativeEntryTable::settle_final(
     self.cells[2 * index + 1] = -1L
   }
   self.target_address(index)
+}
+
+///|
+/// Only ordinary returns exhaust the full cell to zero. A non-OSR
+/// backedge leaves the high word set and must promote on reentry.
+pub fn NativeEntryTable::refill_after_return(
+  self : NativeEntryTable,
+  index : Int32,
+  extra : Int64,
+) -> Int64? {
+  guard self.is_mutable_callee(index) &&
+    self.cells[2 * index] != 0L &&
+    self.cells[2 * index + 1] == 0L else {
+    return None
+  }
+  // Retain the return mark for a backedge in the next invocation.
+  self.cells[2 * index + 1] = extra | 1L
+  Some(self.cells[2 * index])
 }
 
 ///|
@@ -370,6 +406,11 @@ pub fn NativeEntryTable::install_single(
   }
   let installed : InstalledNovaBody = {
     function_index: index,
+    refill_budget: nova_refill_budget(
+      budget,
+      code_size,
+      compiled.conditional_paths,
+    ),
     code_address,
     entry_address: code_address + entry_offset.to_int64(),
     code_size,

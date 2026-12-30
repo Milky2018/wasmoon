@@ -61,6 +61,41 @@ pub fn bind_nova(
   force_subtype_indirect_check~ : Bool? = None,
   classify_suspension~ : (@runtime.RuntimeError) -> Bool = _ => false,
 ) -> JITModuleContext raise @runtime.RuntimeError {
+  bind_nova_with_policy(
+    store,
+    validated,
+    instance,
+    if budget is Some(n) {
+      Fixed(n)
+    } else {
+      Baseline
+    },
+    enable_cancellation~,
+    formbt~,
+    source_module~,
+    instruction_sources~,
+    closed_store~,
+    closed_table~,
+    force_subtype_indirect_check~,
+    classify_suspension~,
+  )
+}
+
+///|
+fn bind_nova_with_policy(
+  store : @runtime.Store,
+  validated : @validator.ValidatedModule,
+  instance : @runtime.ModuleInstance,
+  policy : @compiled_jit.NovaBudget,
+  enable_cancellation~ : Bool,
+  formbt~ : Bool,
+  source_module~ : Bytes?,
+  instruction_sources~ : Array[Array[@types.InstructionSource]],
+  closed_store~ : Bool,
+  closed_table~ : Bool?,
+  force_subtype_indirect_check~ : Bool?,
+  classify_suspension~ : (@runtime.RuntimeError) -> Bool,
+) -> JITModuleContext raise @runtime.RuntimeError {
   if validated.declares_gc_objects() {
     store.enable_c_heap()
   }
@@ -127,7 +162,7 @@ pub fn bind_nova(
     )
     let readonly_signatures = build_validated_readonly_func_signatures(evidence)
     let resolve = jit_import_resolver(instance, store)
-    let jm = @compiled_jit.JITModule::load_nova(
+    let jm = @compiled_jit.JITModule::load_nova_with_policy(
       compiler,
       readonly_signatures,
       imp => {
@@ -139,7 +174,7 @@ pub fn bind_nova(
           binding
         }
       },
-      budget~,
+      policy,
       name_resolver=Some(idx => evidence.jit_function_name_opt(idx)),
       resource_budget=store.resource_budget,
     )

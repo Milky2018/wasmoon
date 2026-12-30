@@ -37,6 +37,7 @@ fn Compiler::emit(self : Compiler, op : @types.Instruction) -> Unit raise Error 
       self.enter(body, p, r, loop_=op is Loop(_, _))
     }
     If(t, yes, no) => {
+      self.conditional_paths += 1
       let (p, r) = self.ctx.arity(t)
       self.enter(yes, p, r, else_=no)
     }
@@ -66,6 +67,7 @@ fn Compiler::emit(self : Compiler, op : @types.Instruction) -> Unit raise Error 
       self.live = false
     }
     BrIf(d) => {
+      self.conditional_paths += 1
       let cond = self.false_condition()
       self.sync_branch(d)
       let dest = self.frames[self.frames.length() - 1 - d]
@@ -83,6 +85,7 @@ fn Compiler::emit(self : Compiler, op : @types.Instruction) -> Unit raise Error 
       out.bind_preserving_cache(skip)
     }
     BrTable(targets, default_) => {
+      self.conditional_paths += targets.length()
       cache.take(0)
       // Flush cached locals once upfront so N-way switch tables do not
       // emit duplicate per-target reconciliation sequences.
@@ -228,6 +231,7 @@ fn Compiler::emit(self : Compiler, op : @types.Instruction) -> Unit raise Error 
     }
     ExternConvertAny | AnyConvertExtern => ()
     BrOnNull(d) | BrOnNonNull(d) => {
+      self.conditional_paths += 1
       self.sync_branch(d)
       let value = cache.pop()
       cache.read(value, 0)
@@ -335,6 +339,7 @@ fn Compiler::emit(self : Compiler, op : @types.Instruction) -> Unit raise Error 
       }
     }
     BrOnCast(d, _, t) | BrOnCastFail(d, _, t) => {
+      self.conditional_paths += 1
       self.helper(GcRefTest, [
         At(cache.homes[cache.stack.length() - 1]),
         Imm(heap_type(t)),

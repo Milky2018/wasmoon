@@ -279,12 +279,13 @@ pub fn bind_eager(
 ///|
 /// Bind an unstarted instance to the selected Core execution engine.
 /// Returns `None` for `Interp` and `Some(JITModuleContext)` for native engines.
+/// Supplying a tier budget requests a fixed window even at the default value.
 pub fn bind_engine(
   store : @runtime.Store,
   validated : @validator.ValidatedModule,
   instance : @runtime.ModuleInstance,
   engine~ : Engine,
-  tier_budget~ : Int32 = DEFAULT_TIERED_BUDGET,
+  tier_budget? : Int32,
   enable_cancellation~ : Bool = false,
   formbt~ : Bool = false,
   source_module~ : Bytes? = None,
@@ -299,15 +300,22 @@ pub fn bind_engine(
 ) -> JITModuleContext? raise @runtime.RuntimeError {
   match engine {
     Interp => None
-    Nova =>
+    Nova | Tiered => {
+      let policy : @compiled_jit.NovaBudget = if engine is Nova {
+        Baseline
+      } else if tier_budget is Some(n) {
+        Fixed(n)
+      } else {
+        Adaptive(DEFAULT_TIERED_BUDGET)
+      }
       Some(
-        bind_nova(
+        bind_nova_with_policy(
           store,
           validated,
           instance,
-          budget=None,
+          policy,
           enable_cancellation~,
-          formbt=false,
+          formbt=engine is Tiered && formbt,
           source_module~,
           instruction_sources~,
           closed_store~,
@@ -316,23 +324,7 @@ pub fn bind_engine(
           classify_suspension~,
         ),
       )
-    Tiered =>
-      Some(
-        bind_nova(
-          store,
-          validated,
-          instance,
-          budget=Some(tier_budget),
-          enable_cancellation~,
-          formbt~,
-          source_module~,
-          instruction_sources~,
-          closed_store~,
-          closed_table~,
-          force_subtype_indirect_check~,
-          classify_suspension~,
-        ),
-      )
+    }
     Eager =>
       Some(
         bind_eager(
@@ -363,7 +355,7 @@ pub fn instantiate_engine(
   validated : @validator.ValidatedModule,
   imports : @runtime.Imports,
   engine~ : Engine,
-  tier_budget~ : Int32 = DEFAULT_TIERED_BUDGET,
+  tier_budget? : Int32,
   enable_cancellation~ : Bool = false,
   formbt~ : Bool = false,
   source_module~ : Bytes? = None,
@@ -396,7 +388,7 @@ pub fn instantiate_engine(
       validated,
       instance,
       engine~,
-      tier_budget~,
+      tier_budget?,
       enable_cancellation~,
       formbt~,
       source_module~,

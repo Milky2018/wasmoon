@@ -24,10 +24,27 @@ pub fn NovaStats::add_module(self : NovaStats, jm : JITModule) -> Unit {
 }
 
 ///|
+/// Tiering policy for the lifetime of one Nova instance.
+pub(all) enum NovaBudget {
+  Baseline
+  Fixed(Int32)
+  Adaptive(Int32)
+}
+
+///|
+fn NovaBudget::initial(self : NovaBudget) -> Int32? {
+  match self {
+    Baseline => None
+    Fixed(n) | Adaptive(n) => Some(n)
+  }
+}
+
+///|
 priv struct NovaState {
   compiler : @compiler.NovaCompiler
   entries : @wasmoon_jit.NativeEntryTable
   budget : Int32?
+  refills : Map[Int32, Int64]?
   resources : @runtime.ResourceBudget?
   images : Array[@wasmoon_jit.InstalledCode]
   coarse_ranges : Array[(Int64, Int64)]
@@ -42,14 +59,19 @@ priv struct NovaState {
 fn NovaState::new(
   compiler : @compiler.NovaCompiler,
   entries : @wasmoon_jit.NativeEntryTable,
-  budget : Int32?,
+  policy : NovaBudget,
   resources : @runtime.ResourceBudget?,
   coarse_ranges~ : Array[(Int64, Int64)] = [],
 ) -> NovaState {
   {
     compiler,
     entries,
-    budget,
+    budget: policy.initial(),
+    refills: if policy is Adaptive(_) {
+      Some(Map([]))
+    } else {
+      None
+    },
     resources,
     images: [],
     coarse_ranges,
@@ -84,7 +106,34 @@ pub fn JITModule::load_nova(
   resource_budget~ : @runtime.ResourceBudget? = None,
   budget~ : Int32? = None,
 ) -> JITModule raise Error {
-  if budget is Some(n) && n <= 0 {
+  JITModule::load_nova_with_policy(
+    compiler,
+    signatures,
+    resolve,
+    if budget is Some(n) {
+      Fixed(n)
+    } else {
+      Baseline
+    },
+    function_names~,
+    name_resolver~,
+    resource_budget~,
+  )
+}
+
+///|
+/// Load Nova with an explicit policy. Only Adaptive permits one cost-based
+/// budget extension after a return or tail call.
+pub fn JITModule::load_nova_with_policy(
+  compiler : @compiler.NovaCompiler,
+  signatures : FixedArray[@types.FuncType],
+  resolve : (@artifact.ImportIdentity) -> @wasmoon_jit.ImportFunctionResolution,
+  policy : NovaBudget,
+  function_names~ : Array[String] = [],
+  name_resolver~ : ((Int32) -> String?)? = None,
+  resource_budget~ : @runtime.ResourceBudget? = None,
+) -> JITModule raise Error {
+  if policy.initial() is Some(n) && n <= 0 {
     fail("Nova tiering budget must be positive")
   }
   let loaded = @wasmoon_jit.verify_compiled_jit_artifact(
@@ -99,7 +148,7 @@ pub fn JITModule::load_nova(
     ctx => loaded.bind_safepoints(ctx.ctx),
     name_resolver~,
     resource_budget~,
-    nova=Some((compiler, budget)),
+    nova=Some((compiler, policy)),
   )
   // First entry always needs the resolver, even without host imports.
   jm.set_hostcall_frame_callback(_ => HostcallTrap(3))
@@ -182,6 +231,13 @@ fn JITModule::publish_entry(
   if ordinal == 0 && state.entries.is_final(index) {
     return state.entries.settle_final(index)
   }
+  // Consume eligibility even on a backedge or failed promotion. A retry
+  // must never postpone an OSR request or receive a second window.
+  let refill = if promote && state.refills is Some(pending) {
+    pending.remove_and_get(index)
+  } else {
+    None
+  }
   let code_quota = state.resources.map(b => b.native_quota(CodeBytes))
   let resume_grace = if ordinal != 0 && promote {
     state.entries.begin_repeated_callee_promotion(index, state.budget)
@@ -194,6 +250,11 @@ fn JITModule::publish_entry(
     cache.install_cached(state.entries, index, code_quota~) is Some(image) {
     let entry = self.publish_image(state, image, Cached, resume_grace~)
     return if resume_grace is Some(_) { 0L } else { entry }
+  }
+  if ordinal == 0 &&
+    refill is Some(extra) &&
+    state.entries.refill_after_return(index, extra) is Some(entry) {
+    return entry
   }
   fn install(optimize : Bool) -> @wasmoon_jit.InstalledNovaBody raise Error {
     state.entries.install_single(
@@ -373,6 +434,9 @@ fn JITModule::publish_single_body(
   }
   record_ordinary_nova_publication_stats(state, kind)
   let (budget, final_body) = if kind is Baseline {
+    if body.refill_budget > 0L && state.refills is Some(pending) {
+      pending[index] = body.refill_budget
+    }
     (@wasmoon_jit.nova_initial_budget_cell(state.budget), state.budget is None)
   } else {
     (resume_grace.unwrap_or(-1L), true)
@@ -447,6 +511,9 @@ fn JITModule::publish_image(
   record_ordinary_nova_publication_stats(state, kind, count=bodies.length())
   for body in bodies {
     let idx = body.function_index()
+    if state.refills is Some(pending) {
+      pending.remove(idx)
+    }
     let (budget, final_body) = if kind is Baseline {
       (
         @wasmoon_jit.nova_initial_budget_cell(state.budget),

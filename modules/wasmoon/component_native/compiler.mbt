@@ -102,7 +102,7 @@ fn load_component_jit_context(
   target : @wasmoon_jit.NativeTarget,
   classify_suspension : (@runtime.RuntimeError) -> Bool,
   engine~ : @core_jit.Engine = Eager,
-  tier_budget~ : Int32 = @core_jit.DEFAULT_TIERED_BUDGET,
+  tier_budget? : Int32,
   formbt~ : Bool = false,
   prepared_code~ : NativeComponentCode? = None,
   entry_cache~ : @wasmoon_jit.EntryTrampolineCache = EntryTrampolineCache(),
@@ -155,18 +155,19 @@ fn load_component_jit_context(
   if prepared is None && engine is (Tiered | Nova) {
     on_compile()
     let validated = validate_component_core_module(module_)
-    return @core_jit.bind_nova(
+    return @core_jit.bind_engine(
       store,
       validated,
       instance,
-      budget=if engine is Tiered { Some(tier_budget) } else { None },
+      engine~,
+      tier_budget?,
       enable_cancellation=true,
-      formbt=engine is Tiered && formbt,
+      formbt~,
       source_module=source_bytes,
       instruction_sources~,
       force_subtype_indirect_check=Some(true),
       classify_suspension~,
-    ) catch {
+    ).unwrap() catch {
       LinkErrorDetail(msg) => raise NativeCompilationFailed(msg)
       error => raise @runtime_impl.ComponentRuntimeError::from_core(error)
     }

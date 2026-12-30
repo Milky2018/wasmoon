@@ -106,7 +106,7 @@ fn component_native_outcome(
 fn native_component_session_with_contexts(
   on_execution : (NativeComponentExecutionEvent) -> Unit,
   engine~ : @core_jit.Engine = Eager,
-  tier_budget~ : Int32 = @core_jit.DEFAULT_TIERED_BUDGET,
+  tier_budget? : Int32,
   formbt~ : Bool = false,
   prepared_code~ : NativeComponentCode? = None,
   on_compile~ : () -> Unit = fn() { () },
@@ -168,7 +168,7 @@ fn native_component_session_with_contexts(
           }
         },
         engine~,
-        tier_budget~,
+        tier_budget?,
         formbt~,
         prepared_code~,
         entry_cache~,
@@ -275,7 +275,7 @@ fn native_component_session_with_contexts(
 ///|
 pub fn open_native_component_session(
   engine~ : @core_jit.Engine = Eager,
-  tier_budget~ : Int32 = @core_jit.DEFAULT_TIERED_BUDGET,
+  tier_budget? : Int32,
   formbt~ : Bool = false,
   on_execution~ : (NativeComponentExecutionEvent) -> Unit = fn(_event) { () },
 ) -> @runtime_impl.CoreExecutionEngine {
@@ -285,7 +285,7 @@ pub fn open_native_component_session(
   let (core_engine, _) = native_component_session_with_contexts(
     on_execution,
     engine~,
-    tier_budget~,
+    tier_budget?,
     formbt=engine is (Eager | Tiered) && formbt,
   )
   core_engine

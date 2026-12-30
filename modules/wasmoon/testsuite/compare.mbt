@@ -272,11 +272,11 @@ fn run_jit_with_addrs(
     let store = @runtime.Store::with_c_heap()
     let linker = @runtime.Linker::with_store(store)
     defer linker.close()
-    let (engine, effective_budget) : (@core_jit.Engine, Int32) = match mode {
-      All | Jit => (Eager, @core_jit.DEFAULT_TIERED_BUDGET)
-      Tiered => (Tiered, tier_budget.unwrap_or(@core_jit.DEFAULT_TIERED_BUDGET))
-      Nova => (Nova, @core_jit.DEFAULT_TIERED_BUDGET)
-      Osr => (Tiered, tier_budget.unwrap_or(@core_jit.TEST_TIERED_BUDGET))
+    let (engine, tier_budget) : (@core_jit.Engine, Int32?) = match mode {
+      All | Jit => (Eager, None)
+      Tiered => (Tiered, tier_budget)
+      Nova => (Nova, None)
+      Osr => (Tiered, Some(tier_budget.unwrap_or(@core_jit.TEST_TIERED_BUDGET)))
     }
     let validated = @validator.ValidatedModule::new_with_context(mod_)
     let (instance, maybe_ctx) = @core_jit.instantiate_engine(
@@ -284,7 +284,7 @@ fn run_jit_with_addrs(
       validated,
       linker.build_imports(),
       engine~,
-      tier_budget=effective_budget,
+      tier_budget?,
     )
     let ctx = maybe_ctx.unwrap()
     defer ctx.close()
