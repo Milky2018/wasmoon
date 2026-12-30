@@ -67,9 +67,7 @@ impl WastEngine for CoreWastContext with fn validate(self, module_) {
     module_,
     features=self.features,
   )
-  if validated.uses_continuation_gc_storage() {
-    raise @runtime.RuntimeError::UnsupportedGcContinuationStorage
-  }
+  @executor.check_execution_capabilities(validated)
   validated
 }
 

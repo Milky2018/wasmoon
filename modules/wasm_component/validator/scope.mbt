@@ -227,7 +227,7 @@ priv struct ScopeInterface {
 ///|
 priv struct ComponentScope {
   is_root : Bool
-  core_modules : Map[Bytes, @core_validator.ValidatedModule]?
+  validated_core_by_bytes : Map[Bytes, @core_validator.ValidatedModule]
   cfg : ComponentValidationConfig
   depth : Int32
   counts : Counts
@@ -241,10 +241,7 @@ priv struct ComponentScope {
 }
 
 ///|
-fn ComponentScope::root(
-  cfg : ComponentValidationConfig,
-  core_modules? : Map[Bytes, @core_validator.ValidatedModule],
-) -> ComponentScope {
+fn ComponentScope::root(cfg : ComponentValidationConfig) -> ComponentScope {
   ComponentScope::with_outers(
     true,
     cfg,
@@ -261,7 +258,7 @@ fn ComponentScope::root(
       core_modules: [],
       components: [],
     },
-    core_modules?,
+    validated_core_by_bytes=Map([]),
   )
 }
 
@@ -274,12 +271,12 @@ fn ComponentScope::with_outers(
   slot_arena : SlotArena,
   outer_slot_frame_ids : Array[Int32],
   outers : ScopeOuters,
-  core_modules? : Map[Bytes, @core_validator.ValidatedModule],
+  validated_core_by_bytes~ : Map[Bytes, @core_validator.ValidatedModule],
 ) -> ComponentScope {
   let slot_scope_id = slot_arena.alloc_scope()
   {
     is_root,
-    core_modules,
+    validated_core_by_bytes,
     cfg,
     depth,
     counts: Counts(),
@@ -356,7 +353,7 @@ fn ComponentScope::nested_scope(self : ComponentScope) -> ComponentScope {
       core_modules: [self.core.modules, ..self.outers.core_modules],
       components: [self.items.components, ..self.outers.components],
     },
-    core_modules?=self.core_modules,
+    validated_core_by_bytes=self.validated_core_by_bytes,
   )
 }
 

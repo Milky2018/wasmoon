@@ -390,12 +390,12 @@ pub struct CompilationPlan {
 }
 
 ///|
-// Only a single-body plan needs the original verified object for installation.
+// Every successful single-body plan returns its verified object alongside the image.
 priv struct NovaPromotion {
   body : Int32
   nova : NovaCompiler
   ordinal : Int32
-  mut object : @code_object.UnlinkedCodeObject?
+  mut emitted : @code_object.UnlinkedCodeObject?
 }
 
 ///|

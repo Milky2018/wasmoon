@@ -35,7 +35,7 @@ pub fn ComponentValidationConfig::default() -> ComponentValidationConfig {
 /// swallowed before execution.
 struct ValidatedComponent {
   component_bytes : Bytes
-  core_modules : Map[Bytes, @core_validator.ValidatedModule]
+  validated_core_by_bytes : Map[Bytes, @core_validator.ValidatedModule]
 }
 
 ///|
@@ -45,7 +45,7 @@ pub fn ValidatedComponent::core_module(
   self : ValidatedComponent,
   bytes : Bytes,
 ) -> @core_validator.ValidatedModule? {
-  self.core_modules.get(bytes)
+  self.validated_core_by_bytes.get(bytes)
 }
 
 ///|

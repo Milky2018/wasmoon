@@ -228,6 +228,46 @@ fn inline_guarded_reference_calls(
   }
   let candidates : Map[Int32, Int32] = Map([])
   let known_sites : Map[Int32, Int32] = Map([])
+  // Share checked candidates across known sites and signature searches.
+  // Keep the unchecked compiler path free of validation cache allocations.
+  let mut verified : Map[Int32, ReferenceLeafCandidate]? = None
+  fn candidate(
+    index : Int32,
+    callee : @milkir.Function,
+    known : Bool,
+  ) -> ReferenceLeafCandidate? raise @milkir.VerifyError {
+    if verified is Some(cache) && cache.get(index) is Some(leaf) {
+      return Some(leaf)
+    }
+    guard context.admits_function_body(index, callee) else { return None }
+    if verify_ir && !known {
+      callee.verify()
+    }
+    guard reference_target_leaf(
+        callee,
+        polling=true,
+        expand_adapters~,
+        callees,
+        context,
+        verify_ir,
+      )
+      is Some(leaf) else {
+      return None
+    }
+    if verify_ir {
+      if known {
+        @wasm_milkir.verify_function_with_context(callee, context)
+      } else {
+        @wasm_milkir.verify_wasm_dialect(callee, context)
+      }
+      if verified is Some(cache) {
+        cache[index] = leaf
+      } else {
+        verified = Some(Map([(index, leaf)]))
+      }
+    }
+    Some(leaf)
+  }
   for block in function.blocks {
     for id in function.block_instruction_ids(block) {
       let call = function.instruction_at(id)
@@ -241,19 +281,7 @@ fn inline_guarded_reference_calls(
         @wasm_milkir.decode_opcode(def.opcode) is Some(GetFuncRef(index)) &&
         context.function_has_type_index(index, type_index) &&
         callees.get(index) is Some(callee) &&
-        context.admits_function_body(index, callee) &&
-        reference_target_leaf(
-          callee,
-          polling=true,
-          expand_adapters~,
-          callees,
-          context,
-          verify_ir,
-        )
-        is Some({ cost, nested, }) {
-        if verify_ir {
-          @wasm_milkir.verify_function_with_context(callee, context)
-        }
+        candidate(index, callee, true) is Some({ cost, nested, }) {
         templates[index] = {
           body: callee,
           cost,
@@ -274,26 +302,9 @@ fn inline_guarded_reference_calls(
       let mut selected_cost = 0
       let mut selected_nested : (Int32, ScalarLeaf)? = None
       for index, callee in callees {
-        if !context.function_has_type_index(index, type_index) ||
-          !context.admits_function_body(index, callee) {
+        guard context.function_has_type_index(index, type_index) &&
+          candidate(index, callee, false) is Some({ cost, nested, }) else {
           continue
-        }
-        if verify_ir {
-          callee.verify()
-        }
-        guard reference_target_leaf(
-            callee,
-            polling=true,
-            expand_adapters~,
-            callees,
-            context,
-            verify_ir,
-          )
-          is Some({ cost, nested, }) else {
-          continue
-        }
-        if verify_ir {
-          @wasm_milkir.verify_wasm_dialect(callee, context)
         }
         if selected >= 0 {
           selected = -1

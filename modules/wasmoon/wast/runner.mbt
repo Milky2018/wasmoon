@@ -397,9 +397,7 @@ fn WastContext::validate_module_for_wast(
   } else {
     @validator.ValidatedModule::new(module_, features=self.features)
   }
-  if validated.uses_continuation_gc_storage() {
-    raise @runtime.RuntimeError::UnsupportedGcContinuationStorage
-  }
+  @executor.check_execution_capabilities(validated)
   validated
 }
 

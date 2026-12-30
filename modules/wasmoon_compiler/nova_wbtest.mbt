@@ -571,11 +571,18 @@ test "Nova OSR uses a private signature and original byte offsets on both target
         r.target is External({ name: "nova.bridge", })
       }),
     )
-    let osr = c.compile_entry(0, optimize=true, osr_ordinal=4).functions[0]
+    let resumed = c.compile_single_body(0, optimize=true, osr_ordinal=4)
+    let osr = resumed.to_artifact(c).functions[0]
+    assert_true(resumed.entry_offset > 0)
+    assert_eq(resumed.entry_offset, osr.entry_offset)
+    assert_eq(resumed.object.code(), osr.code)
     assert_eq(osr.identity.signature.params, [I32, I64])
     let offset = sources[0].last().unwrap().byte_offset.to_int64()
     assert_true(osr.sources.any(s => s.source.byte_offset == Some(offset)))
-    let ordinary = c.compile_entry(0, optimize=true).functions[0]
+    let stable = c.compile_single_body(0, optimize=true)
+    let ordinary = stable.to_artifact(c).functions[0]
+    assert_eq(stable.entry_offset, 0)
+    assert_eq(stable.object.code(), ordinary.code)
     assert_eq(ordinary.identity.signature.params, [I32])
   }
 }

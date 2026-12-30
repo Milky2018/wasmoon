@@ -62,9 +62,7 @@ fn instantiate_fresh_module(
   errdefer store.close()
   let admission = store.reserve_instance(validated~)
   defer admission.cancel()
-  if validated.uses_continuation_gc_storage() {
-    raise UnsupportedGcContinuationStorage
-  }
+  check_execution_capabilities(validated)
   let mod = validated.declaration_snapshot()
   store.set_module_types(mod.types, rec_groups=mod.type_rec_groups)
   let instance = allocate_core_instance(
@@ -726,9 +724,7 @@ fn instantiate_validated_module_with_imports_impl(
   })
   store.check_instance_admission(admission, validated~)
   errdefer admission.cancel()
-  if validated.uses_continuation_gc_storage() {
-    raise UnsupportedGcContinuationStorage
-  }
+  check_execution_capabilities(validated)
   let mod = validated.declaration_snapshot()
   // Set module types for GC support
   store.set_module_types(mod.types, rec_groups=mod.type_rec_groups)

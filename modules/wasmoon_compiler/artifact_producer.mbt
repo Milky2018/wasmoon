@@ -1526,8 +1526,8 @@ fn NativeCompiler::compile_body_code(
     diagnostics~,
     record_metrics=@perf.enabled(),
   )
-  if promotion is Some(request) && request.ordinal == 0 {
-    request.object = Some(object)
+  if promotion is Some(request) {
+    request.emitted = Some(object)
   }
   let packaging_tick = detail_metrics_tick(@perf.enabled())
   let result = artifact_function_from_code_object(

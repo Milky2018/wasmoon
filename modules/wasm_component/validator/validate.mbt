@@ -20,7 +20,7 @@ fn ComponentScope::validate_core_module(
   self : ComponentScope,
   payload : Bytes,
 ) -> Unit raise ComponentValidationError {
-  if self.core_modules is Some(modules) && modules.get(payload) is Some(cached) {
+  if self.validated_core_by_bytes.get(payload) is Some(cached) {
     return self.register_core_module(cached)
   }
   if @component.sniff_binary_kind(payload) != Some(CoreModule) {
@@ -46,10 +46,8 @@ fn ComponentScope::validate_core_module(
       )
     }
   }
-  if self.core_modules is Some(modules) {
-    modules[payload] = validated
-  }
   self.register_core_module(validated)
+  self.validated_core_by_bytes[payload] = validated
 }
 
 ///|
@@ -481,12 +479,7 @@ pub fn validate_component_for_instantiation_with_config(
   let snapshot = @component.parse_component(component_bytes) catch {
     e => raise section_decode_error(0, e, context="component snapshot: ")
   }
-  let core_modules = Map([])
-  ignore(
-    validate_component_with_scope(
-      snapshot,
-      ComponentScope::root(cfg, core_modules~),
-    ),
-  )
-  { component_bytes, core_modules, }
+  let scope = ComponentScope::root(cfg)
+  ignore(validate_component_with_scope(snapshot, scope))
+  { component_bytes, validated_core_by_bytes: scope.validated_core_by_bytes, }
 }

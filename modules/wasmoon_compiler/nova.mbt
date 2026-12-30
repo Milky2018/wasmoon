@@ -493,7 +493,7 @@ pub fn NovaCompiler::compile_single_body(
     body: body_index,
     nova: self,
     ordinal: osr_ordinal,
-    object: None,
+    emitted: None,
   }
   let plan : CompilationPlan = {
     code: self.context.module_,
@@ -521,11 +521,15 @@ pub fn NovaCompiler::compile_single_body(
     on_debug=None,
   )
   guard image.functions.length() == 1 &&
-    image.functions[0].identity.function_index == index else {
+    image.functions[0].identity.function_index == index &&
+    request.emitted is Some(emitted) else {
     raise LoweringFailed(index, "unexpected tier-up image")
   }
   let function = image.functions[0]
-  let code = if osr_ordinal != 0 {
+  // Only OSR appends an entry stub and needs a new verified object.
+  let (code, object) = if osr_ordinal == 0 {
+    (function, emitted)
+  } else {
     let bytes = self.context.osr_code(
       index,
       function.identity.signature,
@@ -533,21 +537,13 @@ pub fn NovaCompiler::compile_single_body(
     ) catch {
       e => raise LoweringFailed(index, e.to_string())
     }
-    { ..function, entry_offset: function.code.length(), code: bytes, }
-  } else {
-    function
-  }
-  // Stable-entry promotion leaves the emitted bytes unchanged. OSR appends
-  // an entry stub and must validate the resulting object again.
-  let object = if osr_ordinal == 0 {
-    request.object.unwrap()
-  } else {
-    @code_object.build(
-      if self.context.arm {
-        AArch64
-      } else {
-        X64
-      },
+    let code = {
+      ..function,
+      entry_offset: function.code.length(),
+      code: bytes,
+    }
+    let object = @code_object.build(
+      emitted.architecture(),
       code.code,
       relocations=code.relocations,
       sources=code.sources,
@@ -557,6 +553,7 @@ pub fn NovaCompiler::compile_single_body(
     ) catch {
       e => raise LoweringFailed(index, "Nova code object: \{e}")
     }
+    (code, object)
   }
   {
     function_index: index,
