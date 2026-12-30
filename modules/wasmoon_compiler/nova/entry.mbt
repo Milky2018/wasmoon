@@ -68,11 +68,7 @@ fn Asm::finish_stub(self : Asm) -> @obj.UnlinkedCodeObject raise Error {
     } else {
       X64
     },
-    if self.arm {
-      self.a.code()
-    } else {
-      self.x.code()
-    },
+    self.code(),
     relocations=self.relocations,
   )
 }

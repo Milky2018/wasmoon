@@ -2,7 +2,7 @@
 /// Reusable per-context compiler scratch buffers. Stacks of instruction views
 /// stay function-local so popped frames cannot retain entire decoded bodies.
 priv struct CompileScratch {
-  code_buf : Array[Byte]
+  code_buf : EmitBuffer
   source_buf : Array[@obj.CompactSourceSite]
   mut slot_kind_buf : FixedArray[SlotKind]
   mut slot_reg_buf : FixedArray[Int32]
@@ -22,7 +22,7 @@ priv struct CompileScratch {
 ///|
 fn CompileScratch::new(arm : Bool) -> CompileScratch {
   {
-    code_buf: [],
+    code_buf: EmitBuffer::new(large=arm),
     source_buf: [],
     slot_kind_buf: FixedArray::make(256, IntSlot),
     slot_reg_buf: FixedArray::make(256, -1),

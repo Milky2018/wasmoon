@@ -60,10 +60,9 @@ fn SlotHint::slot(self : SlotHint) -> Int32 {
 /// Registers 3..7 on AArch64 and 6..7 on x64 cache local writes.
 priv struct Asm {
   arm : Bool
-  code : Array[Byte]
   mut encode_vector : ((@lowering.VectorOp) -> Unit raise Error)?
   mutable_callee : ((Int32) -> Bool)?
-  a : @a64.CodeBuffer
+  a : EmitBuffer
   x : @x64.CodeBuffer
   sp : Int32
   fp : Int32
@@ -80,6 +79,7 @@ priv struct Asm {
   sources : Array[@obj.CompactSourceSite]
   symbol : String
   mut ordinal : Int32
+  flat : @parser.FlatBody?
   mut byte_offset : Int32
   // Last successful memory32 check (memory, local slot, exclusive end offset).
   mut checked_local : (Int32, Int32, Int64)?
@@ -91,10 +91,11 @@ priv struct Asm {
 ///|
 fn Asm::new(
   arm : Bool,
-  code~ : Array[Byte] = [],
+  buffer~ : EmitBuffer = EmitBuffer::new(),
   sources~ : Array[@obj.CompactSourceSite] = [],
   mutable_callee~ : ((Int32) -> Bool)? = None,
   symbol~ : String = "",
+  flat~ : @parser.FlatBody? = None,
   vmctx_reg~ : OptPhysReg = no_phys_reg,
   targets_reg~ : OptPhysReg = no_phys_reg,
   mem0_reg~ : OptPhysReg = no_phys_reg,
@@ -103,11 +104,10 @@ fn Asm::new(
 ) -> Asm {
   {
     arm,
-    code,
     encode_vector: None,
     mutable_callee,
-    a: CodeBuffer(code~),
-    x: CodeBuffer(code),
+    a: buffer,
+    x: CodeBuffer(buffer.code),
     sp: if arm {
       31
     } else {
@@ -130,6 +130,7 @@ fn Asm::new(
     polls: [],
     sources,
     symbol,
+    flat,
     ordinal: 0,
     byte_offset: -1,
     checked_local: None,
@@ -161,7 +162,59 @@ fn Asm::load_vmctx_to(self : Asm, dst : Int32) -> Unit {
 
 ///|
 fn Asm::pc(self : Asm) -> Int32 {
-  self.code.length()
+  self.a.code.length() + self.a.used
+}
+
+///|
+/// Scalar AArch64 instructions are staged as whole little-endian words.
+/// x64 and the vector encoders write directly into the byte array.
+priv struct EmitBuffer {
+  code : Array[Byte]
+  words : FixedArray[Byte]
+  mut used : Int32
+}
+
+///|
+fn EmitBuffer::new(large~ : Bool = false) -> EmitBuffer {
+  {
+    code: [],
+    words: FixedArray::make(if large { 4096 } else { 32 }, 0),
+    used: 0,
+  }
+}
+
+///|
+fn EmitBuffer::reset(self : EmitBuffer) -> Unit {
+  self.code.clear()
+  self.used = 0
+}
+
+///|
+/// Synchronize before reading, patching, or appending through another encoder.
+fn Asm::code(self : Asm) -> Array[Byte] {
+  self.a.flush()
+  self.a.code
+}
+
+///|
+#inline
+fn EmitBuffer::emit_word(self : EmitBuffer, word : UInt32) -> Unit {
+  if self.used == self.words.length() {
+    self.flush()
+  }
+  // SAFETY: both capacities are positive multiples of four. Only full words
+  // enter the buffer and a full buffer has just been drained.
+  let at = self.used
+  self.words.unsafe_write_uint32_le(at, word)
+  self.used = at + 4
+}
+
+///|
+fn EmitBuffer::flush(self : EmitBuffer) -> Unit {
+  if self.used != 0 {
+    self.code.append(self.words[:self.used])
+    self.used = 0
+  }
 }
 
 ///|
@@ -245,15 +298,22 @@ fn Asm::call(self : Asm, target : @obj.RelocationTarget) -> Unit {
 }
 
 ///|
+#inline
+fn Asm::source_offset(self : Asm) -> Int32 {
+  if self.flat is Some(body) {
+    body.byte_offset(self.ordinal - 1)
+  } else {
+    self.byte_offset
+  }
+}
+
+///|
 fn Asm::trap(self : Asm, reason : @native.TrapReason) -> Unit {
   let source = if self.ordinal == 0 {
     None
   } else {
-    let byte_offset = if self.byte_offset < 0 {
-      None
-    } else {
-      Some(self.byte_offset.to_int64())
-    }
+    let offset = self.source_offset()
+    let byte_offset = if offset < 0 { None } else { Some(offset.to_int64()) }
     Some(@native.SourceLocation(self.symbol, self.ordinal, 1, byte_offset~))
   }
   self.traps.push(TrapSite(self.pc(), reason, source?))

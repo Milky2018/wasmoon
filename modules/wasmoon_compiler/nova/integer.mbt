@@ -122,15 +122,21 @@ fn Asm::binary_immediate(
     And | Or | Xor =>
       if self.arm {
         let width : @a64.GprWidth = if wide { W64 } else { W32 }
-        let logical : @a64.AArch64ImmOp = match op {
-          And => And
-          Or => Orr
-          _ => Eor
+        guard @a64.logical_immediate_bits(k.reinterpret_as_uint64(), width)
+          is Some(bits) else {
+          return false
         }
-        let bits = k.reinterpret_as_uint64()
-        guard @a64.valid_imm_binary(width, logical, bits) else { return false }
+        let base = match op {
+          And => 0x12000000U
+          Or => 0x32000000U
+          _ => 0x52000000U
+        }
         self.a.emit_word(
-          @a64.encode_imm_binary(width, logical, bits, dst, left),
+          base |
+          (if wide { 0x80000000U } else { 0U }) |
+          (bits.reinterpret_as_uint() << 10) |
+          (left.reinterpret_as_uint() << 5) |
+          dst.reinterpret_as_uint(),
         )
       } else {
         // The 64-bit encoding sign-extends imm32.
@@ -313,7 +319,7 @@ fn Compiler::integer_constant(
   wide : Bool,
 ) -> Unit {
   let cache = self.cache
-  guard self.flat is Some(flat) && frame.cursor < frame.body.length() else {
+  guard self.flat is Some(_) && frame.cursor < frame.body.length() else {
     return cache.push(Const(n))
   }
   let op : Binary = match frame.body[frame.cursor] {
@@ -339,7 +345,6 @@ fn Compiler::integer_constant(
   frame.cursor += 1
   self.ordinal += 1
   cache.out.ordinal = self.ordinal
-  cache.out.byte_offset = flat.byte_offset(self.ordinal - 1)
   cache.binary_rhs(op, wide, Const(n), self.next_target_slot())
 }
 

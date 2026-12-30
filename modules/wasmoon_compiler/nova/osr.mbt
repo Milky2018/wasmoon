@@ -162,7 +162,7 @@ pub fn Context::osr_code(
   let out = Asm::new(self.arm)
   let target = out.label()
   out.bind(target)
-  out.code.append(body)
+  out.code().append(body)
   let (incoming, original) = self.plan(index)
   let cache = CacheState::new(
     out,
@@ -183,5 +183,5 @@ pub fn Context::osr_code(
   out.prepare_tail_frame(incoming.stack_size, plan.stack_size)
   out.jump(target)
   out.resolve()
-  out.code
+  out.code()
 }

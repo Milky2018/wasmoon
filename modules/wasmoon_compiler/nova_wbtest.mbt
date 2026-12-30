@@ -99,6 +99,9 @@ test "Nova compact ranges match exported sites and exclude synthetic code on bot
   )
   let (mod_, sources) = @parser.parse_module_with_sources(bytes)
   let input = @validator.ValidatedModule::new(mod_)
+  let flat = @validator.ValidatedModule::from_skeleton(
+    @parser.parse_module_skeleton(bytes),
+  )
   for target in [NativeTarget::AArch64, X64] {
     for capture in [true, false] {
       let compiler = NovaCompiler::prepare(
@@ -107,6 +110,11 @@ test "Nova compact ranges match exported sites and exclude synthetic code on bot
         instruction_sources=if capture { sources } else { [] },
       )
       let body = compiler.compile_single_body(0)
+      if capture {
+        let lazy_body = NovaCompiler::prepare(flat, target).compile_function(0)
+        assert_eq(lazy_body.traps, body.object.traps())
+        assert_eq(lazy_body.sources, body.object.sources())
+      }
       let map = body.object.source_map()
       assert_true(map is Compact(_, _, _))
       let exported = body.to_artifact(compiler).functions[0]

@@ -221,8 +221,8 @@ fn Asm::finish(
     head.mov(self.vmctx_reg.id(), incoming_vmctx)
   }
   let delta = head.pc()
-  let code = head.code
-  code.append(self.code)
+  let code = head.code()
+  code.append(self.code())
   let relocations : Array[@obj.Relocation] = self.relocations.map(r => {
     Relocation(delta + r.offset, r.kind, r.target, addend=r.addend)
   })
@@ -250,26 +250,30 @@ fn Asm::finish(
 ///|
 fn Asm::resolve(self : Asm) -> Unit raise Error {
   if self.arm {
+    if self.branches.is_empty() {
+      return
+    }
+    let a = @a64.CodeBuffer(code=self.code())
     let wide = self.pc() >= 1 << 20 &&
       self.branches
       .iter()
       .any(pair => {
         let (at, label) = pair
-        self.a.read_word(at) != @a64.AARCH64_BRANCH &&
+        a.read_word(at) != @a64.AARCH64_BRANCH &&
         !@a64.branch_reaches(at, self.labels[label], 19)
       })
     if wide {
-      self.widen_conditions()
+      self.widen_conditions(a)
     }
     for (at, label) in self.branches {
       let target = self.labels[label]
       guard target >= 0 else { raise CompileError("unbound AArch64 label") }
-      if self.a.read_word(at) == @a64.AARCH64_BRANCH {
-        @a64.patch_relative_branch(self.a, at, target, 26)
+      if a.read_word(at) == @a64.AARCH64_BRANCH {
+        @a64.patch_relative_branch(a, at, target, 26)
       } else if wide {
-        @a64.patch_wide_conditional_branch(self.a, at, target)
+        @a64.patch_wide_conditional_branch(a, at, target)
       } else {
-        @a64.patch_relative_branch(self.a, at, target, 19)
+        @a64.patch_relative_branch(a, at, target, 19)
       }
     }
   } else {
@@ -286,11 +290,11 @@ fn Asm::resolve(self : Asm) -> Unit raise Error {
 /// Only a body with an out-of-range imm19 needs a second layout. Reserve
 /// all its conditional extensions together so widening one edge cannot
 /// push another out of range. Unconditional table entries stay one word.
-fn Asm::widen_conditions(self : Asm) -> Unit {
+fn Asm::widen_conditions(self : Asm, a : @a64.CodeBuffer) -> Unit {
   let words = self.pc() / 4
   let offsets = FixedArray::make(words + 1, 0)
   for (at, _) in self.branches {
-    if self.a.read_word(at) != @a64.AARCH64_BRANCH {
+    if a.read_word(at) != @a64.AARCH64_BRANCH {
       offsets[at / 4 + 1] = 4
     }
   }
@@ -298,10 +302,10 @@ fn Asm::widen_conditions(self : Asm) -> Unit {
     offsets[i] += offsets[i - 1] + 4
   }
   for _ in words..<(offsets[words] / 4) {
-    self.a.emit_word(0U)
+    a.emit_word(0U)
   }
   for i = words - 1; i >= 0; i = i - 1 {
-    self.a.patch_word(offsets[i], self.a.read_word(i * 4))
+    a.patch_word(offsets[i], a.read_word(i * 4))
   }
   for i, (at, label) in self.branches {
     self.branches[i] = (offsets[at / 4], label)

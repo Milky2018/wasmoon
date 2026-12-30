@@ -756,13 +756,14 @@ pub fn Context::compile_body(
   }
   let scratch = self.scratch
   // finish copies the body and source sites into the returned code object.
-  scratch.code_buf.clear()
+  scratch.code_buf.reset()
   scratch.source_buf.clear()
   let out = Asm::new(
     self.arm,
-    code=scratch.code_buf,
+    buffer=scratch.code_buf,
     sources=scratch.source_buf,
     mutable_callee~,
+    flat~,
     symbol="wasm.func.\{index}",
     vmctx_reg~,
     targets_reg=phys_reg_if(pin_targets, 25),
@@ -837,16 +838,16 @@ pub fn Context::compile_body(
         continue
       }
       out.ordinal = c.ordinal
-      out.byte_offset = if flat is Some(b) {
-        b.byte_offset(c.ordinal - 1)
-      } else if c.ordinal <= sources.length() {
-        let offset = sources[c.ordinal - 1].byte_offset
-        guard offset >= 0 else {
-          raise CompileError("invalid instruction source offset")
+      if flat is None {
+        out.byte_offset = if c.ordinal <= sources.length() {
+          let offset = sources[c.ordinal - 1].byte_offset
+          guard offset >= 0 else {
+            raise CompileError("invalid instruction source offset")
+          }
+          offset
+        } else {
+          -1
         }
-        offset
-      } else {
-        -1
       }
       let start = out.pc()
       match op {
@@ -866,7 +867,7 @@ pub fn Context::compile_body(
         out.sources.push({
           offset: start,
           length,
-          byte_offset: out.byte_offset,
+          byte_offset: out.source_offset(),
           line: out.ordinal,
         })
       }

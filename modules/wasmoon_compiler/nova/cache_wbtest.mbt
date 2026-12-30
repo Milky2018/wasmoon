@@ -23,7 +23,7 @@ test "Nova joins preserve dirty locals across register cycles and reload after s
       expected.bank_mov(bank, regs[0], regs[1])
       expected.bank_mov(bank, regs[1], 0)
       expected.bank_slot(bank, regs[3], 5 * 8, false)
-      assert_eq(out.code, expected.code)
+      assert_eq(out.code(), expected.code())
     }
   }
 }
