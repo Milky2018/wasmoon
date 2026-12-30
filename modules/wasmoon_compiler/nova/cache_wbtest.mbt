@@ -24,6 +24,52 @@ test "Nova joins preserve dirty locals across register cycles and reload after s
       expected.bank_mov(bank, regs[1], 0)
       expected.bank_slot(bank, regs[3], 5 * 8, false)
       assert_eq(out.code(), expected.code())
+      cache.restore_locals_snapshot(target)
+      assert_true(cache.matches_locals_snapshot(target))
+      for pid, slot in [2, 1, 3, 5] {
+        assert_eq(cache.slot_reg[slot], pid)
+      }
+      assert_eq(cache.slot_reg[4], -1)
+      assert_eq(cache.pool(bank).dirty, 2)
+    }
+  }
+}
+
+///|
+test "Nova joins drain a register chain before a cycle and restore sparse bindings" {
+  for arm in [true, false] {
+    let out = Asm::new(arm)
+    let cache = CacheState::new(out, [F32, F64, F32, F64, F32], [], false)
+    let regs = cache.fpr.regs
+    for (pid, slot) in [(0, 2), (1, 1), (3, 3), (4, 4)] {
+      cache.bind_local_bank(FprBank, slot, pid, slot % 2 == 0, dirty=false)
+    }
+    let target = cache.snapshot_locals()
+    cache.clear_locals()
+    for pid in 0..<5 {
+      cache.bind_local_bank(FprBank, pid + 1, pid, pid % 2 == 1, dirty=false)
+    }
+    // A previous join may leave data outside the active destination mask.
+    cache.reconcile_scratch[2] = 0
+    cache.reconcile_locals_to(target)
+    let expected = Asm::new(arm)
+    expected.bank_mov(FprBank, regs[4], regs[3])
+    expected.bank_mov(FprBank, regs[3], regs[2])
+    expected.bank_mov(FprBank, 0, regs[0])
+    expected.bank_mov(FprBank, regs[0], regs[1])
+    expected.bank_mov(FprBank, regs[1], 0)
+    assert_eq(out.code(), expected.code())
+    cache.restore_locals_snapshot(target)
+    assert_eq(cache.fpr.local_mask, 0b11011)
+    assert_eq(cache.fpr_wide_mask & cache.fpr.local_mask, 0b10001)
+    assert_eq(cache.fpr.local_slot[2], -1)
+    assert_eq(cache.slot_reg[3], 3)
+    assert_eq(cache.slot_reg[4], 4)
+    assert_eq(cache.slot_reg[5], -1)
+    cache.restore_locals_snapshot(empty_locals_snapshot())
+    assert_eq(cache.fpr.local_mask, 0)
+    for slot in 1..<6 {
+      assert_eq(cache.slot_reg[slot], -1)
     }
   }
 }

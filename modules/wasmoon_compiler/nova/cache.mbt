@@ -10,7 +10,7 @@ priv enum Location {
 }
 
 ///|
-/// Unboxed 44-byte snapshot of local-to-register residency across up to 12 GPRs
+/// Unboxed snapshot of local-to-register residency across up to 12 GPRs
 /// and 12 FPRs (4 signed 16-bit slot indices per Int64, 0xffff = -1).
 /// Zero heap allocation per Block, If, Loop, or OSR exit!
 #valtype
@@ -21,6 +21,8 @@ priv struct LocalCacheSnapshot {
   f0 : Int64
   f1 : Int64
   f2 : Int64
+  gpr_mask : Int32
+  fpr_mask : Int32
   gpr_dirty : Int32
   fpr_dirty : Int32
   fpr_wide_mask : Int32
@@ -72,15 +74,6 @@ fn LocalCacheSnapshot::fpr_slot(
 }
 
 ///|
-#inline
-fn LocalCacheSnapshot::fpr_is_wide(
-  self : LocalCacheSnapshot,
-  pid : Int32,
-) -> Bool {
-  (self.fpr_wide_mask & (1 << pid)) != 0
-}
-
-///|
 fn empty_locals_snapshot() -> LocalCacheSnapshot {
   {
     g0: -1L,
@@ -89,6 +82,8 @@ fn empty_locals_snapshot() -> LocalCacheSnapshot {
     f0: -1L,
     f1: -1L,
     f2: -1L,
+    gpr_mask: 0,
+    fpr_mask: 0,
     gpr_dirty: 0,
     fpr_dirty: 0,
     fpr_wide_mask: 0xfff,
@@ -1684,26 +1679,14 @@ fn CacheState::spill_aliases(self : CacheState, dst : Int32) -> Unit {
 
 ///|
 #inline
-fn LocalCacheSnapshot::has_gprs(self : LocalCacheSnapshot) -> Bool {
-  (self.g0 & self.g1 & self.g2) != -1L
-}
-
-///|
-#inline
-fn LocalCacheSnapshot::has_fprs(self : LocalCacheSnapshot) -> Bool {
-  (self.f0 & self.f1 & self.f2) != -1L
-}
-
-///|
-#inline
-fn LocalCacheSnapshot::bank_has_locals(
+fn LocalCacheSnapshot::bank_mask(
   self : LocalCacheSnapshot,
   bank : RegBank,
-) -> Bool {
+) -> Int32 {
   if bank == FprBank {
-    self.has_fprs()
+    self.fpr_mask
   } else {
-    self.has_gprs()
+    self.gpr_mask
   }
 }
 
@@ -1766,6 +1749,8 @@ fn CacheState::snapshot_locals(self : CacheState) -> LocalCacheSnapshot {
     f0,
     f1,
     f2,
+    gpr_mask: self.gpr.local_mask,
+    fpr_mask: self.fpr.local_mask,
     gpr_dirty: self.gpr.dirty,
     fpr_dirty: self.fpr.dirty,
     fpr_wide_mask: self.fpr_wide_mask,
@@ -1778,21 +1763,34 @@ fn CacheState::restore_pool_snapshot(
   bank : RegBank,
   snap : LocalCacheSnapshot,
 ) -> Unit {
-  if !snap.bank_has_locals(bank) {
+  let pool = self.pool(bank)
+  let mask = snap.bank_mask(bank)
+  let mut remaining = mask | pool.local_mask
+  if remaining == 0 {
     return
   }
-  let dirty_mask = snap.bank_dirty(bank)
-  for pid in 0..<self.pool(bank).regs.length() {
+  while remaining != 0 {
+    let pid = remaining.ctz()
+    remaining = remaining & (remaining - 1)
     let slot = snap.bank_slot(bank, pid)
-    if slot >= 0 {
-      self.bind_local_bank(
-        bank,
-        slot,
-        pid,
-        bank == GprBank || snap.fpr_is_wide(pid),
-        dirty=(dirty_mask & (1 << pid)) != 0,
-      )
+    let old = pool.local_slot[pid]
+    if old == slot {
+      continue
     }
+    // A preceding register may already have claimed the old slot in a swap.
+    if old >= 0 && self.slot_reg[old] == pid {
+      self.slot_reg[old] = -1
+    }
+    pool.local_slot[pid] = slot
+    if slot >= 0 {
+      self.slot_reg[slot] = pid
+    }
+  }
+  pool.local_mask = mask
+  pool.dirty = snap.bank_dirty(bank)
+  if bank == FprBank {
+    self.fpr_wide_mask = (self.fpr_wide_mask & mask.lnot()) |
+      (snap.fpr_wide_mask & mask)
   }
 }
 
@@ -1801,7 +1799,6 @@ fn CacheState::restore_locals_snapshot(
   self : CacheState,
   snap : LocalCacheSnapshot,
 ) -> Unit {
-  self.clear_locals()
   self.restore_pool_snapshot(GprBank, snap)
   self.restore_pool_snapshot(FprBank, snap)
 }
@@ -1812,7 +1809,10 @@ fn CacheState::matches_locals_snapshot(
   self : CacheState,
   snap : LocalCacheSnapshot,
 ) -> Bool {
-  if self.gpr.dirty != snap.gpr_dirty || self.fpr.dirty != snap.fpr_dirty {
+  if self.gpr.dirty != snap.gpr_dirty ||
+    self.fpr.dirty != snap.fpr_dirty ||
+    self.gpr.local_mask != snap.gpr_mask ||
+    self.fpr.local_mask != snap.fpr_mask {
     return false
   }
   let cur = self.snapshot_locals()
@@ -1832,42 +1832,38 @@ fn Asm::resolve_reg_moves(
   bank : RegBank,
   regs : ReadOnlyArray[Int32],
   scratch : FixedArray[Int32],
-  n : Int32,
+  destinations : Int32,
+  sources : Int32,
 ) -> Unit {
-  let mut progress = true
-  while progress {
-    progress = false
-    for dst_pid in 0..<n {
-      let src_pid = scratch[dst_pid]
-      if src_pid >= 0 {
-        let mut needed_as_src = false
-        for other in 0..<n {
-          if scratch[other] == dst_pid {
-            needed_as_src = true
-            break
-          }
-        }
-        if !needed_as_src {
-          self.bank_mov(bank, regs[dst_pid], regs[src_pid])
-          scratch[dst_pid] = -1
-          progress = true
-        }
+  // Each cached local has one register in each snapshot. Once we move it,
+  // its source is free. Keep the ascending pass order for independent chains.
+  let mut pending = destinations
+  let mut needed = sources
+  while (pending & needed.lnot()) != 0 {
+    let mut pass = pending
+    while pass != 0 {
+      let dst = pass.ctz()
+      pass = pass & (pass - 1)
+      if (needed & (1 << dst)) == 0 {
+        let src = scratch[dst]
+        self.bank_mov(bank, regs[dst], regs[src])
+        pending = pending & (1 << dst).lnot()
+        needed = needed & (1 << src).lnot()
       }
     }
   }
-  for start in 0..<n {
-    if scratch[start] >= 0 {
-      self.bank_mov(bank, 0, regs[start])
-      let mut cur = start
-      while scratch[cur] != start {
-        let next = scratch[cur]
-        self.bank_mov(bank, regs[cur], regs[next])
-        scratch[cur] = -1
-        cur = next
-      }
-      self.bank_mov(bank, regs[cur], 0)
-      scratch[cur] = -1
+  while pending != 0 {
+    let start = pending.ctz()
+    self.bank_mov(bank, 0, regs[start])
+    let mut cur = start
+    while scratch[cur] != start {
+      let next = scratch[cur]
+      self.bank_mov(bank, regs[cur], regs[next])
+      pending = pending & (1 << cur).lnot()
+      cur = next
     }
+    self.bank_mov(bank, regs[cur], 0)
+    pending = pending & (1 << cur).lnot()
   }
 }
 
@@ -1878,38 +1874,35 @@ fn CacheState::reconcile_pool_to(
   target : LocalCacheSnapshot,
 ) -> Unit {
   let pool = self.pool(bank)
-  let target_has = target.bank_has_locals(bank)
-  if pool.local_mask == 0 && !target_has {
+  let mut targets = target.bank_mask(bank)
+  if (pool.local_mask | targets) == 0 {
     return
   }
   let out = self.out
-  let n = pool.regs.length()
   // Look up each target local's current register once. A dirty value can
   // stay off the stack even when the target keeps it in a different register.
   let mut stores = pool.dirty
   let mut loads = 0
   let scratch = self.reconcile_scratch
-  let mut has_move = false
-  if target_has {
-    let target_dirty = target.bank_dirty(bank)
-    for dst_pid in 0..<n {
-      let slot = target.bank_slot(bank, dst_pid)
-      scratch[dst_pid] = -1
-      if slot < 0 {
-        continue
-      }
-      let cur_pid = self.slot_reg[slot]
-      if cur_pid < 0 {
-        loads = loads | (1 << dst_pid)
-        continue
-      }
-      if (target_dirty & (1 << dst_pid)) != 0 {
-        stores = stores & (1 << cur_pid).lnot()
-      }
-      if cur_pid != dst_pid {
-        scratch[dst_pid] = cur_pid
-        has_move = true
-      }
+  let mut destinations = 0
+  let mut sources = 0
+  let target_dirty = target.bank_dirty(bank)
+  while targets != 0 {
+    let dst_pid = targets.ctz()
+    targets = targets & (targets - 1)
+    let slot = target.bank_slot(bank, dst_pid)
+    let cur_pid = self.slot_reg[slot]
+    if cur_pid < 0 {
+      loads = loads | (1 << dst_pid)
+      continue
+    }
+    if (target_dirty & (1 << dst_pid)) != 0 {
+      stores = stores & (1 << cur_pid).lnot()
+    }
+    if cur_pid != dst_pid {
+      scratch[dst_pid] = cur_pid
+      destinations = destinations | (1 << dst_pid)
+      sources = sources | (1 << cur_pid)
     }
   }
   while stores != 0 {
@@ -1917,8 +1910,8 @@ fn CacheState::reconcile_pool_to(
     stores = stores & (stores - 1)
     out.bank_slot(bank, pool.regs[pid], pool.local_slot[pid] * 8, true)
   }
-  if has_move {
-    out.resolve_reg_moves(bank, pool.regs, scratch, n)
+  if destinations != 0 {
+    out.resolve_reg_moves(bank, pool.regs, scratch, destinations, sources)
   }
   while loads != 0 {
     let pid = loads.ctz()
@@ -1973,15 +1966,12 @@ fn CacheState::reload_pool_snapshot(
   bank : RegBank,
   snap : LocalCacheSnapshot,
 ) -> Unit {
-  if !snap.bank_has_locals(bank) {
-    return
-  }
+  let mut mask = snap.bank_mask(bank)
   let regs = self.pool(bank).regs
-  for pid in 0..<regs.length() {
-    let slot = snap.bank_slot(bank, pid)
-    if slot >= 0 {
-      self.out.bank_slot(bank, regs[pid], slot * 8, false)
-    }
+  while mask != 0 {
+    let pid = mask.ctz()
+    mask = mask & (mask - 1)
+    self.out.bank_slot(bank, regs[pid], snap.bank_slot(bank, pid) * 8, false)
   }
 }
 
@@ -2011,15 +2001,10 @@ fn CacheState::apply_pool_loop_affinity(
   snap : LocalCacheSnapshot,
 ) -> Unit {
   let pool = self.pool(bank)
-  let mut mask = 0
+  pool.loop_mask = snap.bank_mask(bank)
   for pid in 0..<pool.regs.length() {
-    let s = snap.bank_slot(bank, pid)
-    pool.loop_owner[pid] = s
-    if s >= 0 {
-      mask = mask | (1 << pid)
-    }
+    pool.loop_owner[pid] = snap.bank_slot(bank, pid)
   }
-  pool.loop_mask = mask
 }
 
 ///|

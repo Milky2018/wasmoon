@@ -114,13 +114,13 @@ priv struct Compiler {
 /// Refresh loop-register affinity from the innermost active loop header so
 /// `alloc_pool` and `write_local` keep loop variables in place.
 fn Compiler::refresh_loop_affinity(self : Compiler) -> Unit {
-  self.cache.clear_loop_affinity()
   for i = self.frames.length() - 1; i >= 0; i = i - 1 {
     if self.frames[i].header is Some((_, _, snap)) {
       self.cache.apply_loop_affinity(snap)
       return
     }
   }
+  self.cache.clear_loop_affinity()
 }
 
 ///|
@@ -289,6 +289,7 @@ fn Compiler::enter(
     if self.ctx.poll is Some(poll) {
       cache.poll(poll)
     }
+    cache.apply_loop_affinity(snap)
     Some((label, start, snap))
   } else {
     None
@@ -313,9 +314,6 @@ fn Compiler::enter(
     end_label,
     incoming,
   })
-  if loop_ {
-    self.refresh_loop_affinity()
-  }
 }
 
 ///|
@@ -333,7 +331,6 @@ fn Compiler::reconcile_to_join(self : Compiler, f : Control) -> Unit {
 ///|
 fn Compiler::end_block(self : Compiler, f : Control) -> Unit {
   let cache = self.cache
-  let was_loop = f.header is Some(_)
   if f.handler is Some(id) {
     self.handlers -= 1
     if self.live {
@@ -345,65 +342,53 @@ fn Compiler::end_block(self : Compiler, f : Control) -> Unit {
       cache.restore(f.base, f.results[:])
       self.helper(ExceptionTryEnd, [Imm(id)])
     }
-    ignore(self.frames.pop())
-    if was_loop {
-      self.refresh_loop_affinity()
-    }
-    return
-  }
-  if f.alternative is None && !f.incoming {
+  } else if f.alternative is None && !f.incoming {
     cache.out.bind_preserving_cache(f.end_label)
-    ignore(self.frames.pop())
-    if was_loop {
-      self.refresh_loop_affinity()
-    }
-    return
-  }
-  if f.alternative is Some((label, no)) {
-    if self.live {
-      if f.use_join_snap {
-        cache.sync(keep_locals=true)
-        self.reconcile_to_join(f)
-      } else {
-        cache.sync()
-      }
-      cache.out.jump(f.end_label)
-      f.incoming = true
-    }
-    cache.out.bind(label)
-    f.alternative = None
-    f.body = no
-    f.cursor = 0
-    self.live = true
-    if f.entry_snap is Some(snap) {
-      cache.restore_stack_only(f.base, f.params[:])
-      cache.restore_locals_snapshot(snap)
-    } else {
-      cache.restore(f.base, f.params[:])
-    }
   } else {
     if self.live {
       if f.use_join_snap {
-        cache.sync(keep_locals=true)
+        if !cache.stack.is_empty() {
+          cache.sync(keep_locals=true)
+        }
         self.reconcile_to_join(f)
       } else {
         cache.sync()
       }
     }
-    cache.out.bind(f.end_label)
-    self.live = self.live || f.incoming
-    if self.live {
-      if f.use_join_snap && f.join_snap is Some(snap) {
-        cache.restore_stack_only(f.base, f.results[:])
+    if f.alternative is Some((label, no)) {
+      if self.live {
+        cache.out.jump(f.end_label)
+        f.incoming = true
+      }
+      cache.out.bind(label)
+      f.alternative = None
+      f.body = no
+      f.cursor = 0
+      self.live = true
+      if f.entry_snap is Some(snap) {
+        cache.restore_stack_only(f.base, f.params[:])
         cache.restore_locals_snapshot(snap)
       } else {
-        cache.restore(f.base, f.results[:])
+        cache.restore(f.base, f.params[:])
       }
+      return
     }
-    self.frames.pop() |> ignore
-    if was_loop {
-      self.refresh_loop_affinity()
+    // Only a join with an incoming edge remains. A void block already at
+    // its entry height has no operand state to rebuild.
+    cache.out.bind(f.end_label)
+    self.live = true
+    if f.use_join_snap && f.join_snap is Some(snap) {
+      if !f.results.is_empty() || cache.stack.length() != f.base {
+        cache.restore_stack_only(f.base, f.results[:])
+      }
+      cache.restore_locals_snapshot(snap)
+    } else {
+      cache.restore(f.base, f.results[:])
     }
+  }
+  ignore(self.frames.pop())
+  if f.header is Some(_) {
+    self.refresh_loop_affinity()
   }
 }
 
