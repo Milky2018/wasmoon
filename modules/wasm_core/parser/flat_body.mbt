@@ -60,6 +60,36 @@ let short_const64 : FixedArray[@types.Instruction] = FixedArray::makei(128, i =>
 })
 
 ///|
+let short_call : FixedArray[@types.Instruction] = FixedArray::makei(128, i => {
+  Call(i)
+})
+
+///|
+let shallow_br : FixedArray[@types.Instruction] = FixedArray::makei(16, i => {
+  Br(i)
+})
+
+///|
+let shallow_br_if : FixedArray[@types.Instruction] = FixedArray::makei(16, i => {
+  BrIf(i)
+})
+
+///|
+let zero_offset_mem : FixedArray[FixedArray[@types.Instruction]] = FixedArray::makei(
+  4,
+  a => {
+    [
+      I32Load(0, a, 0L),
+      I64Load(0, a, 0L),
+      I32Load8U(0, a, 0L),
+      I32Store(0, a, 0L),
+      I64Store(0, a, 0L),
+      I32Store8(0, a, 0L),
+    ]
+  },
+)
+
+///|
 #inline
 fn Parser::read_flat_leaf(
   self : Parser,
@@ -67,18 +97,39 @@ fn Parser::read_flat_leaf(
   body_end : Int32,
 ) -> @types.Instruction raise ParserError {
   self.pos += 1
-  if ((opcode >= 0x20 && opcode <= 0x22) || opcode == 0x41 || opcode == 0x42) &&
-    self.pos < body_end {
+  if (opcode <= 0x22 || opcode == 0x41 || opcode == 0x42) && self.pos < body_end {
     let imm = self.data[self.pos].to_int()
-    if imm < 128 {
+    if imm < 128 && (opcode >= 0x10 || imm < 16) {
       self.pos += 1
       return match opcode {
+        0x0C => shallow_br[imm]
+        0x0D => shallow_br_if[imm]
+        0x10 => short_call[imm]
         0x20 => short_get[imm]
         0x21 => short_set[imm]
         0x22 => short_tee[imm]
         0x41 => short_const[imm]
         _ => short_const64[imm]
       }
+    }
+  } else if opcode >= 0x28 &&
+    opcode <= 0x3A &&
+    body_end - self.pos >= 2 &&
+    self.data[self.pos + 1] == 0 {
+    // A plain one-byte alignment excludes padded flags and explicit memories.
+    let align = self.data[self.pos].to_int()
+    if align < 4 {
+      let kind = match opcode {
+        0x28 => 0
+        0x29 => 1
+        0x2D => 2
+        0x36 => 3
+        0x37 => 4
+        0x3A => 5
+        _ => return self.read_instruction(opcode)
+      }
+      self.pos += 2
+      return zero_offset_mem[align][kind]
     }
   }
   self.read_instruction(opcode)
@@ -112,7 +163,7 @@ pub fn ModuleSkeleton::decode_flat_function_body(
     // On validated bodies, append leaves without a scan event.
     if !charge_work && byte_offset < body_end {
       let opcode = p.data[byte_offset].to_int()
-      if opcode >= 0x20 {
+      if opcode >= 0x20 || opcode == 0x0C || opcode == 0x0D || opcode == 0x10 {
         ops.push(p.read_flat_leaf(opcode, body_end))
         sites.push({ byte_offset, split: i + 1, end: i + 1, })
         continue

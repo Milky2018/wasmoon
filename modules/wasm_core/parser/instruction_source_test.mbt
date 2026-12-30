@@ -86,6 +86,54 @@ test "flat decoding sign extends short i64 constants and falls back for longer L
 }
 
 ///|
+test "flat decoding shares common leaves and preserves general immediates" {
+  let bytes = make_wasm_module([
+    [0x01, 0x04, 0x01, 0x60, 0x00, 0x00],
+    [0x03, 0x02, 0x01, 0x00],
+    [
+      0x0a, 0x3d, 0x01, 0x3b, 0x00,
+      // Nine shared leaves, including the largest cached depth and call index.
+       0x0c, 15, 0x0d, 0, 0x10, 127, 0x28, 2, 0, 0x29, 3, 0, 0x2d, 0, 0, 0x36, 1,
+      0, 0x37, 0, 0, 0x3a, 0, 0,
+      // Deeper branch, padded depth, multibyte and padded call indices.
+       0x0c, 16, 0x0d, 0x80, 0, 0x10, 0x80, 1, 0x10, 0xff, 0,
+      // Explicit memory, padded flags and offset, 64-bit offset, f32.load.
+       0x28, 0x42, 1, 0, 0x28, 0x82, 0, 0, 0x29, 3, 0x80, 0, 0x37, 3, 0x80, 0x80,
+      0x80, 0x80, 0x10, 0x2a, 2, 0, 0x0b,
+    ],
+  ])
+  let (module_, sources) = @parser.parse_module_with_sources(bytes)
+  let skeleton = @parser.parse_module_skeleton(bytes)
+  let a = skeleton.decode_flat_function_body(0, charge_work=false)
+  let b = skeleton.decode_flat_function_body(0, charge_work=false)
+  assert_eq(a.instructions().to_owned(), module_.codes[0].body[:].to_owned())
+  for i in 0..<9 {
+    assert_true(physical_equal(a.instructions()[i], b.instructions()[i]))
+  }
+  for i, site in sources[0] {
+    assert_eq(a.byte_offset(i), site.byte_offset)
+    assert_eq(a.bounds(i), (i + 1, i + 1))
+  }
+}
+
+///|
+test "flat decoding rejects truncated branch and memory immediates" {
+  for op in [0x0c, 0x0d, 0x10, 0x28, 0x37] {
+    let bytes = make_wasm_module([
+      [0x01, 0x04, 0x01, 0x60, 0x00, 0x00],
+      [0x03, 0x02, 0x01, 0x00],
+      [0x0a, 5, 1, 3, 0, op, if op < 0x20 { 0x80 } else { 0 }],
+    ])
+    let skeleton = @parser.parse_module_skeleton(bytes)
+    try skeleton.decode_flat_function_body(0, charge_work=false) catch {
+      e => inspect(e.to_string(), content="unexpected end of input")
+    } noraise {
+      _ => fail("expected an incomplete immediate")
+    }
+  }
+}
+
+///|
 test "source validation resumes after nested arms and checks leaf boundaries" {
   let body : Array[@types.Instruction] = [
     If(Empty, [Block(Empty, []), Nop], [Nop]),
