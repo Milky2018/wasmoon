@@ -11,16 +11,20 @@ let arm_saved_20 : ReadOnlyArray[Int32] = [20]
 let arm_saved_19_20 : ReadOnlyArray[Int32] = [19, 20]
 
 ///|
-let arm_saved_loop : ReadOnlyArray[Int32] = [19, 22, 23, 24]
+let arm_saved_loop : ReadOnlyArray[Int32] = [19, 22, 23, 24, 26, 27, 28]
 
 ///|
-let arm_saved_loop_mem : ReadOnlyArray[Int32] = [19, 20, 22, 23, 24]
+let arm_saved_loop_mem : ReadOnlyArray[Int32] = [19, 20, 22, 23, 24, 26, 27, 28]
 
 ///|
-let arm_saved_loop_targets : ReadOnlyArray[Int32] = [19, 22, 23, 24, 25]
+let arm_saved_loop_targets : ReadOnlyArray[Int32] = [
+  19, 22, 23, 24, 25, 26, 27, 28,
+]
 
 ///|
-let arm_saved_loop_mem_targets : ReadOnlyArray[Int32] = [19, 20, 22, 23, 24, 25]
+let arm_saved_loop_mem_targets : ReadOnlyArray[Int32] = [
+  19, 20, 22, 23, 24, 25, 26, 27, 28,
+]
 
 ///|
 let x64_saved_none : ReadOnlyArray[Int32] = []
@@ -534,7 +538,6 @@ fn classify_pin_leaf(
         PinVmctx
       }
     Atomic(_, _, _, _)
-    | Call(_)
     | ReturnCall(_)
     | CallIndirect(_, _)
     | ReturnCallIndirect(_, _)
@@ -588,12 +591,16 @@ fn Context::scan_pins(
   total_locals : Int32,
 ) -> (Bool, Bool, Bool, Int32) {
   let can_guard_mem0 = self.use_guard_pages(0)
+  let scan_more_calls = self.arm && total_locals >= 4 && !has_poll
   let need_x64_loop_check = !self.arm && total_locals >= 4
   let mut vmctx_score = (if has_budget { 1 } else { 0 }) +
     (if has_poll { 1 } else { 0 })
   let mut mem0_score = 0
   let mut has_loop = false
-  let mut loop_call = false
+  // A loop call can amortize the saves over many iterations. For straight-line
+  // calls require several locals as well, to avoid pushing a full register
+  // bank for a small wrapper.
+  let mut call_score = 0
   let mut visited = 0
   // Reuse this walk to prove which of the first 32 locals are never read.
   // An OSR transfer can consume locals independently of local.get.
@@ -610,7 +617,26 @@ fn Context::scan_pins(
       (!need_x64_loop_check || has_loop || visited >= 20) &&
       (unread == 0 || visited >= 64) {
       unread = 0
-      break
+      if !scan_more_calls || call_score >= 3 || visited >= 256 {
+        break
+      }
+      // Only call frequency is still unknown. Flat bodies can skip the
+      // full classifier. Tree bodies continue through the frame stack.
+      if flat is Some(b) {
+        for i in cursor..<ops.length().min(256) {
+          match ops[i] {
+            Call(_) => {
+              call_score += if i < loop_end { 4 } else { 1 }
+              if call_score >= 3 {
+                break
+              }
+            }
+            Loop(_, _) if i >= loop_end => loop_end = b.bounds(i).1
+            _ => ()
+          }
+        }
+        break
+      }
     }
     if cursor >= ops.length() {
       guard stack.pop() is Some(next) else { break }
@@ -625,9 +651,11 @@ fn Context::scan_pins(
     visited += 1
     match op {
       LocalGet(i) => if i < 32 { unread = unread & (1 << i).lnot() }
-      Call(_) if weight == 4 => {
+      Call(_) => {
         vmctx_score += weight
-        loop_call = true
+        if weight == 4 || scan_more_calls {
+          call_score += weight
+        }
       }
       Loop(_, inner) => {
         has_loop = true
@@ -685,7 +713,7 @@ fn Context::scan_pins(
   let pin_mem0 = can_guard_mem0 && mem0_score >= 2
   let pin_vmctx = vmctx_score >= 2 || (self.arm && pin_mem0 && vmctx_score >= 1)
   let saved_gprs = if self.arm {
-    loop_call && total_locals > 0 && !has_poll
+    call_score >= 3 && total_locals > 0 && !has_poll
   } else {
     need_x64_loop_check && (has_loop || visited >= 20)
   }

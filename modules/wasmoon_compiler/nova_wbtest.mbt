@@ -1331,3 +1331,55 @@ test "Nova keeps the AArch64 loop counter in a callee-saved register across a ca
     )
   }
 }
+
+///|
+test "Nova AArch64 retains six dirty parameters through repeated calls after a long prefix" {
+  let wat =
+    #|(module (func $f)
+    #|  (func (param i32 i32 i32 i32 i32 i32) (result i32)
+    #|    call $f call $f
+    $|    \{"nop ".repeat(64)}
+    #|    block call $f end
+    #|    local.get 5 local.get 0 i32.add)
+    #|  (func (param i32) (result i32) call $f call $f call $f local.get 0))
+  let bytes = @encoder.encode_bytes(@core_wat.parse(wat))
+  let (module_, sources) = @parser.parse_module_with_sources(bytes)
+  let tree = @validator.ValidatedModule::new(module_)
+  let flat = @validator.ValidatedModule::from_skeleton(
+    @parser.parse_module_skeleton(bytes),
+  )
+  let compiler = NovaCompiler::prepare(
+    tree,
+    AArch64,
+    instruction_sources=sources,
+  )
+  let body = compiler.compile_function(1)
+  assert_eq(NovaCompiler::prepare(flat, AArch64).compile_function(1), body)
+  // Only the VMContext move and BL remain at each call.
+  for line in [1, 2, 68] {
+    let call = body.sources
+      .iter()
+      .find_first(s => s.source.line == line)
+      .unwrap()
+    assert_eq(call.length, 8)
+  }
+  assert_false(
+    body.sources.iter().any(s => s.source.line == 69 || s.source.line == 70),
+  )
+  let (obj, _) = compiler.context.compile_function(1)
+  let (wrapper, _) = compiler.context.compile_function(2)
+  for r in [26, 27, 28] {
+    assert_false(
+      wrapper
+      .unwind()
+      .iter()
+      .any(d => d.operation is SaveRegister(_, id, cfa_offset=_) && id == r),
+    )
+    assert_true(
+      obj
+      .unwind()
+      .iter()
+      .any(d => d.operation is SaveRegister(_, id, cfa_offset=_) && id == r),
+    )
+  }
+}

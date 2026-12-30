@@ -165,9 +165,9 @@ let arm64_gpr_pool : ReadOnlyArray[Int32] = [
 ]
 
 ///|
-// Prefer callee-saved registers for the first locals of a calling loop.
+// Keep the first six local bindings across calls. X25 holds the target table.
 let arm64_loop_gpr_pool : ReadOnlyArray[Int32] = [
-  22, 23, 24, 6, 7, 8, 9, 10, 12, 13, 14, 15,
+  22, 23, 24, 26, 27, 28, 9, 10, 12, 13, 14, 15,
 ]
 
 ///|
