@@ -230,12 +230,15 @@ let x64_fpr_to_pid_map : ReadOnlyArray[Int32] = build_reg_to_pid(x64_fpr_pool)
 /// Mutable state for one refcounted physical register bank (GPR or FPR).
 /// Owned by `CompileScratch` and reset in place per function.
 priv struct RegPool {
+  bank : RegBank
   regs : ReadOnlyArray[Int32]
   to_pid : ReadOnlyArray[Int32]
   all_mask : Int32
-  use_count : FixedArray[Int32]
+  // local_mask tracks the single local owner independently. stack_mask holds
+  // the first operand reference and extra_refs counts any further aliases.
+  extra_refs : FixedArray[Int32]
   local_slot : FixedArray[Int32]
-  mut used_mask : Int32
+  mut stack_mask : Int32
   mut local_mask : Int32
   mut dirty : Int32
   mut clock : Int32
@@ -245,16 +248,18 @@ priv struct RegPool {
 
 ///|
 fn RegPool::new(
+  bank : RegBank,
   regs : ReadOnlyArray[Int32],
   to_pid : ReadOnlyArray[Int32],
 ) -> RegPool {
   {
+    bank,
     regs,
     to_pid,
     all_mask: (1 << regs.length()) - 1,
-    use_count: FixedArray::make(12, 0),
+    extra_refs: FixedArray::make(12, 0),
     local_slot: FixedArray::make(12, -1),
-    used_mask: 0,
+    stack_mask: 0,
     local_mask: 0,
     dirty: 0,
     clock: 0,
@@ -266,33 +271,33 @@ fn RegPool::new(
 ///|
 fn RegPool::gprs(arm : Bool, saved : Bool) -> RegPool {
   if arm && saved {
-    RegPool::new(arm64_loop_gpr_pool, arm64_loop_gpr_to_pid_map)
+    RegPool::new(GprBank, arm64_loop_gpr_pool, arm64_loop_gpr_to_pid_map)
   } else if arm {
-    RegPool::new(arm64_gpr_pool, arm64_gpr_to_pid_map)
+    RegPool::new(GprBank, arm64_gpr_pool, arm64_gpr_to_pid_map)
   } else if saved {
-    RegPool::new(x64_gpr_pool_extended, x64_gpr_ext_to_pid_map)
+    RegPool::new(GprBank, x64_gpr_pool_extended, x64_gpr_ext_to_pid_map)
   } else {
-    RegPool::new(x64_gpr_pool_base, x64_gpr_base_to_pid_map)
+    RegPool::new(GprBank, x64_gpr_pool_base, x64_gpr_base_to_pid_map)
   }
 }
 
 ///|
 fn RegPool::fprs(arm : Bool) -> RegPool {
   if arm {
-    RegPool::new(arm64_fpr_pool, arm64_fpr_to_pid_map)
+    RegPool::new(FprBank, arm64_fpr_pool, arm64_fpr_to_pid_map)
   } else {
-    RegPool::new(x64_fpr_pool, x64_fpr_to_pid_map)
+    RegPool::new(FprBank, x64_fpr_pool, x64_fpr_to_pid_map)
   }
 }
 
 ///|
 fn RegPool::reset(self : RegPool) -> Unit {
   for i in 0..<12 {
-    self.use_count[i] = 0
+    self.extra_refs[i] = 0
     self.local_slot[i] = -1
     self.loop_owner[i] = -1
   }
-  self.used_mask = 0
+  self.stack_mask = 0
   self.local_mask = 0
   self.dirty = 0
   self.clock = 0
@@ -301,18 +306,41 @@ fn RegPool::reset(self : RegPool) -> Unit {
 
 ///|
 #inline
-fn RegPool::inc(self : RegPool, pid : Int32) -> Unit {
-  self.use_count[pid] += 1
-  self.used_mask = self.used_mask | (1 << pid)
+fn RegPool::on_stack(self : RegPool, pid : Int32) -> Bool {
+  (self.stack_mask & (1 << pid)) != 0
 }
 
 ///|
 #inline
-fn RegPool::dec(self : RegPool, pid : Int32) -> Unit {
-  let u = self.use_count[pid] - 1
-  self.use_count[pid] = u
-  if u == 0 {
-    self.used_mask = self.used_mask & (1 << pid).lnot()
+fn RegPool::is_free(self : RegPool, pid : Int32) -> Bool {
+  ((self.stack_mask | self.local_mask) & (1 << pid)) == 0
+}
+
+///|
+/// The first operand reference only needs a bit. Only local reads and
+/// local.tee can introduce another stack reference to the same register.
+#inline
+fn RegPool::claim(self : RegPool, pid : Int32) -> Unit {
+  self.stack_mask = self.stack_mask | (1 << pid)
+}
+
+///|
+#inline
+fn RegPool::retain(self : RegPool, pid : Int32) -> Unit {
+  if self.on_stack(pid) {
+    self.extra_refs[pid] += 1
+  } else {
+    self.claim(pid)
+  }
+}
+
+///|
+#inline
+fn RegPool::release(self : RegPool, pid : Int32) -> Unit {
+  if self.extra_refs[pid] != 0 {
+    self.extra_refs[pid] -= 1
+  } else {
+    self.stack_mask = self.stack_mask & (1 << pid).lnot()
   }
 }
 
@@ -329,7 +357,6 @@ fn RegPool::bind_local(
   slot_reg[slot] = pid
   self.local_slot[pid] = slot
   self.local_mask = self.local_mask | bit
-  self.inc(pid)
   if dirty {
     self.dirty = self.dirty | bit
   } else {
@@ -351,7 +378,6 @@ fn RegPool::detach_local(
     self.local_slot[pid] = -1
     self.local_mask = self.local_mask & mask
     self.dirty = self.dirty & mask
-    self.dec(pid)
   }
 }
 
@@ -373,7 +399,6 @@ fn RegPool::pin_bit(self : RegPool, phys : Int32) -> Int32 {
 ///|
 fn RegPool::evict_local(
   self : RegPool,
-  bank : RegBank,
   out : Asm,
   slot_reg : FixedArray[Int32],
   pid : Int32,
@@ -381,7 +406,7 @@ fn RegPool::evict_local(
   let slot = self.local_slot[pid]
   if slot >= 0 {
     if (self.dirty & (1 << pid)) != 0 {
-      out.bank_slot(bank, self.regs[pid], slot * 8, true)
+      out.bank_slot(self.bank, self.regs[pid], slot * 8, true)
     }
     self.detach_local(slot_reg, pid)
   }
@@ -390,7 +415,6 @@ fn RegPool::evict_local(
 ///|
 fn RegPool::flush_all(
   self : RegPool,
-  bank : RegBank,
   out : Asm,
   slot_reg : FixedArray[Int32],
   keep~ : Int32 = 0,
@@ -399,7 +423,7 @@ fn RegPool::flush_all(
   while m != 0 {
     let pid = m.ctz()
     m = m & (m - 1)
-    self.evict_local(bank, out, slot_reg, pid)
+    self.evict_local(out, slot_reg, pid)
   }
 }
 
@@ -708,106 +732,67 @@ fn RegPool::pick_clock_bit(self : RegPool, cand : Int32) -> Int32 {
 ///|
 #inline
 fn RegPool::advance_clock(self : RegPool, pid : Int32) -> Unit {
-  self.clock = if pid + 1 >= self.regs.length() { 0 } else { pid + 1 }
+  // Past the last register, pick_clock_bit wraps on an empty high mask.
+  self.clock = pid + 1
 }
 
 ///|
-/// Shared fast-path allocation stages 1 & 2 (free register or clean local-only
-/// register) for both GPR and FPR pools.
-fn RegPool::try_alloc_free_or_clean(
-  self : RegPool,
-  pinned_mask : Int32,
-  slot_reg : FixedArray[Int32],
-) -> Int32 {
-  let avail = self.all_mask & pinned_mask.lnot()
-  let free = avail & self.used_mask.lnot()
-  if free != 0 {
-    let non_loop = free & self.loop_mask.lnot()
-    let cand = if non_loop != 0 { non_loop } else { free }
-    let pid = self.pick_clock_bit(cand)
-    self.advance_clock(pid)
-    return pid
-  }
-  let clean_locals = avail & self.local_mask & self.dirty.lnot()
-  if clean_locals != 0 {
-    for pass in 0..<2 {
-      let mut m = if pass == 0 {
-        clean_locals & self.loop_mask.lnot()
-      } else {
-        clean_locals
-      }
-      while m != 0 {
-        let pid = self.pick_clock_bit(m)
-        if self.use_count[pid] == 1 {
-          self.detach_local(slot_reg, pid)
-          self.advance_clock(pid)
-          return pid
-        }
-        m = m & (1 << pid).lnot()
-      }
-    }
-  }
-  -1
+#inline
+fn RegPool::pick_available(self : RegPool, candidates : Int32) -> Int32 {
+  let non_loop = candidates & self.loop_mask.lnot()
+  let mask = if non_loop != 0 { non_loop } else { candidates }
+  let pid = self.pick_clock_bit(mask)
+  self.advance_clock(pid)
+  pid
 }
 
 ///|
-/// Shared stage-3 victim selection for dirty local-only registers (`use_count == 1`).
-fn RegPool::pick_dirty_local_victim(
-  self : RegPool,
-  pinned_mask : Int32,
-) -> Int32 {
-  let dirty_locals = self.all_mask &
-    pinned_mask.lnot() &
-    self.local_mask &
-    self.dirty
-  if dirty_locals != 0 {
-    for pass in 0..<2 {
-      let mut m = if pass == 0 {
-        dirty_locals & self.loop_mask.lnot()
-      } else {
-        dirty_locals
-      }
-      while m != 0 {
-        let pid = self.pick_clock_bit(m)
-        if self.use_count[pid] == 1 {
-          self.advance_clock(pid)
-          return pid
-        }
-        m = m & (1 << pid).lnot()
-      }
-    }
-  }
-  -1
-}
-
-///|
+/// Prefer free registers, then clean locals, then dirty locals. A stack
+/// operand or a pinned input rules out all three choices.
 fn CacheState::alloc_pool(
   self : CacheState,
-  bank : RegBank,
+  pool : RegPool,
   pinned_mask~ : Int32 = 0,
   target_slot~ : SlotHint = no_slot_hint,
 ) -> Int32 {
-  let pool = self.pool(bank)
+  let avail = pool.all_mask & (pinned_mask | pool.stack_mask).lnot()
+  let free = avail & pool.local_mask.lnot()
   // After a call a local's loop register is often free again. Reload or
   // produce its next value there to avoid a move at the backedge.
   if target_slot.is_some() {
-    let mut free = pool.loop_mask & (pool.used_mask | pinned_mask).lnot()
-    while free != 0 {
-      let pid = free.ctz()
+    let mut preferred = pool.loop_mask & free
+    while preferred != 0 {
+      let pid = preferred.ctz()
       if pool.loop_owner[pid] == target_slot.slot() {
         return pid
       }
-      free = free & (free - 1)
+      preferred = preferred & (preferred - 1)
     }
   }
-  let fast = pool.try_alloc_free_or_clean(pinned_mask, self.slot_reg)
-  if fast >= 0 {
-    return fast
+  if free != 0 {
+    return pool.pick_available(free)
   }
-  let dirty_pid = pool.pick_dirty_local_victim(pinned_mask)
-  if dirty_pid >= 0 {
-    pool.evict_local(bank, self.out, self.slot_reg, dirty_pid)
-    return dirty_pid
+  self.evict_for_register(pool, avail, pinned_mask)
+}
+
+///|
+fn CacheState::evict_for_register(
+  self : CacheState,
+  pool : RegPool,
+  avail : Int32,
+  pinned_mask : Int32,
+) -> Int32 {
+  let bank = pool.bank
+  if avail != 0 {
+    let clean = avail & pool.dirty.lnot()
+    if clean != 0 {
+      let pid = pool.pick_available(clean)
+      pool.detach_local(self.slot_reg, pid)
+      return pid
+    }
+    let pid = pool.pick_available(avail)
+    pool.evict_local(self.out, self.slot_reg, pid)
+    return pid
   }
   for i in 0..<self.stack.length() {
     let reg = match (bank, self.stack[i]) {
@@ -818,12 +803,10 @@ fn CacheState::alloc_pool(
       let pid = pool.to_pid[reg]
       if pid >= 0 && (pinned_mask & (1 << pid)) == 0 {
         self.spill(i)
-        if pool.use_count[pid] == 0 {
-          pool.advance_clock(pid)
-          return pid
-        }
-        if pool.use_count[pid] == 1 && pool.local_slot[pid] >= 0 {
-          pool.evict_local(bank, self.out, self.slot_reg, pid)
+        if !pool.on_stack(pid) {
+          if pool.local_slot[pid] >= 0 {
+            pool.evict_local(self.out, self.slot_reg, pid)
+          }
           pool.advance_clock(pid)
           return pid
         }
@@ -836,7 +819,7 @@ fn CacheState::alloc_pool(
 ///|
 #inline
 fn CacheState::alloc_gpr(self : CacheState, pinned_mask~ : Int32 = 0) -> Int32 {
-  self.alloc_pool(GprBank, pinned_mask~)
+  self.alloc_pool(self.gpr, pinned_mask~)
 }
 
 ///|
@@ -916,14 +899,14 @@ fn CacheState::release_operand(self : CacheState, v : Location) -> Int32 {
     Reg(r) => {
       let pid = self.gpr.to_pid[r]
       if pid >= 0 {
-        self.gpr.dec(pid)
+        self.gpr.release(pid)
       }
       return pid
     }
     FloatReg(r, _) => {
       let pid = self.fpr.to_pid[r]
       if pid >= 0 {
-        self.fpr.dec(pid)
+        self.fpr.release(pid)
       }
     }
     _ => ()
@@ -958,14 +941,14 @@ fn CacheState::spill(self : CacheState, i : Int32) -> Unit {
       self.out.fp_slot(r, home * 8, true)
       let pid = self.fpr.to_pid[r]
       if pid >= 0 {
-        self.fpr.dec(pid)
+        self.fpr.release(pid)
       }
     }
     Reg(r) => {
       self.out.store(r, home * 8)
       let pid = self.gpr.to_pid[r]
       if pid >= 0 {
-        self.gpr.dec(pid)
+        self.gpr.release(pid)
       }
     }
     loc => {
@@ -984,8 +967,8 @@ fn CacheState::flush_all_locals(
   if ((self.gpr.local_mask & keep_gprs.lnot()) | self.fpr.local_mask) == 0 {
     return
   }
-  self.gpr.flush_all(GprBank, self.out, self.slot_reg, keep=keep_gprs)
-  self.fpr.flush_all(FprBank, self.out, self.slot_reg)
+  self.gpr.flush_all(self.out, self.slot_reg, keep=keep_gprs)
+  self.fpr.flush_all(self.out, self.slot_reg)
 }
 
 ///|
@@ -1023,12 +1006,12 @@ fn CacheState::seed_incoming_param(
   let next_mask = incoming_mask & (1 << src_reg).lnot()
   let pool = self.pool(bank)
   let direct_pid = pool.to_pid[src_reg]
-  if direct_pid >= 0 && pool.use_count[direct_pid] == 0 {
+  if direct_pid >= 0 && pool.is_free(direct_pid) {
     self.bind_local_bank(bank, slot, direct_pid, wide, dirty=true)
     return next_mask
   }
   for pid, phys in pool.regs {
-    if pool.use_count[pid] == 0 && (next_mask & (1 << phys)) == 0 {
+    if pool.is_free(pid) && (next_mask & (1 << phys)) == 0 {
       self.out.bank_mov(bank, phys, src_reg)
       self.bind_local_bank(bank, slot, pid, wide, dirty=true)
       return next_mask
@@ -1048,18 +1031,16 @@ fn CacheState::reserve_result(
     let slot = target_slot.slot()
     if slot < self.base && self.slot_kind[slot] == IntSlot {
       let pid = self.slot_reg[slot]
-      if pid >= 0 &&
-        self.gpr.use_count[pid] == 1 &&
-        (pinned_mask & (1 << pid)) == 0 {
-        self.gpr.inc(pid)
+      if pid >= 0 && !self.gpr.on_stack(pid) && (pinned_mask & (1 << pid)) == 0 {
+        self.gpr.claim(pid)
         let r = self.gpr.regs[pid]
         self.push(Reg(r))
         return r
       }
     }
   }
-  let pid = self.alloc_pool(GprBank, pinned_mask~, target_slot~)
-  self.gpr.inc(pid)
+  let pid = self.alloc_pool(self.gpr, pinned_mask~, target_slot~)
+  self.gpr.claim(pid)
   let r = self.gpr.regs[pid]
   self.push(Reg(r))
   r
@@ -1082,8 +1063,8 @@ fn CacheState::int_select_x64_dst(
 ) -> Int32 {
   let l_reg = self.resident_reg(lhs)
   let l_pid = if l_reg >= 0 { self.gpr.to_pid[l_reg] } else { -1 }
-  if l_pid >= 0 && self.gpr.use_count[l_pid] == 0 && l_reg != rreg {
-    self.gpr.inc(l_pid)
+  if l_pid >= 0 && self.gpr.is_free(l_pid) && l_reg != rreg {
+    self.gpr.claim(l_pid)
     self.push(Reg(l_reg))
     l_reg
   } else {
@@ -1105,8 +1086,8 @@ fn CacheState::float_select_x64_dst(
   target_slot~ : SlotHint = no_slot_hint,
 ) -> Int32 {
   let l_pid = self.fpr.to_pid[lreg]
-  if l_pid >= 0 && self.fpr.use_count[l_pid] == 0 && lreg != rreg {
-    self.fpr.inc(l_pid)
+  if l_pid >= 0 && self.fpr.is_free(l_pid) && lreg != rreg {
+    self.fpr.claim(l_pid)
     self.set_fpr_wide(l_pid, wide)
     self.push(FloatReg(lreg, wide))
     lreg
@@ -1129,8 +1110,8 @@ fn CacheState::float_unary_inplace_x64_dst(
   target_slot~ : SlotHint = no_slot_hint,
 ) -> Int32 {
   let s_pid = self.fpr.to_pid[sreg]
-  if s_pid >= 0 && self.fpr.use_count[s_pid] == 0 {
-    self.fpr.inc(s_pid)
+  if s_pid >= 0 && self.fpr.is_free(s_pid) {
+    self.fpr.claim(s_pid)
     self.set_fpr_wide(s_pid, wide)
     self.push(FloatReg(sreg, wide))
     sreg
@@ -1158,8 +1139,8 @@ fn CacheState::emit_zero_extend_32(
   let out = self.out
   if top is Reg(r) {
     let pid = self.gpr.to_pid[r]
-    if pid >= 0 && self.gpr.use_count[pid] == 0 {
-      self.gpr.inc(pid)
+    if pid >= 0 && self.gpr.is_free(pid) {
+      self.gpr.claim(pid)
       self.push(Reg(r))
       out.mov(r, r, wide=false)
       return
@@ -1208,7 +1189,7 @@ fn CacheState::try_add_local_counter_imm(
   guard pid >= 0 &&
     self.stack[n - 2] is Reg(r) &&
     r == self.gpr.regs[pid] &&
-    self.gpr.use_count[pid] == 2 else {
+    self.gpr.extra_refs[pid] == 0 else {
     return false
   }
   ignore(self.pop())
@@ -1234,22 +1215,22 @@ fn CacheState::try_add_local_counter_imm(
 ///|
 fn CacheState::local_get_bank(
   self : CacheState,
-  bank : RegBank,
+  pool : RegPool,
   slot : Int32,
   wide : Bool,
 ) -> Unit {
-  let pool = self.pool(bank)
+  let bank = pool.bank
   let pid = self.slot_reg[slot]
   if pid >= 0 {
-    pool.inc(pid)
+    pool.retain(pid)
     self.push_bank_reg(bank, pool.regs[pid], wide)
     return
   }
-  let new_pid = self.alloc_pool(bank, target_slot=SlotHint(slot))
+  let new_pid = self.alloc_pool(pool, target_slot=SlotHint(slot))
   let phys = pool.regs[new_pid]
   self.out.bank_slot(bank, phys, slot * 8, false)
   self.bind_local_bank(bank, slot, new_pid, wide, dirty=false)
-  pool.inc(new_pid)
+  pool.claim(new_pid)
   self.push_bank_reg(bank, phys, wide)
 }
 
@@ -1263,9 +1244,9 @@ fn CacheState::local_get(self : CacheState, index : Int32) -> Unit {
   }
   let kind = self.slot_kind[slot]
   if kind == IntSlot {
-    self.local_get_bank(GprBank, slot, true)
+    self.local_get_bank(self.gpr, slot, true)
   } else if kind == F32Slot || kind == F64Slot {
-    self.local_get_bank(FprBank, slot, kind == F64Slot)
+    self.local_get_bank(self.fpr, slot, kind == F64Slot)
   } else {
     self.push(target)
   }
@@ -1297,13 +1278,13 @@ fn CacheState::load_const_fpr(
 ///|
 fn CacheState::write_cached_local(
   self : CacheState,
-  bank : RegBank,
+  pool : RegPool,
   slot : Int32,
   wide : Bool,
   keep : Bool,
   value : Location,
 ) -> Unit {
-  let pool = self.pool(bank)
+  let bank = pool.bank
   let old_pid = self.slot_reg[slot]
   let reg_val = match (bank, value) {
     (GprBank, Reg(r)) | (FprBank, FloatReg(r, _)) => r
@@ -1317,13 +1298,13 @@ fn CacheState::write_cached_local(
       }
       pool.dirty = pool.dirty | (1 << val_pid)
       if keep {
-        pool.inc(val_pid)
+        pool.retain(val_pid)
         self.push_bank_reg(bank, reg_val, wide)
       }
       return
     }
     if old_pid >= 0 &&
-      pool.use_count[old_pid] == 1 &&
+      !pool.on_stack(old_pid) &&
       pool.loop_owner[old_pid] == slot {
       let dst_phys = pool.regs[old_pid]
       self.out.bank_mov(bank, dst_phys, reg_val)
@@ -1332,29 +1313,29 @@ fn CacheState::write_cached_local(
       }
       pool.dirty = pool.dirty | (1 << old_pid)
       if keep {
-        pool.inc(old_pid)
+        pool.claim(old_pid)
         self.push_bank_reg(bank, dst_phys, wide)
       }
       return
     }
-    if val_pid >= 0 && pool.use_count[val_pid] == 0 {
+    if val_pid >= 0 && pool.is_free(val_pid) {
       if old_pid >= 0 {
         pool.detach_local(self.slot_reg, old_pid)
       }
       self.bind_local_bank(bank, slot, val_pid, wide, dirty=true)
       if keep {
-        pool.inc(val_pid)
+        pool.claim(val_pid)
         self.push_bank_reg(bank, reg_val, wide)
       }
       return
     }
-    let dst_pid = if old_pid >= 0 && pool.use_count[old_pid] == 1 {
+    let dst_pid = if old_pid >= 0 && !pool.on_stack(old_pid) {
       old_pid
     } else {
       if old_pid >= 0 {
         pool.detach_local(self.slot_reg, old_pid)
       }
-      let p = self.alloc_pool(bank, pinned_mask=pool.pin_bit(reg_val))
+      let p = self.alloc_pool(pool, pinned_mask=pool.pin_bit(reg_val))
       self.bind_local_bank(bank, slot, p, wide, dirty=true)
       p
     }
@@ -1365,19 +1346,19 @@ fn CacheState::write_cached_local(
     }
     pool.dirty = pool.dirty | (1 << dst_pid)
     if keep {
-      pool.inc(dst_pid)
+      pool.claim(dst_pid)
       self.push_bank_reg(bank, dst_phys, wide)
     }
     return
   }
 
-  let dst_pid = if old_pid >= 0 && pool.use_count[old_pid] == 1 {
+  let dst_pid = if old_pid >= 0 && !pool.on_stack(old_pid) {
     old_pid
   } else {
     if old_pid >= 0 {
       pool.detach_local(self.slot_reg, old_pid)
     }
-    let p = self.alloc_pool(bank)
+    let p = self.alloc_pool(pool)
     self.bind_local_bank(bank, slot, p, wide, dirty=true)
     p
   }
@@ -1397,7 +1378,7 @@ fn CacheState::write_cached_local(
   }
   pool.dirty = pool.dirty | (1 << dst_pid)
   if keep {
-    pool.inc(dst_pid)
+    pool.claim(dst_pid)
     self.push_bank_reg(bank, dst_phys, wide)
   }
 }
@@ -1416,11 +1397,11 @@ fn CacheState::write_local(
   }
   let kind = self.slot_kind[slot]
   if slot <= MAX_CACHEABLE_SLOT && kind == IntSlot {
-    self.write_cached_local(GprBank, slot, true, keep, self.pop())
+    self.write_cached_local(self.gpr, slot, true, keep, self.pop())
     return
   }
   if slot <= MAX_CACHEABLE_SLOT && (kind == F32Slot || kind == F64Slot) {
-    self.write_cached_local(FprBank, slot, kind == F64Slot, keep, self.pop())
+    self.write_cached_local(self.fpr, slot, kind == F64Slot, keep, self.pop())
     return
   }
 
@@ -1503,19 +1484,15 @@ fn CacheState::binary_rhs(
   }
 
   if rhs is Const(k) {
-    let dst_pid = if lhs_pid >= 0 &&
-      (
-        self.gpr.use_count[lhs_pid] == 0 ||
-        (lhs_pid == tgt_pid && self.gpr.use_count[lhs_pid] == 1)
-      ) {
+    let dst_pid = if lhs_pid >= 0 && self.gpr.is_free(lhs_pid) {
       lhs_pid
-    } else if tgt_pid >= 0 && self.gpr.use_count[tgt_pid] == 1 {
+    } else if tgt_pid >= 0 && !self.gpr.on_stack(tgt_pid) {
       tgt_pid
     } else {
       let pin = if lhs_pid >= 0 { 1 << lhs_pid } else { 0 }
       self.alloc_gpr(pinned_mask=pin)
     }
-    self.gpr.inc(dst_pid)
+    self.gpr.claim(dst_pid)
     let dst = self.gpr.regs[dst_pid]
     self.stack[top] = Reg(dst)
     if self.out.arm {
@@ -1569,19 +1546,12 @@ fn CacheState::binary_rhs(
 
   if self.out.arm {
     let dst_pid = if tgt_pid >= 0 &&
-      (
-        self.gpr.use_count[tgt_pid] == 1 ||
-        (
-          lhs_pid == tgt_pid &&
-          rhs_pid == tgt_pid &&
-          self.gpr.use_count[tgt_pid] == 1
-        )
-      ) &&
+      !self.gpr.on_stack(tgt_pid) &&
       !(op is Rol && rhs_pid == tgt_pid) {
       tgt_pid
-    } else if lhs_pid >= 0 && self.gpr.use_count[lhs_pid] == 0 {
+    } else if lhs_pid >= 0 && self.gpr.is_free(lhs_pid) {
       lhs_pid
-    } else if rhs_pid >= 0 && self.gpr.use_count[rhs_pid] == 0 && !(op is Rol) {
+    } else if rhs_pid >= 0 && self.gpr.is_free(rhs_pid) && !(op is Rol) {
       rhs_pid
     } else {
       let pin = (if lhs_pid >= 0 { 1 << lhs_pid } else { 0 }) |
@@ -1595,43 +1565,41 @@ fn CacheState::binary_rhs(
     } else {
       self.read_reg(rhs, 1)
     }
-    self.gpr.inc(dst_pid)
+    self.gpr.claim(dst_pid)
     let dst = self.gpr.regs[dst_pid]
     self.stack[top] = Reg(dst)
     self.out.binary(op, wide, dst~, left~, src~)
   } else {
     let can_overwrite_lhs = lhs_pid >= 0 &&
       (
-        self.gpr.use_count[lhs_pid] == 0 ||
+        self.gpr.is_free(lhs_pid) ||
         (
           lhs_pid == tgt_pid &&
-          self.gpr.use_count[lhs_pid] == 1 &&
+          !self.gpr.on_stack(lhs_pid) &&
           rhs_pid != lhs_pid
         )
       )
     let can_overwrite_rhs = is_commutative_binary(op) &&
       rhs_pid >= 0 &&
       (
-        self.gpr.use_count[rhs_pid] == 0 ||
+        self.gpr.is_free(rhs_pid) ||
         (
           rhs_pid == tgt_pid &&
-          self.gpr.use_count[rhs_pid] == 1 &&
+          !self.gpr.on_stack(rhs_pid) &&
           lhs_pid != rhs_pid
         )
       )
     if !can_overwrite_lhs && can_overwrite_rhs {
       let dst = self.gpr.regs[rhs_pid]
       let src = self.read_reg(lhs, 1)
-      self.gpr.inc(rhs_pid)
+      self.gpr.claim(rhs_pid)
       self.stack[top] = Reg(dst)
       self.out.binary(op, wide, dst~, src~)
       return
     }
     let dst_pid = if can_overwrite_lhs {
       lhs_pid
-    } else if tgt_pid >= 0 &&
-      self.gpr.use_count[tgt_pid] == 1 &&
-      rhs_pid != tgt_pid {
+    } else if tgt_pid >= 0 && !self.gpr.on_stack(tgt_pid) && rhs_pid != tgt_pid {
       tgt_pid
     } else {
       let pin = (if lhs_pid >= 0 { 1 << lhs_pid } else { 0 }) |
@@ -1647,7 +1615,7 @@ fn CacheState::binary_rhs(
       1
     }
     self.read(lhs, dst)
-    self.gpr.inc(dst_pid)
+    self.gpr.claim(dst_pid)
     self.stack[top] = Reg(dst)
     self.out.binary(op, wide, dst~, src~)
   }
@@ -2086,7 +2054,7 @@ fn CacheState::preseed_loop_pool(
       let pid = m.ctz()
       m = m & (m - 1)
       if !seed.contains(pool.local_slot[pid]) {
-        pool.evict_local(bank, self.out, self.slot_reg, pid)
+        pool.evict_local(self.out, self.slot_reg, pid)
         cur_regs -= 1
       }
     }
@@ -2104,7 +2072,7 @@ fn CacheState::preseed_loop_pool(
         pool.dirty = pool.dirty | (1 << cur_pid)
       }
     } else if cur_regs < max_regs {
-      let free = pool.all_mask & pool.used_mask.lnot()
+      let free = pool.all_mask & (pool.stack_mask | pool.local_mask).lnot()
       if free != 0 {
         let free_pid = free.ctz()
         self.out.bank_slot(bank, pool.regs[free_pid], slot * 8, false)

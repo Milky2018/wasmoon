@@ -142,9 +142,9 @@ fn CacheState::float_result(
       if (wide && kind == F64Slot) || (!wide && kind == F32Slot) {
         let pid = self.slot_reg[slot]
         if pid >= 0 &&
-          self.fpr.use_count[pid] == 1 &&
+          !self.fpr.on_stack(pid) &&
           (pinned_mask & (1 << pid)) == 0 {
-          self.fpr.inc(pid)
+          self.fpr.claim(pid)
           self.set_fpr_wide(pid, wide)
           let r = self.fpr.regs[pid]
           self.push(FloatReg(r, wide))
@@ -153,8 +153,8 @@ fn CacheState::float_result(
       }
     }
   }
-  let pid = self.alloc_pool(FprBank, pinned_mask~, target_slot~)
-  self.fpr.inc(pid)
+  let pid = self.alloc_pool(self.fpr, pinned_mask~, target_slot~)
+  self.fpr.claim(pid)
   self.set_fpr_wide(pid, wide)
   let r = self.fpr.regs[pid]
   self.push(FloatReg(r, wide))
@@ -183,19 +183,19 @@ fn CacheState::float_arm_op_dst(
   } else {
     -1
   }
-  if tgt_pid >= 0 && self.fpr.use_count[tgt_pid] == 1 {
-    self.fpr.inc(tgt_pid)
+  if tgt_pid >= 0 && !self.fpr.on_stack(tgt_pid) {
+    self.fpr.claim(tgt_pid)
     self.set_fpr_wide(tgt_pid, wide)
     let r = self.fpr.regs[tgt_pid]
     self.push(FloatReg(r, wide))
     r
-  } else if lhs_pid >= 0 && self.fpr.use_count[lhs_pid] == 0 {
-    self.fpr.inc(lhs_pid)
+  } else if lhs_pid >= 0 && self.fpr.is_free(lhs_pid) {
+    self.fpr.claim(lhs_pid)
     self.set_fpr_wide(lhs_pid, wide)
     self.push(FloatReg(lhs, wide))
     lhs
-  } else if rhs_pid >= 0 && self.fpr.use_count[rhs_pid] == 0 {
-    self.fpr.inc(rhs_pid)
+  } else if rhs_pid >= 0 && self.fpr.is_free(rhs_pid) {
+    self.fpr.claim(rhs_pid)
     self.set_fpr_wide(rhs_pid, wide)
     self.push(FloatReg(rhs, wide))
     rhs

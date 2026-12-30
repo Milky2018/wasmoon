@@ -35,11 +35,11 @@ test "Nova reuses the left home without spilling its aliased register" {
     cache.push_home(V128)
     let regs = cache.gpr.regs
     for pid, reg in regs {
-      cache.gpr.inc(pid)
+      cache.gpr.claim(pid)
       cache.push(Reg(reg))
     }
     // With no spare register, the allocator must spill past the pinned left input.
-    cache.gpr.inc(0)
+    cache.gpr.retain(0)
     cache.push(Reg(regs[0]))
     let end = cache.next()
     cache.push(Const(9))
@@ -49,10 +49,58 @@ test "Nova reuses the left home without spilling its aliased register" {
     assert_true(cache.stack[1] is Reg(r) && r == regs[0])
     assert_true(cache.stack[2] is Slot(s) && s == cache.homes[2])
     assert_true(cache.pop() is Reg(r) && r == regs[1])
-    assert_eq(cache.gpr.use_count[0], 1)
-    assert_eq(cache.gpr.use_count[1], 0)
+    assert_true(cache.gpr.on_stack(0))
+    assert_true(cache.gpr.is_free(1))
     cache.truncate(1)
     assert_eq(cache.next(), cache.base + 2)
-    assert_eq(cache.gpr.used_mask, 0)
+    assert_eq(cache.gpr.stack_mask, 0)
+  }
+}
+
+///|
+test "Nova keeps aliased operands live after detaching the local" {
+  for arm in [true, false] {
+    for bank in [GprBank, FprBank] {
+      let ty : @native.ValueType = if bank == GprBank { I64 } else { F64 }
+      let cache = CacheState::new(Asm::new(arm), [ty], [], false)
+      let pool = cache.pool(bank)
+      cache.local_get(0)
+      let pid = cache.slot_reg[1]
+      cache.local_get(0)
+      cache.local_get(0)
+      cache.write_local(0, true)
+      cache.clear_locals()
+      cache.spill(0)
+      ignore(cache.pop())
+      assert_true(pool.on_stack(pid))
+      let pinned = pool.all_mask & (1 << pid).lnot()
+      assert_eq(cache.alloc_pool(pool, pinned_mask=pinned), pid)
+      assert_true(cache.stack[1] is Slot(_))
+      assert_true(pool.is_free(pid))
+    }
+  }
+}
+
+///|
+test "Nova skips pinned and stacked locals when choosing an eviction victim" {
+  for arm in [true, false] {
+    let cache = CacheState::new(Asm::new(arm), Array::make(12, I64), [], false)
+    let pool = cache.gpr
+    for pid in 0..<pool.regs.length() {
+      pool.bind_local(cache.slot_reg, pid + 1, pid, dirty=pid >= 2)
+    }
+    cache.local_get(0)
+    let victim = cache.alloc_pool(pool, pinned_mask=1 << 1)
+    assert_eq(victim, 2)
+    assert_eq(cache.slot_reg[3], -1)
+    assert_eq(cache.slot_reg[1], 0)
+    assert_eq(cache.slot_reg[2], 1)
+    pool.bind_local(cache.slot_reg, 3, victim, dirty=true)
+    assert_eq(cache.alloc_pool(pool), 1)
+    assert_true(pool.on_stack(0))
+    ignore(cache.pop())
+    assert_false(pool.is_free(0))
+    cache.clear_locals()
+    assert_true(pool.is_free(0))
   }
 }
