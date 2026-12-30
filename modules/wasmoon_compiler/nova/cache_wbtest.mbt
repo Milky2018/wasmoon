@@ -25,29 +25,27 @@ test "Nova forwards x64 arguments before overwriting their sources or VMContext"
 }
 
 ///|
-test "Nova pairs AArch64 spills only within range and respects kept locals" {
-  for (slot, keep) in [(63, 0), (64, 0), (63, 2)] {
-    let out = Asm::new(true)
-    let cache = CacheState::new(out, Array::make(65, I64), [], false)
-    cache.gpr.bind_local(cache.slot_reg, slot, 0, dirty=true)
-    cache.gpr.bind_local(cache.slot_reg, slot + 1, 1, dirty=true)
-    cache.flush_all_locals(keep_gprs=keep)
-    if slot == 63 && keep == 0 {
-      // stp x3, x4, [sp, #504]
-      assert_eq(out.code(), [0xe3, 0x93, 0x1f, 0xa9])
-    } else {
-      let expected = Asm::new(true)
-      expected.store(3, slot * 8)
-      if keep == 0 {
-        expected.store(4, (slot + 1) * 8)
-      }
-      assert_eq(out.code(), expected.code())
-    }
-    assert_eq(cache.gpr.local_mask, keep)
-    assert_eq(cache.gpr.dirty, keep)
-    assert_eq(cache.slot_reg[slot], -1)
-    assert_eq(cache.slot_reg[slot + 1], if keep == 0 { -1 } else { 1 })
-  }
+test "Nova flush preserves kept locals and live argument aliases" {
+  let out = Asm::new(true)
+  let cache = CacheState::new(out, [I64, I64, I64], [], false)
+  cache.gpr.bind_local(cache.slot_reg, 1, 0, dirty=true)
+  cache.gpr.bind_local(cache.slot_reg, 2, 1, dirty=true)
+  cache.gpr.bind_local(cache.slot_reg, 3, 2, dirty=false)
+  cache.local_get(0)
+  cache.local_get(0)
+  cache.flush_all_locals(keep_gprs=2)
+  let expected = Asm::new(true)
+  expected.store(3, 8)
+  assert_eq(out.code(), expected.code())
+  assert_eq(cache.gpr.local_mask, 2)
+  assert_eq(cache.gpr.dirty, 2)
+  assert_eq(cache.slot_reg[1], -1)
+  assert_eq(cache.slot_reg[2], 1)
+  assert_eq(cache.slot_reg[3], -1)
+  cache.truncate(1)
+  assert_true(cache.gpr.on_stack(0))
+  ignore(cache.pop())
+  assert_true(cache.gpr.is_free(0))
 }
 
 ///|

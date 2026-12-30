@@ -479,7 +479,7 @@ test "Nova passes cached integers directly and uses single immediate instruction
   for target in [NativeTarget::AArch64, X64] {
     let body = NovaCompiler::prepare(validated, target).compile_function(1)
     let call = body.sources.iter().find_first(s => s.source.line == 4).unwrap()
-    // Spill the dirty parameter, move the argument, load VMContext, call, move result.
+    // Spill the dirty parameter, set up both arguments, call, move result.
     assert_eq(call.length, 20)
     for line in [6, 8, 10] {
       let op = body.sources

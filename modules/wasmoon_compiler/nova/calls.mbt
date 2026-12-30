@@ -395,7 +395,7 @@ fn Compiler::invoke_ref(
 
 ///|
 /// Forward scalar arguments in either direction when the register copies
-/// allow it. Write VMContext last since its x64 register can hold an input.
+/// allow it. Delay VMContext only when its register still holds an input.
 fn CacheState::pass_integer_arguments(
   self : CacheState,
   plan : @abi.InternalCallPlan,
@@ -431,6 +431,10 @@ fn CacheState::pass_integer_arguments(
   if !forward && !reverse {
     return false
   }
+  let delay_ctx = (sources & (1 << ctx.id)) != 0
+  if !delay_ctx {
+    self.out.load_vmctx_to(ctx.id)
+  }
   for j in 1..<args.length() {
     let i = if forward { j } else { args.length() - j }
     guard args[i] is CallRegister(r) else { abort("expected register") }
@@ -439,7 +443,9 @@ fn CacheState::pass_integer_arguments(
       loc => self.read(loc, r.id)
     }
   }
-  self.out.load_vmctx_to(ctx.id)
+  if delay_ctx {
+    self.out.load_vmctx_to(ctx.id)
+  }
   true
 }
 
