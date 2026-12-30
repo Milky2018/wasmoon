@@ -361,3 +361,20 @@ test "Nova removes dead join transfers without aliasing higher frame slots" {
     }
   }
 }
+
+///|
+test "Nova local slots exclude the result pointer and account for vector widths" {
+  for result_area in [false, true] {
+    let out = Asm::new(true)
+    let scalar = CacheState::new(out, [I32, GcRef64], [F64], result_area)
+    assert_true(scalar.single_slot_locals)
+    for i in 0..<3 {
+      assert_eq(scalar.local_slot(i), i + 1)
+    }
+    let mixed = CacheState::new(out, [V128, I32], [V128, F64], result_area)
+    assert_false(mixed.single_slot_locals)
+    for i, slot in [1, 3, 4, 6] {
+      assert_eq(mixed.local_slot(i), slot)
+    }
+  }
+}

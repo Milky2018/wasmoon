@@ -448,6 +448,7 @@ priv struct CacheState {
   base : Int32
   locals : Array[Location]
   has_root_local : Bool
+  single_slot_locals : Bool
   stack : Array[Location]
   // Prefix sum of operand widths, in words. The last item is the next home.
   homes : Array[Int32]
@@ -602,6 +603,7 @@ fn CacheState::new(
       next += 1
     }
   }
+  let single_slot_locals = next == slots.length()
   if result_area {
     slot_kind[next] = IntSlot
     next += 1
@@ -620,6 +622,7 @@ fn CacheState::new(
     },
     base: next,
     locals: slots,
+    single_slot_locals,
     has_root_local,
     stack,
     homes,
@@ -631,6 +634,17 @@ fn CacheState::new(
     fpr,
     fpr_wide_mask: 0xfff,
     reconcile_scratch,
+  }
+}
+
+///|
+/// With no v128 parameters or locals, the decoded index gives the frame slot.
+#inline
+fn CacheState::local_slot(self : CacheState, index : Int32) -> Int32 {
+  if self.single_slot_locals {
+    index + 1
+  } else {
+    self.locals[index + 1].slot()
   }
 }
 
@@ -1190,7 +1204,7 @@ fn CacheState::try_add_local_counter_imm(
   guard n >= 2 && self.stack[n - 1] is Const(k) && k >= -4095L && k <= 4095L else {
     return false
   }
-  let slot = self.locals[local_index + 1].slot()
+  let slot = self.local_slot(local_index)
   guard self.slot_kind[slot] == IntSlot else { return false }
   let pid = self.slot_reg[slot]
   guard pid >= 0 &&
@@ -1257,10 +1271,9 @@ fn CacheState::reload_local_bank(
 
 ///|
 fn CacheState::local_get(self : CacheState, index : Int32) -> Unit {
-  let target = self.locals[index + 1]
-  let slot = target.slot()
+  let slot = self.local_slot(index)
   if slot > MAX_CACHEABLE_SLOT {
-    self.push(target)
+    self.push(self.locals[index + 1])
     return
   }
   let kind = self.slot_kind[slot]
@@ -1278,7 +1291,7 @@ fn CacheState::local_get(self : CacheState, index : Int32) -> Unit {
   } else if kind == F32Slot || kind == F64Slot {
     self.reload_local_bank(self.fpr, slot, kind == F64Slot)
   } else {
-    self.push(target)
+    self.push(self.locals[index + 1])
   }
 }
 
@@ -1419,8 +1432,7 @@ fn CacheState::write_local(
   index : Int32,
   keep : Bool,
 ) -> Unit {
-  let target = self.locals[index + 1]
-  let slot = target.slot()
+  let slot = self.local_slot(index)
   if self.out.checked_local is Some((_, checked_slot, _)) &&
     checked_slot == slot {
     self.out.checked_local = None
@@ -1449,7 +1461,7 @@ fn CacheState::write_local(
     self.out.store(0, slot * 8)
   }
   if keep {
-    self.push(target)
+    self.push(self.locals[index + 1])
   }
 }
 

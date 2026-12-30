@@ -166,7 +166,7 @@ fn Compiler::preseed_loop_locals(
       LocalGet(i) | LocalSet(i) | LocalTee(i) => {
         let is_write = !(op is LocalGet(_))
         let allow_new = !top_call_seen
-        let slot = cache.locals[i + 1].slot()
+        let slot = cache.local_slot(i)
         if slot <= MAX_CACHEABLE_SLOT {
           match cache.slot_kind[slot] {
             IntSlot => g_seed.record(slot, is_write~, allow_new~)
@@ -232,13 +232,13 @@ fn Compiler::dead_after_join(self : Compiler, parent : Control) -> UInt64 {
   for i in parent.cursor..<end {
     match ops[i] {
       LocalGet(n) => {
-        let slot = self.cache.locals[n + 1].slot()
+        let slot = self.cache.local_slot(n)
         if slot < 64 {
           live = live | (1UL << slot)
         }
       }
       LocalSet(n) | LocalTee(n) => {
-        let slot = self.cache.locals[n + 1].slot()
+        let slot = self.cache.local_slot(n)
         if slot < 64 {
           dead = dead | ((1UL << slot) & live.lnot())
         }
@@ -560,115 +560,6 @@ fn Context::arity(
 }
 
 ///|
-#valtype
-priv enum PinEffect {
-  PinNone
-  PinVmctx
-  PinMem0
-}
-
-///|
-#inline
-fn classify_pin_leaf(
-  op : @types.Instruction,
-  can_guard_mem0 : Bool,
-) -> PinEffect {
-  match op {
-    I32Load(m, _, _)
-    | I64Load(m, _, _)
-    | F32Load(m, _, _)
-    | F64Load(m, _, _)
-    | I32Load8S(m, _, _)
-    | I32Load8U(m, _, _)
-    | I32Load16S(m, _, _)
-    | I32Load16U(m, _, _)
-    | I64Load8S(m, _, _)
-    | I64Load8U(m, _, _)
-    | I64Load16S(m, _, _)
-    | I64Load16U(m, _, _)
-    | I64Load32S(m, _, _)
-    | I64Load32U(m, _, _)
-    | I32Store(m, _, _)
-    | I64Store(m, _, _)
-    | F32Store(m, _, _)
-    | F64Store(m, _, _)
-    | I32Store8(m, _, _)
-    | I32Store16(m, _, _)
-    | I64Store8(m, _, _)
-    | I64Store16(m, _, _)
-    | I64Store32(m, _, _)
-    | V128Load(m, _, _)
-    | V128Load8x8S(m, _, _)
-    | V128Load8x8U(m, _, _)
-    | V128Load16x4S(m, _, _)
-    | V128Load16x4U(m, _, _)
-    | V128Load32x2S(m, _, _)
-    | V128Load32x2U(m, _, _)
-    | V128Load8Splat(m, _, _)
-    | V128Load16Splat(m, _, _)
-    | V128Load32Splat(m, _, _)
-    | V128Load64Splat(m, _, _)
-    | V128Load32Zero(m, _, _)
-    | V128Load64Zero(m, _, _)
-    | V128Store(m, _, _)
-    | V128Load8Lane(m, _, _, _)
-    | V128Load16Lane(m, _, _, _)
-    | V128Load32Lane(m, _, _, _)
-    | V128Load64Lane(m, _, _, _)
-    | V128Store8Lane(m, _, _, _)
-    | V128Store16Lane(m, _, _, _)
-    | V128Store32Lane(m, _, _, _)
-    | V128Store64Lane(m, _, _, _) =>
-      if m == 0 && can_guard_mem0 {
-        PinMem0
-      } else {
-        PinVmctx
-      }
-    Atomic(_, _, _, _)
-    | ReturnCall(_)
-    | CallIndirect(_, _)
-    | ReturnCallIndirect(_, _)
-    | CallRef(_)
-    | ReturnCallRef(_)
-    | GlobalGet(_)
-    | GlobalSet(_)
-    | MemoryGrow(_)
-    | MemorySize(_)
-    | MemoryCopy(_, _)
-    | MemoryFill(_)
-    | MemoryInit(_, _)
-    | DataDrop(_)
-    | TableGet(_)
-    | TableSet(_)
-    | TableSize(_)
-    | TableGrow(_)
-    | TableCopy(_, _)
-    | TableFill(_)
-    | TableInit(_)
-    | ElemDrop(_)
-    | RefFunc(_)
-    | RefTest(_)
-    | RefTestNull(_)
-    | RefCast(_)
-    | RefCastNull(_)
-    | BrOnCast(_, _, _)
-    | BrOnCastFail(_, _, _)
-    | StructNew(_)
-    | StructNewDefault(_)
-    | ArrayNew(_)
-    | ArrayNewDefault(_)
-    | ArrayNewFixed(_, _)
-    | ArrayNewData(_, _)
-    | ArrayNewElem(_)
-    | ArrayInitData(_, _)
-    | ArrayInitElem(_)
-    | Throw(_)
-    | ThrowRef => PinVmctx
-    _ => PinNone
-  }
-}
-
-///|
 fn Context::scan_pins(
   self : Context,
   body : ArrayView[@types.Instruction],
@@ -726,17 +617,20 @@ fn Context::scan_pins(
       }
     }
     if cursor >= ops.length() {
+      if flat is Some(_) {
+        break
+      }
       guard stack.pop() is Some(next) else { break }
       ops = next.ops
       cursor = next.cursor
       loop_end = next.nested_end
       continue
     }
-    let op = ops[cursor]
     let weight = if cursor < loop_end { 4 } else { 1 }
     cursor += 1
     visited += 1
-    match op {
+    // Classify pins in the same dispatch as local reads and control flow.
+    match ops[cursor - 1] {
       LocalGet(i) => if i < 32 { unread = unread & (1 << i).lnot() }
       Call(_) => {
         vmctx_score += weight
@@ -761,7 +655,7 @@ fn Context::scan_pins(
         }
       }
       Block(_, inner) | TryTable(_, _, inner) => {
-        if op is TryTable(_, _, _) {
+        if ops[cursor - 1] is TryTable(_, _, _) {
           vmctx_score += weight
         }
         if flat is None {
@@ -789,12 +683,97 @@ fn Context::scan_pins(
           cursor = 0
           loop_end = if weight == 4 { ops.length() } else { 0 }
         }
-      _ =>
-        match classify_pin_leaf(op, can_guard_mem0) {
-          PinVmctx => vmctx_score += weight
-          PinMem0 => mem0_score += weight
-          PinNone => ()
+      I32Load(m, _, _)
+      | I64Load(m, _, _)
+      | F32Load(m, _, _)
+      | F64Load(m, _, _)
+      | I32Load8S(m, _, _)
+      | I32Load8U(m, _, _)
+      | I32Load16S(m, _, _)
+      | I32Load16U(m, _, _)
+      | I64Load8S(m, _, _)
+      | I64Load8U(m, _, _)
+      | I64Load16S(m, _, _)
+      | I64Load16U(m, _, _)
+      | I64Load32S(m, _, _)
+      | I64Load32U(m, _, _)
+      | I32Store(m, _, _)
+      | I64Store(m, _, _)
+      | F32Store(m, _, _)
+      | F64Store(m, _, _)
+      | I32Store8(m, _, _)
+      | I32Store16(m, _, _)
+      | I64Store8(m, _, _)
+      | I64Store16(m, _, _)
+      | I64Store32(m, _, _)
+      | V128Load(m, _, _)
+      | V128Load8x8S(m, _, _)
+      | V128Load8x8U(m, _, _)
+      | V128Load16x4S(m, _, _)
+      | V128Load16x4U(m, _, _)
+      | V128Load32x2S(m, _, _)
+      | V128Load32x2U(m, _, _)
+      | V128Load8Splat(m, _, _)
+      | V128Load16Splat(m, _, _)
+      | V128Load32Splat(m, _, _)
+      | V128Load64Splat(m, _, _)
+      | V128Load32Zero(m, _, _)
+      | V128Load64Zero(m, _, _)
+      | V128Store(m, _, _)
+      | V128Load8Lane(m, _, _, _)
+      | V128Load16Lane(m, _, _, _)
+      | V128Load32Lane(m, _, _, _)
+      | V128Load64Lane(m, _, _, _)
+      | V128Store8Lane(m, _, _, _)
+      | V128Store16Lane(m, _, _, _)
+      | V128Store32Lane(m, _, _, _)
+      | V128Store64Lane(m, _, _, _) =>
+        if m == 0 && can_guard_mem0 {
+          mem0_score += weight
+        } else {
+          vmctx_score += weight
         }
+      Atomic(_, _, _, _)
+      | ReturnCall(_)
+      | CallIndirect(_, _)
+      | ReturnCallIndirect(_, _)
+      | CallRef(_)
+      | ReturnCallRef(_)
+      | GlobalGet(_)
+      | GlobalSet(_)
+      | MemoryGrow(_)
+      | MemorySize(_)
+      | MemoryCopy(_, _)
+      | MemoryFill(_)
+      | MemoryInit(_, _)
+      | DataDrop(_)
+      | TableGet(_)
+      | TableSet(_)
+      | TableSize(_)
+      | TableGrow(_)
+      | TableCopy(_, _)
+      | TableFill(_)
+      | TableInit(_)
+      | ElemDrop(_)
+      | RefFunc(_)
+      | RefTest(_)
+      | RefTestNull(_)
+      | RefCast(_)
+      | RefCastNull(_)
+      | BrOnCast(_, _, _)
+      | BrOnCastFail(_, _, _)
+      | StructNew(_)
+      | StructNewDefault(_)
+      | ArrayNew(_)
+      | ArrayNewDefault(_)
+      | ArrayNewFixed(_, _)
+      | ArrayNewData(_, _)
+      | ArrayNewElem(_)
+      | ArrayInitData(_, _)
+      | ArrayInitElem(_)
+      | Throw(_)
+      | ThrowRef => vmctx_score += weight
+      _ => ()
     }
   }
   let pin_mem0 = can_guard_mem0 && mem0_score >= 2

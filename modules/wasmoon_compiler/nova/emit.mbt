@@ -16,7 +16,7 @@ fn Compiler::next_target_slot(self : Compiler) -> SlotHint {
   let frame = self.frames[self.frames.length() - 1]
   if frame.cursor < frame.body.length() &&
     frame.body[frame.cursor] is (LocalSet(i) | LocalTee(i)) {
-    SlotHint(self.cache.locals[i + 1].slot())
+    SlotHint(self.cache.local_slot(i))
   } else {
     no_slot_hint
   }
