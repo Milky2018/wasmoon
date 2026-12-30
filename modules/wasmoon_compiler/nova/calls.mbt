@@ -7,6 +7,7 @@ priv struct CompileScratch {
   mut slot_kind_buf : FixedArray[SlotKind]
   mut slot_reg_buf : FixedArray[Int32]
   gpr_pool : RegPool
+  saved_gpr_pool : RegPool
   fpr_pool : RegPool
   reconcile_scratch : FixedArray[Int32]
   loop_g_seed : LoopSeedSet
@@ -19,14 +20,15 @@ priv struct CompileScratch {
 }
 
 ///|
-fn CompileScratch::new() -> CompileScratch {
+fn CompileScratch::new(arm : Bool) -> CompileScratch {
   {
     code_buf: [],
     source_buf: [],
     slot_kind_buf: FixedArray::make(256, IntSlot),
     slot_reg_buf: FixedArray::make(256, -1),
-    gpr_pool: RegPool::new(),
-    fpr_pool: RegPool::new(),
+    gpr_pool: RegPool::gprs(arm, false),
+    saved_gpr_pool: RegPool::gprs(arm, true),
+    fpr_pool: RegPool::fprs(arm),
     reconcile_scratch: FixedArray::make(12, -1),
     loop_g_seed: LoopSeedSet::new(),
     loop_f_seed: LoopSeedSet::new(),
@@ -157,7 +159,7 @@ pub fn Context::new(
     symbols,
     signature,
     canonical,
-    scratch: CompileScratch::new(),
+    scratch: CompileScratch::new(arm),
   }
 }
 

@@ -23,25 +23,11 @@ fn Compiler::next_target_slot(self : Compiler) -> SlotHint {
 }
 
 ///|
-/// Keep frequent stack operations in the instruction loop, outside the
-/// large dispatch frame used for calls, vector operations and control flow.
-#inline
-fn Compiler::emit(self : Compiler, op : @types.Instruction) -> Unit raise Error {
-  match op {
-    LocalGet(i) => self.cache.local_get(i)
-    LocalSet(i) => self.cache.write_local(i, false)
-    LocalTee(i) => self.cache.write_local(i, true)
-    I32Const(n) => self.cache.push(Const(n.to_int64()))
-    I64Const(n) => self.cache.push(Const(n))
-    _ => self.emit_other(op)
-  }
-}
-
-///|
 fn Compiler::emit_other(
   self : Compiler,
   op : @types.Instruction,
 ) -> Unit raise Error {
+  self.check_osr(op)
   let cache = self.cache
   let out = cache.out
   match op {

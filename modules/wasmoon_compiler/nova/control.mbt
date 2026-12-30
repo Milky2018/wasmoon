@@ -824,48 +824,52 @@ pub fn Context::compile_body(
       c.end_block(frame)
       continue
     }
-    let op = frame.body[frame.cursor]
-    frame.cursor += 1
-    c.ordinal += 1
-    c.check_osr(op)
-    if !c.live {
-      // Flat children are already visited in order, including OSR exclusions.
-      if flat is Some(_) {
+    // Stay on this arm until a structured instruction opens a child frame.
+    // Some instructions also advance the cursor over a fused operation.
+    let depth = c.frames.length()
+    let ops = frame.body
+    while frame.cursor < ops.length() && c.frames.length() == depth {
+      let op = ops[frame.cursor]
+      frame.cursor += 1
+      c.ordinal += 1
+      if !c.live {
+        c.skip_dead(op)
         continue
       }
+      out.ordinal = c.ordinal
+      out.byte_offset = if flat is Some(b) {
+        b.byte_offset(c.ordinal - 1)
+      } else if c.ordinal <= sources.length() {
+        let offset = sources[c.ordinal - 1].byte_offset
+        guard offset >= 0 else {
+          raise CompileError("invalid instruction source offset")
+        }
+        offset
+      } else {
+        -1
+      }
+      let start = out.pc()
       match op {
-        Block(_, body) | Loop(_, body) | TryTable(_, _, body) =>
-          c.ordinal += c.count_dead(body)
-        If(_, yes, no) => c.ordinal += c.count_dead(yes) + c.count_dead(no)
-        _ => ()
+        LocalGet(i) => cache.local_get(i)
+        LocalSet(i) => cache.write_local(i, false)
+        LocalTee(i) => cache.write_local(i, true)
+        I32Const(n) => cache.push(Const(n.to_int64()))
+        I64Const(n) => cache.push(Const(n))
+        _ =>
+          c.emit_other(op) catch {
+            ExperimentalInstruction(_, _) as e => raise e
+            e => raise CompileError("instruction \{c.ordinal}: \{e}")
+          }
       }
-      continue
-    }
-    out.ordinal = c.ordinal
-    out.byte_offset = if flat is Some(b) {
-      b.byte_offset(c.ordinal - 1)
-    } else if c.ordinal <= sources.length() {
-      let offset = sources[c.ordinal - 1].byte_offset
-      guard offset >= 0 else {
-        raise CompileError("invalid instruction source offset")
+      let length = out.pc() - start
+      if length > 0 {
+        out.sources.push({
+          offset: start,
+          length,
+          byte_offset: out.byte_offset,
+          line: out.ordinal,
+        })
       }
-      offset
-    } else {
-      -1
-    }
-    let start = out.pc()
-    c.emit(op) catch {
-      ExperimentalInstruction(_, _) as e => raise e
-      e => raise CompileError("instruction \{c.ordinal}: \{e}")
-    }
-    let length = out.pc() - start
-    if length > 0 {
-      out.sources.push({
-        offset: start,
-        length,
-        byte_offset: out.byte_offset,
-        line: out.ordinal,
-      })
     }
   }
   if c.live {
@@ -874,6 +878,21 @@ pub fn Context::compile_body(
   }
   c.emit_osr()
   (out.finish(cache.peak), c.conditional_paths)
+}
+
+///|
+fn Compiler::skip_dead(self : Compiler, op : @types.Instruction) -> Unit {
+  self.check_osr(op)
+  // Flat children are already visited in order, including OSR exclusions.
+  if self.flat is Some(_) {
+    return
+  }
+  match op {
+    Block(_, body) | Loop(_, body) | TryTable(_, _, body) =>
+      self.ordinal += self.count_dead(body)
+    If(_, yes, no) => self.ordinal += self.count_dead(yes) + self.count_dead(no)
+    _ => ()
+  }
 }
 
 ///|
