@@ -1480,3 +1480,35 @@ test "Nova join liveness preserves values read only on the taken edge" {
     )
   }
 }
+
+///|
+test "Nova resolves a deferred outer join from a nested branch" {
+  // The first edge has no dirty locals. The second arrives from inside
+  // the if, and the continuation can read its new value via $read.
+  for depth in [0, 40] {
+    let wat =
+      $|(module
+      $|  (func (export "run") (param i32) (result i32) (local i32)
+      $|    block $read
+      $|      \{"block ".repeat(depth)}
+      $|      block $merge
+      $|        local.get 0 i32.const 1 i32.and br_if $merge
+      $|        local.get 0 i32.const 2 i32.and if
+      $|          local.get 0 i32.const 17 i32.add local.set 1
+      $|          br $merge
+      $|        end
+      $|        i32.const 23 local.set 1
+      $|      end
+      $|      \{"end ".repeat(depth)}
+      $|      local.get 0 i32.const 4 i32.and br_if $read
+      $|      i32.const 99 local.set 1
+      $|    end
+      $|    local.get 1))
+    for i in [0, 2, 4, 5, 6] {
+      inspect(
+        @testsuite.compare_jit_interp(wat, "run", [I32(i)], mode=Nova),
+        content="matched",
+      )
+    }
+  }
+}

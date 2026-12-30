@@ -2005,9 +2005,6 @@ fn CacheState::reconcile_locals_to(
   forward~ : Bool = false,
   dead_slots~ : UInt64 = 0UL,
 ) -> LocalCacheSnapshot? {
-  if self.matches_locals_snapshot(target) {
-    return None
-  }
   let g = self.reconcile_pool_to(GprBank, target, forward, dead_slots)
   let f = self.reconcile_pool_to(FprBank, target, forward, dead_slots)
   if (g | f) == 0 {
