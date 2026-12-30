@@ -1,4 +1,5 @@
 ///|
+#valtype
 priv enum Binary {
   Add
   Sub
@@ -300,6 +301,46 @@ fn CacheState::count_bits(
     out.bind_preserving_cache(done)
   }
   self.result()
+}
+
+///|
+/// A constant emits no code. Forward it to an adjacent integer operation
+/// within the current arm and attribute the result to that operation.
+fn Compiler::integer_constant(
+  self : Compiler,
+  frame : Control,
+  n : Int64,
+  wide : Bool,
+) -> Unit {
+  let cache = self.cache
+  guard self.flat is Some(flat) && frame.cursor < frame.body.length() else {
+    return cache.push(Const(n))
+  }
+  let op : Binary = match frame.body[frame.cursor] {
+    // Leave the existing flag-producing loop counter fold intact.
+    I32Add | I32Sub if frame.cursor + 2 < frame.body.length() &&
+      frame.body[frame.cursor + 1] is LocalTee(_) &&
+      frame.body[frame.cursor + 2] is BrIf(_) => return cache.push(Const(n))
+    I32Add | I64Add => Add
+    I32Sub | I64Sub => Sub
+    I32Mul | I64Mul => Mul
+    I32And | I64And => And
+    I32Or | I64Or => Or
+    I32Xor | I64Xor => Xor
+    I32Shl | I64Shl => Shl
+    I32ShrS | I64ShrS => Sar
+    I32ShrU | I64ShrU => Shr
+    I32Rotl | I64Rotl => Rol
+    I32Rotr | I64Rotr => Ror
+    _ => return cache.push(Const(n))
+  }
+  // Preserve the frame size that the omitted constant push would require.
+  cache.peak = cache.peak.max(cache.next() + 1)
+  frame.cursor += 1
+  self.ordinal += 1
+  cache.out.ordinal = self.ordinal
+  cache.out.byte_offset = flat.byte_offset(self.ordinal - 1)
+  cache.binary_rhs(op, wide, Const(n), self.next_target_slot())
 }
 
 ///|

@@ -904,12 +904,21 @@ fn CacheState::pop(self : CacheState) -> Location {
   let v = self.stack[last]
   self.stack.truncate(last)
   self.homes.truncate(last + 1)
+  self.release_operand(v) |> ignore
+  v
+}
+
+///|
+/// Release the stack reference and return the integer register for reuse.
+#inline
+fn CacheState::release_operand(self : CacheState, v : Location) -> Int32 {
   match v {
     Reg(r) => {
       let pid = self.gpr.to_pid[r]
       if pid >= 0 {
         self.gpr.dec(pid)
       }
+      return pid
     }
     FloatReg(r, _) => {
       let pid = self.fpr.to_pid[r]
@@ -919,7 +928,7 @@ fn CacheState::pop(self : CacheState) -> Location {
     }
     _ => ()
   }
-  v
+  -1
 }
 
 ///|
@@ -1443,10 +1452,21 @@ fn CacheState::binary(
   self : CacheState,
   operation : Binary,
   wide : Bool,
-  target_slot~ : SlotHint = no_slot_hint,
+  target_slot~ : SlotHint,
+) -> Unit {
+  self.binary_rhs(operation, wide, self.pop(), target_slot)
+}
+
+///|
+fn CacheState::binary_rhs(
+  self : CacheState,
+  operation : Binary,
+  wide : Bool,
+  right : Location,
+  target_slot : SlotHint,
 ) -> Unit {
   let mut op = operation
-  let mut rhs = self.pop()
+  let mut rhs = right
   // Work at the Wasm width, including the unsigned high bit. Zero and
   // signed divisors must keep their trap and rounding semantics.
   if rhs is Const(k) && op is (Mul | Div(false, _)) {
@@ -1468,8 +1488,11 @@ fn CacheState::binary(
     self.result(target_slot~)
     return
   }
-  let lhs = self.pop()
-  let lhs_pid = if lhs is Reg(r) { self.gpr.to_pid[r] } else { -1 }
+  // An integer result occupies the left operand's one-word home. Release
+  // its register now and keep it pinned during allocation until read.
+  let top = self.stack.length() - 1
+  let lhs = self.stack[top]
+  let lhs_pid = self.release_operand(lhs)
   let rhs_pid = if rhs is Reg(r) { self.gpr.to_pid[r] } else { -1 }
   let tgt_pid = if target_slot.is_some() &&
     target_slot.slot() < self.base &&
@@ -1494,7 +1517,7 @@ fn CacheState::binary(
     }
     self.gpr.inc(dst_pid)
     let dst = self.gpr.regs[dst_pid]
-    self.push(Reg(dst))
+    self.stack[top] = Reg(dst)
     if self.out.arm {
       let left = self.read_reg(lhs, dst)
       if !self.out.binary_immediate(op, wide, dst, left, k) {
@@ -1574,7 +1597,7 @@ fn CacheState::binary(
     }
     self.gpr.inc(dst_pid)
     let dst = self.gpr.regs[dst_pid]
-    self.push(Reg(dst))
+    self.stack[top] = Reg(dst)
     self.out.binary(op, wide, dst~, left~, src~)
   } else {
     let can_overwrite_lhs = lhs_pid >= 0 &&
@@ -1600,7 +1623,7 @@ fn CacheState::binary(
       let dst = self.gpr.regs[rhs_pid]
       let src = self.read_reg(lhs, 1)
       self.gpr.inc(rhs_pid)
-      self.push(Reg(dst))
+      self.stack[top] = Reg(dst)
       self.out.binary(op, wide, dst~, src~)
       return
     }
@@ -1625,7 +1648,7 @@ fn CacheState::binary(
     }
     self.read(lhs, dst)
     self.gpr.inc(dst_pid)
-    self.push(Reg(dst))
+    self.stack[top] = Reg(dst)
     self.out.binary(op, wide, dst~, src~)
   }
 }

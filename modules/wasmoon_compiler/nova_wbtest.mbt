@@ -35,6 +35,41 @@ test "Nova flat decoding preserves control boundaries, source sites and OSR exit
 }
 
 ///|
+test "Nova forwards integer constants without crossing arms or shifting source sites" {
+  let bytes = @encoder.encode_bytes(
+    @core_wat.parse(
+      (
+        #|(module
+        #|  (func (param i32 i64 v128) (result i64)
+        #|    local.get 2
+        #|    local.get 1
+        #|    local.get 0 if (result i64)
+        #|      local.get 1 i64.const -17 i64.mul i64.const 9 i64.rotl
+        #|    else
+        #|      i64.const 4
+        #|    end
+        #|    i64.sub i64.const 63 i64.shr_s local.set 1
+        #|    drop local.get 1))
+      ),
+    ),
+  )
+  let (module_, sources) = @parser.parse_module_with_sources(bytes)
+  let tree = @validator.ValidatedModule::new(module_)
+  let flat = @validator.ValidatedModule::from_skeleton(
+    @parser.parse_module_skeleton(bytes),
+  )
+  for target in [NativeTarget::AArch64, X64] {
+    let a = NovaCompiler::prepare(tree, target, instruction_sources=sources)
+    let b = NovaCompiler::prepare(flat, target)
+    assert_eq(b.compile_function(0), a.compile_function(0))
+    assert_eq(
+      b.compile_single_body(0, budget=Some(32_000_000)).conditional_paths,
+      1,
+    )
+  }
+}
+
+///|
 test "Nova checks deferred bodies before emitting baseline code" {
   let bytes = @encoder.encode_bytes(
     @core_wat.parse("(module (func (result i32) i64.const 0))"),

@@ -27,3 +27,32 @@ test "Nova joins preserve dirty locals across register cycles and reload after s
     }
   }
 }
+
+///|
+test "Nova reuses the left home without spilling its aliased register" {
+  for arm in [true, false] {
+    let cache = CacheState::new(Asm::new(arm), [], [], false)
+    cache.push_home(V128)
+    let regs = cache.gpr.regs
+    for pid, reg in regs {
+      cache.gpr.inc(pid)
+      cache.push(Reg(reg))
+    }
+    // With no spare register, the allocator must spill past the pinned left input.
+    cache.gpr.inc(0)
+    cache.push(Reg(regs[0]))
+    let end = cache.next()
+    cache.push(Const(9))
+    cache.binary(Add, false, target_slot=no_slot_hint)
+    assert_eq(cache.next(), end)
+    assert_eq(cache.peak, end + 1)
+    assert_true(cache.stack[1] is Reg(r) && r == regs[0])
+    assert_true(cache.stack[2] is Slot(s) && s == cache.homes[2])
+    assert_true(cache.pop() is Reg(r) && r == regs[1])
+    assert_eq(cache.gpr.use_count[0], 1)
+    assert_eq(cache.gpr.use_count[1], 0)
+    cache.truncate(1)
+    assert_eq(cache.next(), cache.base + 2)
+    assert_eq(cache.gpr.used_mask, 0)
+  }
+}

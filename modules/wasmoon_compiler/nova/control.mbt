@@ -853,8 +853,8 @@ pub fn Context::compile_body(
         LocalGet(i) => cache.local_get(i)
         LocalSet(i) => cache.write_local(i, false)
         LocalTee(i) => cache.write_local(i, true)
-        I32Const(n) => cache.push(Const(n.to_int64()))
-        I64Const(n) => cache.push(Const(n))
+        I32Const(n) => c.integer_constant(frame, n.to_int64(), false)
+        I64Const(n) => c.integer_constant(frame, n, true)
         _ =>
           c.emit_other(op) catch {
             ExperimentalInstruction(_, _) as e => raise e
