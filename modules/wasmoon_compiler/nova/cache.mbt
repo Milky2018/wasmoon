@@ -360,6 +360,8 @@ fn RegPool::bind_local(
 }
 
 ///|
+/// Callers of detach_local and evict_local select a bound register via
+/// local_mask or slot_reg, or after ruling out free registers.
 #inline
 fn RegPool::detach_local(
   self : RegPool,
@@ -367,13 +369,11 @@ fn RegPool::detach_local(
   pid : Int32,
 ) -> Unit {
   let slot = self.local_slot[pid]
-  if slot >= 0 {
-    let mask = (1 << pid).lnot()
-    slot_reg[slot] = -1
-    self.local_slot[pid] = -1
-    self.local_mask = self.local_mask & mask
-    self.dirty = self.dirty & mask
-  }
+  let mask = (1 << pid).lnot()
+  slot_reg[slot] = -1
+  self.local_slot[pid] = -1
+  self.local_mask = self.local_mask & mask
+  self.dirty = self.dirty & mask
 }
 
 ///|
@@ -399,12 +399,10 @@ fn RegPool::evict_local(
   pid : Int32,
 ) -> Unit {
   let slot = self.local_slot[pid]
-  if slot >= 0 {
-    if (self.dirty & (1 << pid)) != 0 {
-      out.bank_slot(self.bank, self.regs[pid], slot * 8, true)
-    }
-    self.detach_local(slot_reg, pid)
+  if (self.dirty & (1 << pid)) != 0 {
+    out.bank_slot(self.bank, self.regs[pid], slot * 8, true)
   }
+  self.detach_local(slot_reg, pid)
 }
 
 ///|
@@ -1238,7 +1236,17 @@ fn CacheState::local_get_bank(
   let new_pid = self.alloc_pool(pool, target_slot=SlotHint(slot))
   let phys = pool.regs[new_pid]
   self.out.bank_slot(bank, phys, slot * 8, false)
-  self.bind_local_bank(bank, slot, new_pid, wide, dirty=false)
+  // When a cached local is already an operand, leave the last scratch GPR
+  // reusable after the read. Keep loop bindings for the backedge.
+  let bit = 1 << new_pid
+  if self.saved_gpr_mask == 0 ||
+    bank != GprBank ||
+    pool.loop_mask == 0 ||
+    (pool.stack_mask & pool.local_mask) == 0 ||
+    (pool.loop_mask & bit) != 0 ||
+    (pool.local_mask | pool.stack_mask | bit) != pool.all_mask {
+    self.bind_local_bank(bank, slot, new_pid, wide, dirty=false)
+  }
   pool.claim(new_pid)
   self.push_bank_reg(bank, phys, wide)
 }
@@ -2045,7 +2053,6 @@ fn CacheState::preseed_loop_pool(
     return
   }
   let pool = self.pool(bank)
-  let max_regs = (pool.regs.length() - 2).max(2)
   let mut cur_regs = pool.local_mask.popcnt()
   let mut needed_new = 0
   for idx in 0..<seed.len {
@@ -2053,6 +2060,17 @@ fn CacheState::preseed_loop_pool(
       needed_new += 1
     }
   }
+  // Leave room for two inputs and a result when filling a saved GPR
+  // pool. Avoid an extra writeback if the loop already has its locals
+  // and at least one scratch register.
+  let reserve = if bank == GprBank &&
+    self.saved_gpr_mask != 0 &&
+    (needed_new != 0 || cur_regs == pool.regs.length()) {
+    3
+  } else {
+    2
+  }
+  let max_regs = (pool.regs.length() - reserve).max(2)
   if cur_regs + needed_new > max_regs {
     let mut m = pool.local_mask
     while m != 0 && (cur_regs + needed_new > max_regs || cur_regs > max_regs) {

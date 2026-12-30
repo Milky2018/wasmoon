@@ -200,3 +200,67 @@ test "Nova skips pinned and stacked locals when choosing an eviction victim" {
     assert_true(pool.is_free(0))
   }
 }
+
+///|
+test "Nova consumes the last loop scratch register without evicting a dirty local" {
+  for arm in [true, false] {
+    let saved_regs = if arm { arm_saved_loop } else { x64_saved_14_15 }
+    let cache = CacheState::new(
+      Asm::new(arm, saved_regs~),
+      Array::make(12, I64),
+      [],
+      false,
+      saved_gprs=true,
+    )
+    let pool = cache.gpr
+    let last = pool.regs.length() - 1
+    for pid in 0..<last {
+      pool.bind_local(cache.slot_reg, pid + 1, pid, dirty=true)
+    }
+    cache.apply_loop_affinity(cache.snapshot_locals())
+    let dirty = pool.dirty
+    cache.local_get(0)
+    cache.local_get(last)
+    assert_eq(cache.slot_reg[last + 1], -1)
+    cache.binary(Add, true, target_slot=no_slot_hint)
+    assert_true(cache.pop() is Reg(r) && r == pool.regs[last])
+    assert_true(pool.is_free(last))
+    assert_eq(pool.dirty, dirty)
+    // A loop binding must still return to its own free register.
+    pool.evict_local(cache.out, cache.slot_reg, 0)
+    cache.local_get(last)
+    cache.local_get(0)
+    assert_eq(cache.slot_reg[1], 0)
+  }
+}
+
+///|
+test "Nova leaves room for two inputs and a result in saved GPR loops" {
+  for saved in [false, true] {
+    let saved_regs = if saved { arm_saved_loop } else { arm_saved_none }
+    let cache = CacheState::new(
+      Asm::new(true, saved_regs~),
+      Array::make(12, I64),
+      [],
+      false,
+      saved_gprs=saved,
+    )
+    let pool = cache.gpr
+    let seed = LoopSeedSet::new()
+    // A resident seed should not displace another dirty local just
+    // to increase the scratch budget.
+    for pid in 0..<(pool.regs.length() - 2) {
+      pool.bind_local(cache.slot_reg, pid + 1, pid, dirty=true)
+    }
+    seed.record(1, is_write=true, allow_new=true)
+    cache.preseed_loop_pool(GprBank, seed)
+    assert_eq(pool.regs.length() - pool.local_mask.popcnt(), 2)
+    pool.clear_all(cache.slot_reg)
+    for slot in 2..<=12 {
+      seed.record(slot, is_write=true, allow_new=true)
+    }
+    cache.preseed_loop_pool(GprBank, seed)
+    let reserve = if saved { 3 } else { 2 }
+    assert_eq(pool.regs.length() - pool.local_mask.popcnt(), reserve)
+  }
+}
