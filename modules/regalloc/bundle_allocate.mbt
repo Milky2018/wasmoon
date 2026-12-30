@@ -1059,16 +1059,16 @@ fn SegmentSplitter::split_segment_around_gap(
     point,
     ranges.block_order,
   )
-  let uses = live_range.uses
-  let at_use = next_use < segment.uses.end && uses[next_use].point == point
+  let at_use = next_use < segment.uses.end &&
+    live_range.use_at(next_use).point == point
   if next_use > segment.uses.start {
-    let prev = uses[next_use - 1].point
+    let prev = live_range.use_at(next_use - 1).point
     if prev.block == point.block {
       gap_start = gap_start.max(prev.inst + 1)
     }
   }
   if next_use < segment.uses.end {
-    let next = uses[next_use].point
+    let next = live_range.use_at(next_use).point
     if next.block == point.block {
       gap_end = gap_end.min(next.inst - 1)
     }

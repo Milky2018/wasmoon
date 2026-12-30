@@ -30,6 +30,7 @@ priv struct RegisterAllocationIndex {
   owner_run_count : Array[Int32]
   block_order : Array[Int32]
   roots : Array[Int32]
+  recent : FixedArray[Int32]
   root_by_slot : Array[Int32]
   // Searches follow child and order links. Keep the update-only parent
   // indices separate so each search node fits in 32 bytes.
@@ -102,6 +103,7 @@ fn RegisterAllocationIndex::for_session(
     owner_run_count,
     block_order: session.occupied_block_order,
     roots: session.occupied_roots,
+    recent: FixedArray::make(register_count, -1),
     root_by_slot,
     parent: session.occupied_parent,
     nodes: session.occupied_nodes,
@@ -240,6 +242,7 @@ fn RegisterAllocationIndex::insert(
   self.parent[segment] = -1
   if self.roots[register] < 0 {
     self.roots[register] = segment
+    self.recent[register] = segment
     self.owner_run_count[owner] = self.owner_run_count[owner] + 1
     return
   }
@@ -251,6 +254,7 @@ fn RegisterAllocationIndex::insert(
     self.search(typed_slot, start).parent
   }
   self.parent[segment] = parent
+  self.recent[register] = segment
   let node = self.nodes[parent]
   let (predecessor, successor) = if end < node.start {
     self.nodes[parent] = { ..node, left: segment, }
@@ -303,6 +307,9 @@ fn RegisterAllocationIndex::remove(
 ) -> Unit {
   let register = self.root_slot(typed_slot)
   let { previous, next, .. } = self.nodes[segment]
+  if self.recent[register] == segment {
+    self.recent[register] = previous
+  }
   let owner = self.segment_owner[segment]
   let previous_same_owner = previous >= 0 &&
     self.segment_owner[previous] == owner
@@ -372,6 +379,38 @@ fn RegisterAllocationIndex::search(
   point_key : Int64,
 ) -> OccupiedSearch {
   let register = self.root_slot(typed_slot)
+  // Equal-priority bundles often visit nearby program points. Check the
+  // last hit and its successor before walking down from the treap root.
+  let recent = self.recent[register]
+  if recent >= 0 {
+    let node = self.nodes[recent]
+    if point_key >= node.start {
+      if point_key <= node.end {
+        return { first: recent, parent: -1, }
+      }
+      let next = node.next
+      if next < 0 {
+        return { first: -1, parent: recent, }
+      }
+      let successor = self.nodes[next]
+      if point_key < successor.start {
+        // For adjacent nodes, the insertion gap is either the predecessor's
+        // empty right link or the successor's empty left link.
+        return {
+          first: next,
+          parent: if node.right < 0 {
+            recent
+          } else {
+            next
+          },
+        }
+      }
+      if point_key <= successor.end {
+        self.recent[register] = next
+        return { first: next, parent: -1, }
+      }
+    }
+  }
   let mut current = self.roots[register]
   let mut candidate = -1
   let mut parent = -1
@@ -381,6 +420,7 @@ fn RegisterAllocationIndex::search(
     if node.end >= point_key {
       // Disjoint ranges make a containing node the first possible overlap.
       if node.start <= point_key {
+        self.recent[register] = current
         return { first: current, parent: -1, }
       }
       candidate = current

@@ -390,13 +390,38 @@ test "liveness coalesces contiguous cross-block fragments" {
     block_visits: Ref(0),
   }
   let range = build_function_live_ranges(function).get_by_vreg(value).unwrap()
-  inspect(range.ranges.length(), content="1")
+  inspect(range.fragment_count, content="1")
   debug_inspect(
-    range.ranges.get(0),
+    range.fragment_at(0),
     content=(
-      #|Some({ start: { block: 0, inst: -1 }, end: { block: 2, inst: 0 } })
+      #|{ start: { block: 0, inst: -1 }, end: { block: 2, inst: 0 } }
     ),
   )
+}
+
+///|
+test "live range growth preserves sorted uses and merges the last fragment" {
+  let ranges = LiveRangeSet([1, 0])
+  let v : VirtualReg = { id: 0, class: Int, }
+  let live = find_or_create_live_range(ranges, v)
+  live.add_use(UsePosition(ProgramPoint(0, 2), LiveUse, AnyLocation))
+  live.add_use(UsePosition(ProgramPoint(1, 5), LiveDef, AnyReg))
+  live.sort_uses(ranges.block_order)
+  assert_true(live.use_at(0).kind is LiveDef)
+  live.add_use(UsePosition(ProgramPoint(1, 7), LiveUseDef, PreservedHome))
+  live.sort_uses(ranges.block_order)
+  assert_eq(live.use_count, 3)
+  assert_eq(live.use_at(0).point, ProgramPoint(1, 5))
+  assert_true(live.use_at(1).constraint is PreservedHome)
+  assert_true(live.use_at(2).constraint is AnyLocation)
+  add_live_range_fragment(ranges, v, ProgramPoint(0, 1), ProgramPoint(0, 2))
+  add_live_range_fragment(ranges, v, ProgramPoint(1, 7), ProgramPoint(1, 9))
+  add_live_range_fragment(ranges, v, ProgramPoint(1, 5), ProgramPoint(1, 7))
+  live.sort_ranges(ranges.block_order)
+  assert_eq(live.fragment_count, 2)
+  assert_eq(live.fragment_at(0).start, ProgramPoint(1, 5))
+  assert_eq(live.fragment_at(0).end, ProgramPoint(1, 9))
+  assert_eq(live.fragment_at(1).start, ProgramPoint(0, 1))
 }
 
 ///|
@@ -420,7 +445,7 @@ test "liveness orders repeated definitions across out-of-order blocks" {
   }
   let range = build_function_live_ranges(function).get_by_vreg(v).unwrap()
   debug_inspect(
-    range.ranges,
+    Array::makei(range.fragment_count, i => range.fragment_at(i)),
     content=(
       #|[
       #|  { start: { block: 0, inst: -1 }, end: { block: 2, inst: 0 } },
@@ -1079,7 +1104,8 @@ test "liveness records timing and preference while ties stay on source operands"
     block_visits: Ref(0),
   }
   let range = build_function_live_ranges(function).get_by_vreg(value).unwrap()
-  let position = range.uses.filter(position => position.kind is LiveUse)[0]
+  let position = range.use_at(1)
+  assert_true(position.kind is LiveUse)
   assert_eq(position.point, ProgramPoint(0, 1))
   assert_true(position.constraint is AnyLocation)
   assert_true(position.preference is Preferred(reg) && reg == preference)
@@ -1181,6 +1207,43 @@ test "parallel phi alias verification rejects different bits and overwritten ali
     }
     assert_true(rejected)
   }
+}
+
+///|
+test "aliased occupancy probes follow removals and reuse interior gaps" {
+  let segments : Array[AllocationSegment] = Array::makei(5, id => {
+    value: { id, class: Int, },
+    range: ProgramRange(ProgramPoint(0, id * 3), ProgramPoint(0, id * 3 + 1)),
+    uses: { start: 0, end: 0, },
+    weight: 1,
+    fixed_hint: NoPreference,
+    preference_hint: NoPreference,
+    location: Unassigned,
+  })
+  let index = RegisterAllocationIndex::for_session(
+    AllocationSession(),
+    2,
+    segments,
+    [0, 1, 2, 3, 4],
+    Array::make(5, 0),
+    [0],
+    aliases=[(1, 0)],
+  )
+  for id in [4, 2, 0] {
+    index.insert(0, id)
+  }
+  for id in [1, 3] {
+    let gap = index.search(1, index.nodes[id].start)
+    assert_eq(gap.first, id + 1)
+    index.insert(1, id, parent=gap.parent)
+    assert_eq(index.seek(0, ProgramPoint(0, id * 3 + 1)), id)
+    index.remove(0, id)
+    assert_eq(index.seek(1, ProgramPoint(0, id * 3)), id + 1)
+  }
+  index.remove(1, 4)
+  assert_eq(index.seek(0, ProgramPoint(0, 12)), -1)
+  index.remove(1, 0)
+  assert_eq(index.seek(0, ProgramPoint(0, 0)), 2)
 }
 
 ///|

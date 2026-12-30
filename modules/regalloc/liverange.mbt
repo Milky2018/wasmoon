@@ -116,62 +116,132 @@ fn UsePosition::UsePosition(
 }
 
 ///|
+// Most values have a single fragment and at most a definition and one read.
+// Keep these in the live range itself. Only grow arrays on overflow.
 priv struct LiveRange {
   id : Int32
   vreg : VirtualReg
-  ranges : Array[ProgramRange]
-  uses : Array[UsePosition]
+  mut fragment_count : Int32
+  mut fragment : ProgramRange
+  mut fragments : Array[ProgramRange]?
+  mut use_count : Int32
+  mut first_use : UsePosition
+  mut second_use : UsePosition
+  mut uses : Array[UsePosition]?
 }
 
 ///|
 fn LiveRange::LiveRange(id : Int32, vreg : VirtualReg) -> LiveRange {
-  { id, vreg, ranges: Array(capacity=1), uses: Array(capacity=2), }
+  let point = ProgramPoint(0, 0)
+  let unused = UsePosition(point, LiveDef, AnyReg)
+  {
+    id,
+    vreg,
+    fragment_count: 0,
+    fragment: ProgramRange(point, point),
+    fragments: None,
+    use_count: 0,
+    first_use: unused,
+    second_use: unused,
+    uses: None,
+  }
+}
+
+///|
+#inline
+fn LiveRange::fragment_at(self : LiveRange, i : Int32) -> ProgramRange {
+  if self.fragments is Some(items) {
+    items[i]
+  } else {
+    guard i == 0 && self.fragment_count == 1 else {
+      abort("invalid fragment index")
+    }
+    self.fragment
+  }
+}
+
+///|
+#inline
+fn LiveRange::use_at(self : LiveRange, i : Int32) -> UsePosition {
+  if self.uses is Some(items) {
+    items[i]
+  } else {
+    guard i >= 0 && i < self.use_count else { abort("invalid use index") }
+    if i == 0 {
+      self.first_use
+    } else {
+      self.second_use
+    }
+  }
 }
 
 ///|
 fn LiveRange::add_range(self : LiveRange, range : ProgramRange) -> Unit {
-  self.ranges.push(range)
+  match self.fragment_count {
+    0 => self.fragment = range
+    1 => self.fragments = Some([self.fragment, range])
+    _ => self.fragments.unwrap().push(range)
+  }
+  self.fragment_count += 1
+}
+
+///|
+#inline
+fn LiveRange::replace_last_fragment(
+  self : LiveRange,
+  range : ProgramRange,
+) -> Unit {
+  if self.fragments is Some(items) {
+    items[self.fragment_count - 1] = range
+  } else {
+    self.fragment = range
+  }
+}
+
+///|
+#inline
+fn LiveRange::reverse_fragments(self : LiveRange) -> Unit {
+  if self.fragments is Some(items) {
+    items.rev_in_place()
+  }
 }
 
 ///|
 fn LiveRange::sort_uses(self : LiveRange, block_order : Array[Int32]) -> Unit {
-  let count = self.uses.length()
-  guard count > 1 else { return }
-  let mut sorted = true
-  for i in 1..<count {
-    if self.uses[i - 1].point.compare_with_order(
-        self.uses[i].point,
+  guard self.uses is Some(uses) else {
+    if self.use_count == 2 &&
+      self.first_use.point.compare_with_order(
+        self.second_use.point,
         block_order,
       ) >
       0 {
+      let first = self.first_use
+      self.first_use = self.second_use
+      self.second_use = first
+    }
+    return
+  }
+  let count = uses.length()
+  let mut sorted = true
+  for i in 1..<count {
+    if uses[i - 1].point.compare_with_order(uses[i].point, block_order) > 0 {
       sorted = false
       break
     }
   }
   if !sorted {
-    self.uses.sort_by((a, b) => a.point.compare_with_order(b.point, block_order))
+    uses.sort_by((a, b) => a.point.compare_with_order(b.point, block_order))
   }
 }
 
 ///|
-// Borrow the live range through the write. Projecting its last reference at
-// the call site makes the native backend retain the array and its buffer.
-fn LiveRange::replace_range(
-  self : LiveRange,
-  index : Int32,
-  range : ProgramRange,
-) -> Unit {
-  self.ranges[index] = range
-}
-
-///|
 fn LiveRange::sort_ranges(self : LiveRange, block_order : Array[Int32]) -> Unit {
-  let count = self.ranges.length()
-  guard count > 1 else { return }
+  guard self.fragments is Some(items) else { return }
+  let count = items.length()
   let mut sorted = true
   for i in 1..<count {
-    let prev = self.ranges[i - 1]
-    let curr = self.ranges[i]
+    let prev = items[i - 1]
+    let curr = items[i]
     let by_start = prev.start.compare_with_order(curr.start, block_order)
     if by_start > 0 ||
       (by_start == 0 && prev.end.compare_with_order(curr.end, block_order) > 0) {
@@ -180,7 +250,7 @@ fn LiveRange::sort_ranges(self : LiveRange, block_order : Array[Int32]) -> Unit 
     }
   }
   if !sorted {
-    self.ranges.sort_by(fn(a, b) {
+    items.sort_by(fn(a, b) {
       let by_start = a.start.compare_with_order(b.start, block_order)
       if by_start != 0 {
         by_start
@@ -193,7 +263,13 @@ fn LiveRange::sort_ranges(self : LiveRange, block_order : Array[Int32]) -> Unit 
 
 ///|
 fn LiveRange::add_use(self : LiveRange, use_pos : UsePosition) -> Unit {
-  self.uses.push(use_pos)
+  match self.use_count {
+    0 => self.first_use = use_pos
+    1 => self.second_use = use_pos
+    2 => self.uses = Some([self.first_use, self.second_use, use_pos])
+    _ => self.uses.unwrap().push(use_pos)
+  }
+  self.use_count += 1
 }
 
 ///|
@@ -347,9 +423,9 @@ fn add_live_range_fragment(
   // Fragments arrive in reverse program order. A UseDef shares its point
   // with the next fragment, and live-through blocks meet at their boundaries.
   let live = find_or_create_live_range(ranges, vreg)
-  let last = live.ranges.length() - 1
+  let last = live.fragment_count - 1
   if last >= 0 {
-    let next = live.ranges[last]
+    let next = live.fragment_at(last)
     if end == next.start ||
       (
         next.start.inst == -1 &&
@@ -357,7 +433,7 @@ fn add_live_range_fragment(
         ranges.block_order[next.start.block] ==
         ranges.block_order[end.block] + 1
       ) {
-      live.replace_range(last, ProgramRange(start, next.end))
+      live.replace_last_fragment(ProgramRange(start, next.end))
       return
     }
   }
