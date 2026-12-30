@@ -414,12 +414,41 @@ fn RegPool::flush_all(
   slot_reg : FixedArray[Int32],
   keep~ : Int32 = 0,
 ) -> Unit {
-  let mut m = self.local_mask & keep.lnot()
-  while m != 0 {
-    let pid = m.ctz()
-    m = m & (m - 1)
-    self.evict_local(out, slot_reg, pid)
+  let mut pending = self.local_mask & keep.lnot()
+  let mut dirty = self.dirty & pending
+  while pending != 0 {
+    let pid = pending.ctz()
+    pending = pending & (pending - 1)
+    let slot = self.local_slot[pid]
+    if (dirty & (1 << pid)) != 0 {
+      // Pair adjacent dirty GPR homes within STP's signed, scaled imm7.
+      let next = if out.arm &&
+        self.bank == GprBank &&
+        slot < 64 &&
+        slot + 1 < slot_reg.length() {
+        slot_reg[slot + 1]
+      } else {
+        -1
+      }
+      if next >= 0 &&
+        (dirty & (1 << next)) != 0 &&
+        self.local_slot[next] == slot + 1 {
+        out.a.emit_word(
+          0xa90003e0U |
+          (slot.reinterpret_as_uint() << 15) |
+          (self.regs[next].reinterpret_as_uint() << 10) |
+          self.regs[pid].reinterpret_as_uint(),
+        )
+        dirty = dirty & (1 << next).lnot()
+      } else {
+        out.bank_slot(self.bank, self.regs[pid], slot * 8, true)
+      }
+    }
+    slot_reg[slot] = -1
+    self.local_slot[pid] = -1
   }
+  self.local_mask = self.local_mask & keep
+  self.dirty = self.dirty & keep
 }
 
 ///|
@@ -438,6 +467,7 @@ fn RegPool::clear_all(self : RegPool, slot_reg : FixedArray[Int32]) -> Unit {
 /// cache arbitrary local slots as well as in-flight expression operands.
 priv struct CacheState {
   out : Asm
+  direct_targets : Map[Int32, @obj.RelocationTarget]
   base : Int32
   locals : Array[Location]
   has_root_local : Bool
@@ -606,6 +636,11 @@ fn CacheState::new(
   }
   {
     out,
+    direct_targets: if scratch is Some(s) {
+      s.direct_targets
+    } else {
+      {}
+    },
     base: next,
     locals: slots,
     has_root_local,
@@ -1632,9 +1667,14 @@ fn CacheState::transfer(self : CacheState, base : Int32, n : Int32) -> Unit {
 
 ///|
 fn CacheState::truncate(self : CacheState, base : Int32) -> Unit {
-  while self.stack.length() > base {
-    ignore(self.pop())
+  if self.stack.length() <= base {
+    return
   }
+  for i in base..<self.stack.length() {
+    self.release_operand(self.stack[i]) |> ignore
+  }
+  self.stack.truncate(base)
+  self.homes.truncate(base + 1)
 }
 
 ///|

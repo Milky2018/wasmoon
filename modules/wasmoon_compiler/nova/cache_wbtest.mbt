@@ -1,4 +1,56 @@
 ///|
+test "Nova forwards x64 arguments before overwriting their sources or VMContext" {
+  let abi = @abi.InternalAbi::new(7, 12, [6, 2, 1, 8, 9], [], [0], [])
+  let plan = abi.call_plan(Signature([Ptr64, I64, I64, I64, I64], []))
+  let out = Asm::new(false)
+  let cache = CacheState::new(out, [], [], false)
+  // Both reads of rsi must precede its overwrite from rdi.
+  cache.push(Reg(7))
+  cache.push(Reg(6))
+  cache.push(Reg(6))
+  cache.push(Const(42))
+  assert_true(cache.pass_integer_arguments(plan, 0))
+  let expected = Asm::new(false)
+  expected.imm(8, 42)
+  expected.mov(1, 6)
+  expected.mov(2, 6)
+  expected.mov(6, 7)
+  expected.load_vmctx_to(7)
+  assert_eq(out.code(), expected.code())
+  // A swap needs the spill path. The fast path must emit nothing first.
+  cache.stack[0] = Reg(8)
+  cache.stack[3] = Reg(6)
+  assert_false(cache.pass_integer_arguments(plan, 0))
+  assert_eq(out.code(), expected.code())
+}
+
+///|
+test "Nova pairs AArch64 spills only within range and respects kept locals" {
+  for (slot, keep) in [(63, 0), (64, 0), (63, 2)] {
+    let out = Asm::new(true)
+    let cache = CacheState::new(out, Array::make(65, I64), [], false)
+    cache.gpr.bind_local(cache.slot_reg, slot, 0, dirty=true)
+    cache.gpr.bind_local(cache.slot_reg, slot + 1, 1, dirty=true)
+    cache.flush_all_locals(keep_gprs=keep)
+    if slot == 63 && keep == 0 {
+      // stp x3, x4, [sp, #504]
+      assert_eq(out.code(), [0xe3, 0x93, 0x1f, 0xa9])
+    } else {
+      let expected = Asm::new(true)
+      expected.store(3, slot * 8)
+      if keep == 0 {
+        expected.store(4, (slot + 1) * 8)
+      }
+      assert_eq(out.code(), expected.code())
+    }
+    assert_eq(cache.gpr.local_mask, keep)
+    assert_eq(cache.gpr.dirty, keep)
+    assert_eq(cache.slot_reg[slot], -1)
+    assert_eq(cache.slot_reg[slot + 1], if keep == 0 { -1 } else { 1 })
+  }
+}
+
+///|
 test "Nova joins preserve dirty locals across register cycles and reload after stores" {
   for arm in [true, false] {
     for bank in [GprBank, FprBank] {

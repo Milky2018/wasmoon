@@ -2,6 +2,8 @@
 /// Reusable per-context compiler scratch buffers. Stacks of instruction views
 /// stay function-local so popped frames cannot retain entire decoded bodies.
 priv struct CompileScratch {
+  // Only stable calls need a relocation. Reuse one target per callee.
+  direct_targets : Map[Int32, @obj.RelocationTarget]
   code_buf : EmitBuffer
   source_buf : Array[@obj.CompactSourceSite]
   mut slot_kind_buf : FixedArray[SlotKind]
@@ -22,6 +24,7 @@ priv struct CompileScratch {
 ///|
 fn CompileScratch::new(arm : Bool) -> CompileScratch {
   {
+    direct_targets: {},
     code_buf: EmitBuffer::new(large=arm),
     source_buf: [],
     slot_kind_buf: FixedArray::make(256, IntSlot),
@@ -391,22 +394,63 @@ fn Compiler::invoke_ref(
 }
 
 ///|
-/// Spill values live across the call. Integer arguments can be forwarded
-/// unless an earlier ABI destination would overwrite their source (x64).
+/// Forward scalar arguments in either direction when the register copies
+/// allow it. Write VMContext last since its x64 register can hold an input.
+fn CacheState::pass_integer_arguments(
+  self : CacheState,
+  plan : @abi.InternalCallPlan,
+  first : Int32,
+) -> Bool {
+  let args = plan.arguments
+  guard args[0] is CallRegister(ctx) else { return false }
+  let mut sources = 0
+  let mut destinations = 0
+  let mut forward = true
+  let mut reverse = true
+  for i in 1..<args.length() {
+    guard args[i] is CallRegister(r) && r.class is Int else { return false }
+    let dst = 1 << r.id
+    match self.stack[first + i - 1] {
+      Reg(src) => {
+        if src == r.id {
+          continue
+        }
+        if (destinations & (1 << src)) != 0 {
+          forward = false
+        }
+        sources = sources | (1 << src)
+      }
+      Const(_) | Slot(_) => ()
+      _ => return false
+    }
+    if (sources & dst) != 0 {
+      reverse = false
+    }
+    destinations = destinations | dst
+  }
+  if !forward && !reverse {
+    return false
+  }
+  for j in 1..<args.length() {
+    let i = if forward { j } else { args.length() - j }
+    guard args[i] is CallRegister(r) else { abort("expected register") }
+    match self.stack[first + i - 1] {
+      Slot(slot) => self.out.load(r.id, self.out.sp, slot * 8)
+      loc => self.read(loc, r.id)
+    }
+  }
+  self.out.load_vmctx_to(ctx.id)
+  true
+}
+
+///|
+/// For mixed signatures, stack arguments or conflicting copies, spill
+/// operands whose sources an earlier ABI destination would overwrite.
 fn CacheState::prepare_arguments(
   self : CacheState,
   first : Int32,
   plan : @abi.InternalCallPlan,
-  keep : Int32,
 ) -> Unit {
-  self.flush_all_locals(keep_gprs=keep)
-  if first > 0 {
-    self.sync(count=first, keep_locals=true)
-  }
-  // A lone VMContext argument has no operand aliases to resolve.
-  if plan.arguments.length() == 1 {
-    return
-  }
   let mut int_written = 0
   let mut fp_written = 0
   for i, arg in plan.arguments {
@@ -564,16 +608,27 @@ fn CacheState::invoke(
     None
   }
   if roots is None {
-    self.prepare_arguments(first, plan, keep)
+    self.flush_all_locals(keep_gprs=keep)
+    if first > 0 {
+      self.sync(count=first, keep_locals=true)
+    }
   }
-  self.pass_arguments(
-    plan,
-    sig,
-    total,
-    self.homes[first:],
-    tail=tail is Some(_),
-    first~,
-  )
+  if roots is Some(_) ||
+    total != 0 ||
+    tail is Some(_) ||
+    !self.pass_integer_arguments(plan, first) {
+    if roots is None {
+      self.prepare_arguments(first, plan)
+    }
+    self.pass_arguments(
+      plan,
+      sig,
+      total,
+      self.homes[first:],
+      tail=tail is Some(_),
+      first~,
+    )
+  }
   // Reuse the indirect-call register for a target that can still tier up.
   let direct = if index is Some(i) &&
     out.mutable_callee is Some(is_mutable) &&
@@ -606,7 +661,11 @@ fn CacheState::invoke(
     return
   }
   if direct is Some(i) {
-    out.call(Code(CodeSymbol("wasm.func.\{i}")))
+    out.call(
+      self.direct_targets.get_or_init(i, () => {
+        Code(CodeSymbol("wasm.func.\{i}"))
+      }),
+    )
   } else if out.arm {
     out.a.emit_word(@a64.encode_register_branch(16, link=true))
   } else {
