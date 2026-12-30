@@ -904,6 +904,26 @@ test "Nova counts only emitted conditional paths on both targets" {
 }
 
 ///|
+test "Nova counts live reference branches on both targets" {
+  let source =
+    #|(module (func (param anyref)
+    #|  block local.get 0 br_on_null 0 drop end
+    #|  block (result anyref) local.get 0 br_on_non_null 0 ref.null any end drop
+    #|  block (result anyref)
+    #|    local.get 0 br_on_cast 0 (ref null any) (ref i31)
+    #|  end drop
+    #|  block (result anyref)
+    #|    local.get 0 br_on_cast_fail 0 (ref null any) (ref i31)
+    #|  end drop))
+  let input = @validator.ValidatedModule::new(@core_wat.parse(source))
+  for target in [NativeTarget::AArch64, X64] {
+    let compiler = NovaCompiler::prepare(input, target)
+    let body = compiler.compile_single_body(0, budget=Some(32_000_000))
+    assert_eq(body.conditional_paths, 4)
+  }
+}
+
+///|
 test "Nova encodes return-mark debits and resumable multi-loop OSR exits on both targets" {
   let leaf = @validator.ValidatedModule::new(
     @core_wat.parse("(module (func (result i32) i32.const 1))"),

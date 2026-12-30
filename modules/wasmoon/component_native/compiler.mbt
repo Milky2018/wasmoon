@@ -155,23 +155,19 @@ fn load_component_jit_context(
   if prepared is None && engine is (Tiered | Nova) {
     on_compile()
     let validated = validate_component_core_module(module_)
-    return @core_jit.bind_nova(
+    return @core_jit.bind_engine(
       store,
       validated,
       instance,
-      budget=if engine is Tiered {
-        Some(tier_budget.unwrap_or(@core_jit.DEFAULT_TIERED_BUDGET))
-      } else {
-        None
-      },
-      adaptive_budget=engine is Tiered && tier_budget is None,
+      engine~,
+      tier_budget?,
       enable_cancellation=true,
-      formbt=engine is Tiered && formbt,
+      formbt~,
       source_module=source_bytes,
       instruction_sources~,
       force_subtype_indirect_check=Some(true),
       classify_suspension~,
-    ) catch {
+    ).unwrap() catch {
       LinkErrorDetail(msg) => raise NativeCompilationFailed(msg)
       error => raise @runtime_impl.ComponentRuntimeError::from_core(error)
     }

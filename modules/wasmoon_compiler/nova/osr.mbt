@@ -115,7 +115,7 @@ fn Compiler::emit_osr(self : Compiler) -> Unit {
   guard self.osr is Some(points) else {
     for exit in self.slow_paths {
       out.bind(exit.label)
-      out.debit(self.index, self.budget.unwrap(), None)
+      out.debit(self.index, self.budget.unwrap(), None, Backedge)
       out.jump(exit.header)
     }
     return

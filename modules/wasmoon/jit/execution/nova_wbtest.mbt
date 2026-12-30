@@ -22,7 +22,9 @@ test "Tiered distinguishes an omitted budget from the explicit default value" {
     defer ctx.close()
     let jm = ctx.jit_module
     let f = jm.get_func(0).unwrap()
-    for _ in 0..<(DEFAULT_TIERED_BUDGET / 5116 + 2) {
+    // One call exhausts the remaining units and the next resolves the entry.
+    let late_return_debit = 4096 + 1020
+    for _ in 0..<(DEFAULT_TIERED_BUDGET / late_return_debit + 2) {
       ignore(jm.call_with_context(f, [0L]))
     }
     assert_eq(jm.nova_counts(), (1, if tier_budget is None { 0 } else { 1 }))

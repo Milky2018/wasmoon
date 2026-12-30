@@ -300,15 +300,22 @@ pub fn bind_engine(
 ) -> JITModuleContext? raise @runtime.RuntimeError {
   match engine {
     Interp => None
-    Nova =>
+    Nova | Tiered => {
+      let policy : @compiled_jit.NovaBudget = if engine is Nova {
+        Baseline
+      } else if tier_budget is Some(n) {
+        Fixed(n)
+      } else {
+        Adaptive(DEFAULT_TIERED_BUDGET)
+      }
       Some(
-        bind_nova(
+        bind_nova_with_policy(
           store,
           validated,
           instance,
-          budget=None,
+          policy,
           enable_cancellation~,
-          formbt=false,
+          formbt=engine is Tiered && formbt,
           source_module~,
           instruction_sources~,
           closed_store~,
@@ -317,24 +324,7 @@ pub fn bind_engine(
           classify_suspension~,
         ),
       )
-    Tiered =>
-      Some(
-        bind_nova(
-          store,
-          validated,
-          instance,
-          budget=Some(tier_budget.unwrap_or(DEFAULT_TIERED_BUDGET)),
-          adaptive_budget=tier_budget is None,
-          enable_cancellation~,
-          formbt~,
-          source_module~,
-          instruction_sources~,
-          closed_store~,
-          closed_table~,
-          force_subtype_indirect_check~,
-          classify_suspension~,
-        ),
-      )
+    }
     Eager =>
       Some(
         bind_eager(

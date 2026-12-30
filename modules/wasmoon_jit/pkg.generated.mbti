@@ -472,6 +472,7 @@ pub fn NativeEntryTable::is_final(Self, Int32) -> Bool
 pub fn NativeEntryTable::is_mutable_callee(Self, Int32) -> Bool
 pub fn NativeEntryTable::new(Int32, Int32, code_quota~ : @ffi.Quota?) -> Self raise @installer.JitInstallError
 pub fn NativeEntryTable::publish(Self, Int32, Int64, Int64, final_body? : Bool) -> Unit
+pub fn NativeEntryTable::refill_after_return(Self, Int32, Int64) -> Int64?
 pub fn NativeEntryTable::release(Self) -> Unit
 pub fn NativeEntryTable::rollback_last_body(Self, InstalledNovaBody) -> Unit
 pub fn NativeEntryTable::settle_final(Self, Int32) -> Int64

@@ -231,6 +231,7 @@ fn Compiler::emit(self : Compiler, op : @types.Instruction) -> Unit raise Error 
     }
     ExternConvertAny | AnyConvertExtern => ()
     BrOnNull(d) | BrOnNonNull(d) => {
+      self.conditional_paths += 1
       self.sync_branch(d)
       let value = cache.pop()
       cache.read(value, 0)
@@ -338,6 +339,7 @@ fn Compiler::emit(self : Compiler, op : @types.Instruction) -> Unit raise Error 
       }
     }
     BrOnCast(d, _, t) | BrOnCastFail(d, _, t) => {
+      self.conditional_paths += 1
       self.helper(GcRefTest, [
         At(cache.homes[cache.stack.length() - 1]),
         Imm(heap_type(t)),

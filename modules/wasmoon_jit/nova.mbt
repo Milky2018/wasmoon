@@ -175,6 +175,24 @@ pub fn NativeEntryTable::settle_final(
 }
 
 ///|
+/// Only ordinary returns exhaust the full cell to zero. A non-OSR
+/// backedge leaves the high word set and must promote on reentry.
+pub fn NativeEntryTable::refill_after_return(
+  self : NativeEntryTable,
+  index : Int32,
+  extra : Int64,
+) -> Int64? {
+  guard self.is_mutable_callee(index) &&
+    self.cells[2 * index] != 0L &&
+    self.cells[2 * index + 1] == 0L else {
+    return None
+  }
+  // Retain the return mark for a backedge in the next invocation.
+  self.cells[2 * index + 1] = extra | 1L
+  Some(self.cells[2 * index])
+}
+
+///|
 /// Check whether a baseline backedge expiry belongs to a function that has
 /// already completed at least one call. When so, zero its remaining budget so
 /// any failed promotion retries on reentry, and return an even grace budget

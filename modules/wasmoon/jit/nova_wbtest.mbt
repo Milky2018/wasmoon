@@ -2,7 +2,7 @@
 fn lazy_module(
   source : String,
   budget~ : Int32? = None,
-  adaptive_budget~ : Bool = false,
+  policy~ : NovaBudget = if budget is Some(n) { Fixed(n) } else { Baseline },
   enable_cancellation~ : Bool = false,
   formbt~ : Bool = false,
   resource_budget~ : @runtime.ResourceBudget? = None,
@@ -20,12 +20,11 @@ fn lazy_module(
   let signatures = FixedArray::makei(mod_.funcs.length(), i => {
     mod_.validated_func_type_at(mod_.funcs[i])
   })
-  let jm = JITModule::load_nova(
+  let jm = JITModule::load_nova_with_policy(
     compiler,
     signatures,
     _ => UnsupportedImportFunction,
-    budget~,
-    adaptive_budget~,
+    policy,
     resource_budget~,
   )
   if caches is Some(group) {
@@ -35,22 +34,68 @@ fn lazy_module(
 }
 
 ///|
-fn refill_module_source() -> String {
+fn refill_module_source(before~ : String = "", after~ : String = "") -> String {
   let work = "local.get 0 i32.const 1 i32.add local.set 0 ".repeat(220)
   let arms = "local.get 0 i32.eqz if \{work} end ".repeat(24)
   (
-    #|(module (func (param i32) (result i32)
-    $|  \{arms}
+    #|(module (type (struct (field i32))) (func (param i32) (result i32)
+    $|  \{arms} \{before}
     #|  loop local.get 0 i32.const 1 i32.sub local.tee 0 br_if 0 end
-    #|  i32.const 42))
+    $|  \{after} i32.const 42))
   )
+}
+
+///|
+test "Nova skips refills only when a non-OSR loop exhausts the budget" {
+  let allocation = "i32.const 0 if struct.new_default 0 drop end"
+  for
+    source in [
+      refill_module_source(before="try_table nop end"),
+      refill_module_source(after=allocation),
+    ] {
+    for trips in [1L, 10000L] {
+      let jm = lazy_module(source, policy=Adaptive(20480))
+      defer jm.close()
+      let f = jm.get_func(0).unwrap()
+      let calls = if trips == 1L { 5 } else { 1 }
+      for _ in 0..<calls {
+        assert_eq(jm.call_with_context(f, [trips]), [42L])
+      }
+      assert_eq(jm.nova_osr_count(), 0)
+      assert_eq(jm.nova_counts(), (1, 0))
+      assert_eq(jm.call_with_context(f, [1L]), [42L])
+      assert_true(jm.nova.unwrap().refills.unwrap().is_empty())
+      assert_eq(jm.nova_counts(), (1, if trips == 1L { 0 } else { 1 }))
+    }
+  }
+}
+
+///|
+test "Nova records exact non-OSR backedge exhaustion before a return" {
+  let work = "local.get 0 i32.const 1 i32.add local.set 0 ".repeat(220)
+  let arms = "local.get 0 i32.eqz if \{work} end ".repeat(24)
+  let source =
+    #|(module (func (param i32)
+    #|  try_table nop end
+    #|  loop
+    $|    \{arms}
+    #|    local.get 0 i32.const 1 i32.sub local.tee 0 br_if 0
+    #|  end))
+  let jm = lazy_module(source, policy=Adaptive(1024))
+  defer jm.close()
+  let f = jm.get_func(0).unwrap()
+  // Each taken backedge reaches the quarter-window cap. Four hit zero exactly.
+  assert_eq(jm.call_with_context(f, [5L]), [])
+  assert_true(jm.nova.unwrap().refills.unwrap().contains(0))
+  assert_eq(jm.call_with_context(f, [1L]), [])
+  assert_eq(jm.nova_counts(), (1, 1))
 }
 
 ///|
 test "Nova refills once and keeps the return mark across immediate loop expiry" {
   let source = refill_module_source()
   for trips in [1L, 10000L] {
-    let jm = lazy_module(source, budget=Some(20480), adaptive_budget=true)
+    let jm = lazy_module(source, policy=Adaptive(20480))
     defer jm.close()
     let f = jm.get_func(0).unwrap()
     // Five late returns exhaust the first window. The next invocation
@@ -76,7 +121,7 @@ test "Nova refills once and keeps the return mark across immediate loop expiry" 
     }
     assert_eq(jm.nova_counts(), (1, 1))
   }
-  let jm = lazy_module(source, budget=Some(20480), adaptive_budget=true)
+  let jm = lazy_module(source, policy=Adaptive(20480))
   defer jm.close()
   let f = jm.get_func(0).unwrap()
   assert_eq(jm.call_with_context(f, [10000L]), [42L])
@@ -92,8 +137,7 @@ test "Nova retries a failed backedge promotion without an entry refill" {
   let quota = @runtime.ResourceBudget::new(code_bytes=limit)
   let jm = lazy_module(
     refill_module_source(),
-    budget=Some(20480),
-    adaptive_budget=true,
+    policy=Adaptive(20480),
     resource_budget=Some(quota),
   )
   defer jm.close()
@@ -120,12 +164,7 @@ async test "Nova uses a newly cached promotion before a pending refill" {
   defer @fs.remove(dir, recursive=true)
   let caches = @wasmoon_jit.TieredCaches::new(dir)
   let source = refill_module_source()
-  let jm = lazy_module(
-    source,
-    budget=Some(20480),
-    adaptive_budget=true,
-    caches~,
-  )
+  let jm = lazy_module(source, policy=Adaptive(20480), caches~)
   defer jm.close()
   let f = jm.get_func(0).unwrap()
   for _ in 0..<5 {

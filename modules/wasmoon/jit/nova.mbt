@@ -24,11 +24,27 @@ pub fn NovaStats::add_module(self : NovaStats, jm : JITModule) -> Unit {
 }
 
 ///|
+/// Tiering policy for the lifetime of one Nova instance.
+pub(all) enum NovaBudget {
+  Baseline
+  Fixed(Int32)
+  Adaptive(Int32)
+}
+
+///|
+fn NovaBudget::initial(self : NovaBudget) -> Int32? {
+  match self {
+    Baseline => None
+    Fixed(n) | Adaptive(n) => Some(n)
+  }
+}
+
+///|
 priv struct NovaState {
   compiler : @compiler.NovaCompiler
   entries : @wasmoon_jit.NativeEntryTable
   budget : Int32?
-  refills : Map[Int32, (Int64, Int64)]?
+  refills : Map[Int32, Int64]?
   resources : @runtime.ResourceBudget?
   images : Array[@wasmoon_jit.InstalledCode]
   coarse_ranges : Array[(Int64, Int64)]
@@ -43,16 +59,15 @@ priv struct NovaState {
 fn NovaState::new(
   compiler : @compiler.NovaCompiler,
   entries : @wasmoon_jit.NativeEntryTable,
-  budget : Int32?,
+  policy : NovaBudget,
   resources : @runtime.ResourceBudget?,
-  adaptive_budget~ : Bool,
   coarse_ranges~ : Array[(Int64, Int64)] = [],
 ) -> NovaState {
   {
     compiler,
     entries,
-    budget,
-    refills: if adaptive_budget {
+    budget: policy.initial(),
+    refills: if policy is Adaptive(_) {
       Some(Map([]))
     } else {
       None
@@ -82,7 +97,6 @@ fn NovaState::release(self : NovaState) -> Unit {
 ///|
 /// Install stable instance entries before executing any Wasm, including start.
 /// A missing budget requests baseline-only execution.
-/// Adaptive tiering allows one cost-based extension on ordinary reentry.
 pub fn JITModule::load_nova(
   compiler : @compiler.NovaCompiler,
   signatures : FixedArray[@types.FuncType],
@@ -91,9 +105,35 @@ pub fn JITModule::load_nova(
   name_resolver~ : ((Int32) -> String?)? = None,
   resource_budget~ : @runtime.ResourceBudget? = None,
   budget~ : Int32? = None,
-  adaptive_budget~ : Bool = false,
 ) -> JITModule raise Error {
-  if budget is Some(n) && n <= 0 {
+  JITModule::load_nova_with_policy(
+    compiler,
+    signatures,
+    resolve,
+    if budget is Some(n) {
+      Fixed(n)
+    } else {
+      Baseline
+    },
+    function_names~,
+    name_resolver~,
+    resource_budget~,
+  )
+}
+
+///|
+/// Load Nova with an explicit policy. Only Adaptive permits one cost-based
+/// budget extension after a return or tail call.
+pub fn JITModule::load_nova_with_policy(
+  compiler : @compiler.NovaCompiler,
+  signatures : FixedArray[@types.FuncType],
+  resolve : (@artifact.ImportIdentity) -> @wasmoon_jit.ImportFunctionResolution,
+  policy : NovaBudget,
+  function_names~ : Array[String] = [],
+  name_resolver~ : ((Int32) -> String?)? = None,
+  resource_budget~ : @runtime.ResourceBudget? = None,
+) -> JITModule raise Error {
+  if policy.initial() is Some(n) && n <= 0 {
     fail("Nova tiering budget must be positive")
   }
   let loaded = @wasmoon_jit.verify_compiled_jit_artifact(
@@ -108,7 +148,7 @@ pub fn JITModule::load_nova(
     ctx => loaded.bind_safepoints(ctx.ctx),
     name_resolver~,
     resource_budget~,
-    nova=Some((compiler, budget, adaptive_budget)),
+    nova=Some((compiler, policy)),
   )
   // First entry always needs the resolver, even without host imports.
   jm.set_hostcall_frame_callback(_ => HostcallTrap(3))
@@ -211,10 +251,9 @@ fn JITModule::publish_entry(
     let entry = self.publish_image(state, image, Cached, resume_grace~)
     return if resume_grace is Some(_) { 0L } else { entry }
   }
-  if ordinal == 0 && refill is Some((entry, extra)) {
-    // A return or tail call saturated the old cell at zero. Restore its
-    // return mark so the very next backedge sees a repeated callee.
-    state.entries.publish(index, entry, extra | 1L)
+  if ordinal == 0 &&
+    refill is Some(extra) &&
+    state.entries.refill_after_return(index, extra) is Some(entry) {
     return entry
   }
   fn install(optimize : Bool) -> @wasmoon_jit.InstalledNovaBody raise Error {
@@ -396,7 +435,7 @@ fn JITModule::publish_single_body(
   record_ordinary_nova_publication_stats(state, kind)
   let (budget, final_body) = if kind is Baseline {
     if body.refill_budget > 0L && state.refills is Some(pending) {
-      pending[index] = (body.entry_address, body.refill_budget)
+      pending[index] = body.refill_budget
     }
     (@wasmoon_jit.nova_initial_budget_cell(state.budget), state.budget is None)
   } else {

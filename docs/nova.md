@@ -72,14 +72,34 @@ resumable calls preserve compilation diagnostics and `JITResourceLimit(CodeBytes
 | First call without a cached promotion | Compile only the requested body with Nova, publish Tier 0 code and enter it. |
 | Baseline execution | Debit the function's budget on returns, tail calls and taken loop backedges. |
 | Exhausted budget on an eligible backedge | If the function has already returned under a production budget (`>= 1024`), promote its ordinary Tier 1 entry and let the active loop finish under a one-window grace budget; otherwise (or if the grace budget also expires) transfer the current invocation to a private Tier 1 loop continuation. |
-| First ordinary call after exhaustion | Reuse a promotion from another instance if available. Otherwise compile the complete function through MilkIR and publish its Tier 1 entry. |
+| Exhausted budget on a backedge without OSR | Finish the loop in Nova. The next ordinary entry must promote or use a cached body. |
+| First ordinary call after exhaustion | Reuse a cached promotion if available. After a return or tail call, the default Tiered policy may extend the baseline budget once. Otherwise compile and publish the complete MilkIR body. |
 
 Nova estimates work from emitted machine code. A backedge costs the byte
 distance from its loop header plus 20. A return or tail call costs the byte
 offset in the body, capped at 4 KiB, plus 1,020 including a 1,000-unit call
 allowance. This bounds the contribution of untaken branches in large bodies
 without discounting loop backedges. The compiler caps each debit at
-`max(1, initial_budget / 4)`. The counter stops at zero.
+`max(1, initial_budget / 4)`. An exhausted counter retains the cause of
+exhaustion until the next entry, even if the function returns after the loop.
+
+### Adaptive promotion
+
+Core and component Tiered execution use the same policy. Omitting
+`tier_budget` selects an adaptive initial window of 32,000,000 units.
+Supplying a positive value, even 32,000,000, requests a fixed window.
+The low-level `bind_nova` and `JITModule::load_nova` APIs retain their
+baseline-only or fixed-budget behavior.
+
+Nova counts live `if`, `br_if`, `br_on_null`, `br_on_non_null`, `br_on_cast`
+and `br_on_cast_fail` instructions and each explicit `br_table` target.
+The estimated compilation cost is the smaller of the linked code size and
+1 KiB per counted path. This limits delays for large straight-line functions.
+For a cost W above K = 12 KiB, the extra budget is
+`2 × initial_budget × (W − K) / (W + K)`, rounded down to even units.
+The extension stays below two additional windows. It preserves the completed
+call mark, so a subsequent eligible backedge can promote the ordinary entry.
+A backedge expiry or a failed promotion consumes the opportunity to extend.
 
 `ValidatedModule::from_skeleton` tracks table mutations while validating
 Section 10. By default it also collects local instruction effects and direct

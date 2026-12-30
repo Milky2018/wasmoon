@@ -21,7 +21,9 @@ pub fn entry_stubs(
     out.x.x86_emit_lea_indexed(R64, 11, 11, 0, 3, 0)
   }
   out.load(tmp, 11, 8)
-  out.test_zero(tmp, wide=true)
+  // Both exhaustion states have a zero low word. Live budgets, including
+  // refills below twice Int32::max_value, fit in 32 bits. Final -1 stays hot.
+  out.test_zero(tmp)
   let cold = out.label()
   out.jump(cold, cond=RawEq)
   out.jump_to_body()
@@ -164,7 +166,18 @@ fn Compiler::debit(
   let raw_cost = (distance + 20).min((budget / 4).max(1))
   let mark = supports_return_mark(budget)
   let cost = if mark { ((raw_cost + 1) & -2).max(2) } else { raw_cost }
-  out.debit(self.index, cost, osr, mark_return=mark && osr is None)
+  out.debit(
+    self.index,
+    cost,
+    osr,
+    if loop_header is Some(_) {
+      Backedge
+    } else if mark {
+      MarkedReturn
+    } else {
+      UnmarkedReturn
+    },
+  )
 }
 
 ///|
@@ -189,7 +202,19 @@ fn Asm::load_table(
 }
 
 ///|
-/// Saturate at zero and preserve -1 if a nested call already promoted us.
+priv enum DebitKind {
+  Backedge
+  MarkedReturn
+  UnmarkedReturn
+}
+
+///|
+/// Keep the low word zero for entry resolution. The negative high word
+/// prevents later debits from overwriting the cause before reentry.
+const BACKEDGE_EXHAUSTED : Int64 = -0x1_0000_0000L
+
+///|
+/// Preserve -1 if a nested call already promoted us.
 /// When return marking is active, even debits preserve bit 0 across backedges
 /// while non-exhausted returns set bit 0 (`odd - even != 0`).
 fn Asm::debit(
@@ -197,7 +222,7 @@ fn Asm::debit(
   index : Int32,
   cost : Int32,
   osr : Int32?,
-  mark_return~ : Bool = false,
+  kind : DebitKind,
 ) -> Unit {
   let vmctx = self.vmctx_source(11)
   self.load_table(11, vmctx, NovaCells)
@@ -213,7 +238,7 @@ fn Asm::debit(
   if osr is None {
     self.test_zero(0, wide=true)
     self.jump(skip, cond=RawLe)
-    if mark_return && !self.binary_immediate(Or, true, 0, 0, 1L) {
+    if kind is MarkedReturn && !self.binary_immediate(Or, true, 0, 0, 1L) {
       abort("expected 64-bit immediate OR encoding for return mark")
     }
   }
@@ -230,8 +255,8 @@ fn Asm::debit(
     self.jump(label, cond=RawLe)
   } else {
     let save = self.label()
-    self.jump(save, cond=RawGe)
-    self.imm(0, 0L)
+    self.jump(save, cond=RawGt)
+    self.imm(0, if kind is Backedge { BACKEDGE_EXHAUSTED } else { 0L })
     self.bind_preserving_cache(save)
   }
   if self.arm {
