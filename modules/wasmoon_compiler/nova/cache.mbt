@@ -1220,20 +1220,24 @@ fn CacheState::try_add_local_counter_imm(
 }
 
 ///|
-fn CacheState::local_get_bank(
+fn CacheState::reload_local_bank(
   self : CacheState,
   pool : RegPool,
   slot : Int32,
   wide : Bool,
 ) -> Unit {
   let bank = pool.bank
-  let pid = self.slot_reg[slot]
-  if pid >= 0 {
-    pool.retain(pid)
-    self.push_bank_reg(bank, pool.regs[pid], wide)
-    return
+  // Prefer a saved GPR when the local area exceeds the register pool.
+  // Leave small frames and loop assignments to the normal allocator.
+  let saved = self.saved_gpr_mask & (pool.local_mask | pool.stack_mask).lnot()
+  let new_pid = if saved != 0 &&
+    bank == GprBank &&
+    pool.loop_mask == 0 &&
+    self.base - 1 > pool.regs.length() {
+    pool.pick_available(saved)
+  } else {
+    self.alloc_pool(pool, target_slot=SlotHint(slot))
   }
-  let new_pid = self.alloc_pool(pool, target_slot=SlotHint(slot))
   let phys = pool.regs[new_pid]
   self.out.bank_slot(bank, phys, slot * 8, false)
   // When a cached local is already an operand, leave the last scratch GPR
@@ -1260,10 +1264,19 @@ fn CacheState::local_get(self : CacheState, index : Int32) -> Unit {
     return
   }
   let kind = self.slot_kind[slot]
-  if kind == IntSlot {
-    self.local_get_bank(self.gpr, slot, true)
+  let pid = self.slot_reg[slot]
+  if pid >= 0 {
+    if kind == IntSlot {
+      self.gpr.retain(pid)
+      self.push(Reg(self.gpr.regs[pid]))
+    } else {
+      self.fpr.retain(pid)
+      self.push(FloatReg(self.fpr.regs[pid], kind == F64Slot))
+    }
+  } else if kind == IntSlot {
+    self.reload_local_bank(self.gpr, slot, true)
   } else if kind == F32Slot || kind == F64Slot {
-    self.local_get_bank(self.fpr, slot, kind == F64Slot)
+    self.reload_local_bank(self.fpr, slot, kind == F64Slot)
   } else {
     self.push(target)
   }
@@ -1799,7 +1812,12 @@ fn CacheState::restore_pool_snapshot(
   while remaining != 0 {
     let pid = remaining.ctz()
     remaining = remaining & (remaining - 1)
-    let slot = snap.bank_slot(bank, pid)
+    // A forward join can discard a binding without repacking the slots.
+    let slot = if (mask & (1 << pid)) != 0 {
+      snap.bank_slot(bank, pid)
+    } else {
+      -1
+    }
     let old = pool.local_slot[pid]
     if old == slot {
       continue
@@ -1899,11 +1917,12 @@ fn CacheState::reconcile_pool_to(
   self : CacheState,
   bank : RegBank,
   target : LocalCacheSnapshot,
-) -> Unit {
+  forward : Bool,
+) -> Int32 {
   let pool = self.pool(bank)
   let mut targets = target.bank_mask(bank)
   if (pool.local_mask | targets) == 0 {
-    return
+    return 0
   }
   let out = self.out
   // Look up each target local's current register once. A dirty value can
@@ -1940,23 +1959,43 @@ fn CacheState::reconcile_pool_to(
   if destinations != 0 {
     out.resolve_reg_moves(bank, pool.regs, scratch, destinations, sources)
   }
+  // All earlier edges already have clean locals in their stack homes.
+  // Preserve loop registers so the backedge need not reload them.
+  let dropped = if forward {
+    loads & (target_dirty | pool.loop_mask).lnot()
+  } else {
+    0
+  }
+  loads = loads & dropped.lnot()
   while loads != 0 {
     let pid = loads.ctz()
     loads = loads & (loads - 1)
     out.bank_slot(bank, pool.regs[pid], target.bank_slot(bank, pid) * 8, false)
   }
+  dropped
 }
 
 ///|
+/// Return a reduced snapshot only when a forward edge loses clean bindings.
 fn CacheState::reconcile_locals_to(
   self : CacheState,
   target : LocalCacheSnapshot,
-) -> Unit {
+  forward~ : Bool = false,
+) -> LocalCacheSnapshot? {
   if self.matches_locals_snapshot(target) {
-    return
+    return None
   }
-  self.reconcile_pool_to(GprBank, target)
-  self.reconcile_pool_to(FprBank, target)
+  let g = self.reconcile_pool_to(GprBank, target, forward)
+  let f = self.reconcile_pool_to(FprBank, target, forward)
+  if (g | f) == 0 {
+    None
+  } else {
+    Some({
+      ..target,
+      gpr_mask: target.gpr_mask & g.lnot(),
+      fpr_mask: target.fpr_mask & f.lnot(),
+    })
+  }
 }
 
 ///|

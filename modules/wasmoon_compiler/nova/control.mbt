@@ -327,7 +327,10 @@ fn Compiler::reconcile_to_join(self : Compiler, f : Control) -> Unit {
     return
   }
   match f.join_snap {
-    Some(snap) => self.cache.reconcile_locals_to(snap)
+    Some(snap) =>
+      if self.cache.reconcile_locals_to(snap, forward=true) is Some(reduced) {
+        f.join_snap = Some(reduced)
+      }
     None => f.join_snap = Some(self.cache.snapshot_locals())
   }
 }
@@ -410,7 +413,7 @@ fn Compiler::branch(self : Compiler, depth : Int32) -> Unit raise Error {
   let dest = self.frames[self.frames.length() - 1 - depth]
   match dest.header {
     Some((loop_, start, snap)) => {
-      self.cache.reconcile_locals_to(snap)
+      ignore(self.cache.reconcile_locals_to(snap))
       self.cache.transfer(dest.base, dest.params.length())
       self.debit(
         loop_header=start,
