@@ -84,6 +84,7 @@ priv struct Control {
   mut join_snap : LocalCacheSnapshot?
   use_join_snap : Bool
   return_join : Bool
+  dead_slots : UInt64
   ordinal : Int32
   mut osr_label : Int32?
   handler : Int32?
@@ -219,6 +220,68 @@ fn Compiler::preseed_loop_locals(
 }
 
 ///|
+/// Prove that an incoming value is overwritten or dies before its first read.
+/// Track stack slots (a v128 local occupies two), and stop at unknown paths.
+fn Compiler::dead_after_join(self : Compiler, parent : Control) -> UInt64 {
+  // A later get reads the new value, so it must not undo an earlier kill.
+  let mut live = 0UL
+  let mut dead = 0UL
+  let ops = parent.body
+  // Bound lookahead even for large functions with many nested blocks.
+  let end = (parent.cursor + 16).min(ops.length())
+  for i in parent.cursor..<end {
+    match ops[i] {
+      LocalGet(n) => {
+        let slot = self.cache.locals[n + 1].slot()
+        if slot < 64 {
+          live = live | (1UL << slot)
+        }
+      }
+      LocalSet(n) | LocalTee(n) => {
+        let slot = self.cache.locals[n + 1].slot()
+        if slot < 64 {
+          dead = dead | ((1UL << slot) & live.lnot())
+        }
+      }
+      Br(d) => {
+        let target = self.frames[self.frames.length() - 1 - d].dead_slots
+        return dead | (target & live.lnot())
+      }
+      BrIf(d) => {
+        let target = self.frames[self.frames.length() - 1 - d].dead_slots
+        if target == 0UL {
+          return dead
+        }
+        // A value needed on the taken edge is live before the branch.
+        live = live | target.lnot()
+      }
+      Return
+      | ReturnCall(_)
+      | ReturnCallIndirect(_, _)
+      | ReturnCallRef(_)
+      | Unreachable => return dead | live.lnot()
+      Block(_, _)
+      | Loop(_, _)
+      | If(_, _, _)
+      | TryTable(_, _, _)
+      | BrTable(_, _)
+      | BrOnCast(_, _, _)
+      | BrOnCastFail(_, _, _)
+      | BrOnNull(_)
+      | BrOnNonNull(_)
+      | Throw(_)
+      | ThrowRef => return dead
+      _ => ()
+    }
+  }
+  if end == ops.length() {
+    dead | (parent.dead_slots & live.lnot())
+  } else {
+    dead
+  }
+}
+
+///|
 fn Compiler::enter(
   self : Compiler,
   body : ArrayView[@types.Instruction],
@@ -260,13 +323,18 @@ fn Compiler::enter(
   let mut incoming = false
   let mut entry_snap : LocalCacheSnapshot? = None
   // At a return join only the stack results survive, even on the first edge.
-  let return_join = if root_frame {
-    true
+  let (return_join, dead_slots) = if root_frame {
+    (true, 0UL.lnot())
   } else if use_join_snap && !loop_ {
     let parent = self.frames[self.frames.length() - 1]
-    parent.return_join && parent.cursor == parent.body.length()
+    if parent.return_join && parent.cursor == parent.body.length() {
+      (true, 0UL.lnot())
+    } else {
+      (false, self.dead_after_join(parent))
+    }
   } else {
-    false
+    // Backedges (including OSR) and exception handlers may need every local.
+    (false, 0UL)
   }
   let mut join_snap : LocalCacheSnapshot? = None
   let alternative = match else_ {
@@ -319,6 +387,7 @@ fn Compiler::enter(
     join_snap,
     use_join_snap,
     return_join,
+    dead_slots,
     ordinal: self.ordinal,
     osr_label: None,
     handler,
@@ -338,7 +407,12 @@ fn Compiler::reconcile_to_join(self : Compiler, f : Control) -> Unit {
   }
   match f.join_snap {
     Some(snap) =>
-      if self.cache.reconcile_locals_to(snap, forward=true) is Some(reduced) {
+      if self.cache.reconcile_locals_to(
+          snap,
+          forward=true,
+          dead_slots=f.dead_slots,
+        )
+        is Some(reduced) {
         f.join_snap = Some(reduced)
       }
     None => f.join_snap = Some(self.cache.snapshot_locals())

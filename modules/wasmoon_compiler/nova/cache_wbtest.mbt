@@ -330,3 +330,34 @@ test "Nova reloads large frames into a free saved GPR outside loop bindings" {
     assert_eq(pool.extra_refs[pid], 1)
   }
 }
+
+///|
+test "Nova removes dead join transfers without aliasing higher frame slots" {
+  for arm in [true, false] {
+    for bank in [GprBank, FprBank] {
+      let out = Asm::new(arm)
+      let ty : @native.ValueType = if bank == GprBank { I64 } else { F64 }
+      let cache = CacheState::new(out, Array::make(66, ty), [], false)
+      let pool = cache.pool(bank)
+      cache.bind_local_bank(bank, 1, 0, true, dirty=true)
+      cache.bind_local_bank(bank, 65, 1, true, dirty=true)
+      let target = cache.snapshot_locals()
+      cache.clear_locals()
+      cache.bind_local_bank(bank, 2, 0, true, dirty=true)
+      cache.bind_local_bank(bank, 66, 1, true, dirty=true)
+      guard cache.reconcile_locals_to(target, forward=true, dead_slots=6UL)
+        is Some(join) else {
+        fail("expected the dead binding to be removed")
+      }
+      let expected = Asm::new(arm)
+      expected.bank_slot(bank, pool.regs[1], 66 * 8, true)
+      expected.bank_slot(bank, pool.regs[1], 65 * 8, false)
+      assert_eq(out.code(), expected.code())
+      cache.restore_locals_snapshot(join)
+      assert_eq(pool.local_mask, 2)
+      assert_eq(pool.dirty, 2)
+      assert_eq(cache.slot_reg[1], -1)
+      assert_eq(cache.slot_reg[65], 1)
+    }
+  }
+}

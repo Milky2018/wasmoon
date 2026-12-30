@@ -1455,3 +1455,28 @@ test "Nova keeps branch results and else inputs across nested return joins" {
     )
   }
 }
+
+///|
+test "Nova join liveness preserves values read only on the taken edge" {
+  let wat =
+    #|(module
+    #|  (func $mix (param i32) (result i32) local.get 0 i32.const 3 i32.mul)
+    #|  (func (export "run") (param i32) (result i32) (local v128 i32 f64)
+    #|    local.get 0 i32.const 17 i32.add local.set 2
+    #|    local.get 0 f64.convert_i32_u local.set 3
+    #|    block $out
+    #|      local.get 0 i32.const 1 i32.and if
+    #|        local.get 2 call $mix local.set 2
+    #|        local.get 3 f64.const 9 f64.add local.set 3
+    #|      end
+    #|      local.get 0 i32.const 2 i32.and br_if $out
+    #|      i32.const 12 local.tee 2 f64.convert_i32_u local.set 3
+    #|    end
+    #|    local.get 2 local.get 3 i32.trunc_f64_u i32.add))
+  for i in [0, 1, 2, 3] {
+    inspect(
+      @testsuite.compare_jit_interp(wat, "run", [I32(i)], mode=Nova),
+      content="matched",
+    )
+  }
+}

@@ -1918,6 +1918,7 @@ fn CacheState::reconcile_pool_to(
   bank : RegBank,
   target : LocalCacheSnapshot,
   forward : Bool,
+  dead_slots : UInt64,
 ) -> Int32 {
   let pool = self.pool(bank)
   let mut targets = target.bank_mask(bank)
@@ -1954,14 +1955,18 @@ fn CacheState::reconcile_pool_to(
   while stores != 0 {
     let pid = stores.ctz()
     stores = stores & (stores - 1)
-    out.bank_slot(bank, pool.regs[pid], pool.local_slot[pid] * 8, true)
+    let slot = pool.local_slot[pid]
+    if slot >= 64 || (dead_slots & (1UL << slot)) == 0UL {
+      out.bank_slot(bank, pool.regs[pid], slot * 8, true)
+    }
   }
   if destinations != 0 {
     out.resolve_reg_moves(bank, pool.regs, scratch, destinations, sources)
   }
   // All earlier edges already have clean locals in their stack homes.
-  // Preserve loop registers so the backedge need not reload them.
-  let dropped = if forward {
+  // Keep loop registers unless the value is dead. Resident bindings can
+  // still be reused by a later write without allocating a new register.
+  let mut dropped = if forward {
     loads & (target_dirty | pool.loop_mask).lnot()
   } else {
     0
@@ -1970,28 +1975,36 @@ fn CacheState::reconcile_pool_to(
   while loads != 0 {
     let pid = loads.ctz()
     loads = loads & (loads - 1)
-    out.bank_slot(bank, pool.regs[pid], target.bank_slot(bank, pid) * 8, false)
+    let slot = target.bank_slot(bank, pid)
+    if slot < 64 && (dead_slots & (1UL << slot)) != 0UL {
+      dropped = dropped | (1 << pid)
+    } else {
+      out.bank_slot(bank, pool.regs[pid], slot * 8, false)
+    }
   }
   dropped
 }
 
 ///|
-/// Return a reduced snapshot only when a forward edge loses clean bindings.
+/// Drop missing clean or dead bindings from subsequent forward edges.
 fn CacheState::reconcile_locals_to(
   self : CacheState,
   target : LocalCacheSnapshot,
   forward~ : Bool = false,
+  dead_slots~ : UInt64 = 0UL,
 ) -> LocalCacheSnapshot? {
   if self.matches_locals_snapshot(target) {
     return None
   }
-  let g = self.reconcile_pool_to(GprBank, target, forward)
-  let f = self.reconcile_pool_to(FprBank, target, forward)
+  let g = self.reconcile_pool_to(GprBank, target, forward, dead_slots)
+  let f = self.reconcile_pool_to(FprBank, target, forward, dead_slots)
   if (g | f) == 0 {
     None
   } else {
     Some({
       ..target,
+      gpr_dirty: target.gpr_dirty & g.lnot(),
+      fpr_dirty: target.fpr_dirty & f.lnot(),
       gpr_mask: target.gpr_mask & g.lnot(),
       fpr_mask: target.fpr_mask & f.lnot(),
     })
