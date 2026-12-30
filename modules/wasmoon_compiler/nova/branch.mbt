@@ -17,9 +17,11 @@ fn Compiler::direct_branch_label(self : Compiler, depth : Int32) -> Int32? {
     (dest.results.is_empty() || dest.base + dest.results.length() == height) else {
     return None
   }
-  match dest.join_snap {
-    Some(snap) => if !self.cache.matches_locals_snapshot(snap) { return None }
-    None => dest.join_snap = Some(self.cache.snapshot_locals())
+  if !dest.return_join {
+    match dest.join_snap {
+      Some(snap) => if !self.cache.matches_locals_snapshot(snap) { return None }
+      None => dest.join_snap = Some(self.cache.snapshot_locals())
+    }
   }
   dest.incoming = true
   Some(dest.end_label)

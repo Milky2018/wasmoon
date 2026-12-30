@@ -1383,3 +1383,21 @@ test "Nova AArch64 retains six dirty parameters through repeated calls after a l
     )
   }
 }
+
+///|
+test "Nova branches to the function exit without spilling dirty parameters" {
+  let wat =
+    #|(module (func (param i32)
+    #|  local.get 0 i32.const 1 i32.add local.set 0
+    #|  br 0))
+  let input = @validator.ValidatedModule::new(@core_wat.parse(wat))
+  for target in [NativeTarget::AArch64, X64] {
+    let body = NovaCompiler::prepare(input, target).compile_function(0)
+    let branch = body.sources
+      .iter()
+      .find_first(s => s.source.line == 5)
+      .unwrap()
+    // A single unconditional jump on either target.
+    inspect(branch.length <= 5, content="true")
+  }
+}

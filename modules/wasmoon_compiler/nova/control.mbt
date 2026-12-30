@@ -83,6 +83,7 @@ priv struct Control {
   entry_snap : LocalCacheSnapshot?
   mut join_snap : LocalCacheSnapshot?
   use_join_snap : Bool
+  return_join : Bool
   ordinal : Int32
   mut osr_label : Int32?
   handler : Int32?
@@ -258,15 +259,20 @@ fn Compiler::enter(
   let end_label = out.label()
   let mut incoming = false
   let mut entry_snap : LocalCacheSnapshot? = None
-  let mut join_snap : LocalCacheSnapshot? = if root_frame {
-    Some(empty_locals_snapshot())
+  // At a return join only the stack results survive, even on the first edge.
+  let return_join = if root_frame {
+    true
+  } else if use_join_snap && !loop_ {
+    let parent = self.frames[self.frames.length() - 1]
+    parent.return_join && parent.cursor == parent.body.length()
   } else {
-    None
+    false
   }
+  let mut join_snap : LocalCacheSnapshot? = None
   let alternative = match else_ {
     Some(no) =>
       if no.is_empty() {
-        if preserve_locals {
+        if preserve_locals && !return_join {
           join_snap = Some(cache.snapshot_locals())
         }
         out.jump(end_label, cond=skip)
@@ -312,6 +318,7 @@ fn Compiler::enter(
     entry_snap,
     join_snap,
     use_join_snap,
+    return_join,
     ordinal: self.ordinal,
     osr_label: None,
     handler,
@@ -322,6 +329,9 @@ fn Compiler::enter(
 
 ///|
 fn Compiler::reconcile_to_join(self : Compiler, f : Control) -> Unit {
+  if f.return_join {
+    return
+  }
   if !f.use_join_snap {
     self.cache.sync()
     return

@@ -1432,3 +1432,26 @@ test "Nova writes back loop locals for catch entries and retains operands across
     content="matched",
   )
 }
+
+///|
+test "Nova keeps branch results and else inputs across nested return joins" {
+  let wat =
+    #|(module
+    #|  (func (export "run") (param i32) (result i32) (local i32)
+    #|    local.get 0 i32.const 10 i32.add local.set 1
+    #|    block (result i32)
+    #|      local.get 0 if (result i32)
+    #|        local.get 1 i32.const 7 i32.mul local.tee 1
+    #|        local.get 0 i32.const 1 i32.and br_if 1
+    #|        drop local.get 1 i32.const 3 i32.add
+    #|      else
+    #|        local.get 1
+    #|      end
+    #|    end))
+  for i in [0, 1, 2] {
+    inspect(
+      @testsuite.compare_jit_interp(wat, "run", [I32(i)], mode=Nova),
+      content="matched",
+    )
+  }
+}
