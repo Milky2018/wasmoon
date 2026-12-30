@@ -250,6 +250,18 @@ pub fn Function::verify_with_dialect_validator(
   validate_global_value : (GlobalValueData) -> String?,
 ) -> Unit raise VerifyError {
   self.verify()
+  self.verify_dialect(dialect, validate_extension, validate_global_value)
+}
+
+///|
+/// Check dialect ownership and contracts only. Use after `verify` on the
+/// same unchanged function when candidate selection separates the two checks.
+pub fn Function::verify_dialect(
+  self : Function,
+  dialect : String,
+  validate_extension : (ExtensionInstView) -> String?,
+  validate_global_value : (GlobalValueData) -> String?,
+) -> Unit raise VerifyError {
   for entry in self.global_values {
     if entry.1 is ContextField(field, _, _) {
       if field.dialect != dialect {
@@ -264,7 +276,9 @@ pub fn Function::verify_with_dialect_validator(
   }
   for block in self.blocks {
     for inst_id in block.instructions {
-      let inst = self.instructions[inst_id]
+      guard self.instructions.get(inst_id) is Some(inst) else {
+        raise ForeignInstruction(inst_id~)
+      }
       if inst.opcode is Ext(_, _) {
         let view = extension_inst_view(inst)
         if view.op.dialect != dialect {

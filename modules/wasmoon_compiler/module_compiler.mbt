@@ -386,7 +386,16 @@ pub struct CompilationPlan {
   priv formbt : Bool
   priv closed_table : Bool
   priv mutable_callee : ((Int32) -> Bool)?
-  priv promotion : (Int32, NovaCompiler, Int32)?
+  priv promotion : NovaPromotion?
+}
+
+///|
+// Only a single-body plan needs the original verified object for installation.
+priv struct NovaPromotion {
+  body : Int32
+  nova : NovaCompiler
+  ordinal : Int32
+  mut object : @code_object.UnlinkedCodeObject?
 }
 
 ///|
@@ -1296,11 +1305,11 @@ pub fn CompilationPlan::compile(
     validation_ctx: wasm_validation_context,
     inline_leaves: candidates,
     immutable_tables,
-  } = if promotion is Some((_, nova, _)) && nova.frontend is Some(frontend) {
+  } = if promotion is Some({ nova, .. }) && nova.frontend is Some(frontend) {
     frontend
   } else {
     let (lazy_promotion, effect_summary) = match promotion {
-      Some((_, nova, _)) => (nova.is_lazy, nova.validated.function_effects())
+      Some({ nova, .. }) => (nova.is_lazy, nova.validated.function_effects())
       None => (false, None)
     }
     let ctx = @wasm_frontend.translation_context_from_module(
@@ -1319,13 +1328,13 @@ pub fn CompilationPlan::compile(
       promotion=promotion is Some(_),
       formbt~,
       lazy_nova=match promotion {
-        Some((_, nova, _)) if nova.is_lazy => Some(nova)
+        Some({ nova, .. }) if nova.is_lazy => Some(nova)
         _ => None
       },
     )
     let tables = if closed_table {
       match promotion {
-        Some((_, nova, _)) if nova.is_lazy =>
+        Some({ nova, .. }) if nova.is_lazy =>
           match nova.validated.mutated_tables() {
             Some(mutated) => private_tables(mod_, mutated_tables=mutated)
             None => Map([])
@@ -1341,7 +1350,7 @@ pub fn CompilationPlan::compile(
       inline_leaves: candidates,
       immutable_tables: tables,
     }
-    if promotion is Some((_, nova, _)) {
+    if promotion is Some({ nova, .. }) {
       nova.frontend = Some(frontend)
     }
     frontend
@@ -1448,7 +1457,7 @@ pub fn CompilationPlan::compile(
     let code = mod_.codes[i]
     let sources = instruction_sources.get(i).unwrap_or([])
     let (func_type, locals, osr_ordinal) = if promotion
-      is Some((_, nova, ordinal)) &&
+      is Some({ nova, ordinal, .. }) &&
       ordinal != 0 {
       (nova.osr[(func_idx, ordinal)], ReadOnlyArray::from_array([]), ordinal)
     } else {
@@ -1618,12 +1627,13 @@ pub fn CompilationPlan::compile(
     } else {
       None
     }
-    let entry = native_compiler.compile_wasm_body_artifact_function(
+    let entry = native_compiler.compile_body_code(
       ir_func,
       wasm_validation_context,
       function_index=func_idx,
       signature=wasm_function_signature(func_type),
       diagnostics=native_observer,
+      promotion~,
     ) catch {
       err => {
         let message = err.to_string()
@@ -1695,7 +1705,7 @@ pub fn CompilationPlan::compile(
       )
     }
   }
-  if promotion is Some((body, _, _)) {
+  if promotion is Some({ body, .. }) {
     compile_body(body, num_imports + body, None)
   } else {
     compile_planned_functions(

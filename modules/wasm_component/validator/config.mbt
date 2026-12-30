@@ -35,6 +35,17 @@ pub fn ComponentValidationConfig::default() -> ComponentValidationConfig {
 /// swallowed before execution.
 struct ValidatedComponent {
   component_bytes : Bytes
+  core_modules : Map[Bytes, @core_validator.ValidatedModule]
+}
+
+///|
+/// Return evidence only for the exact Core binary checked in this component
+/// or one of its nested components, under this component's feature policy.
+pub fn ValidatedComponent::core_module(
+  self : ValidatedComponent,
+  bytes : Bytes,
+) -> @core_validator.ValidatedModule? {
+  self.core_modules.get(bytes)
 }
 
 ///|

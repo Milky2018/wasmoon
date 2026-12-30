@@ -489,6 +489,12 @@ pub fn NovaCompiler::compile_single_body(
   }
   self.ensure_body_decoded(body_index) |> ignore
   let manifest = self.entry_manifest()
+  let request : NovaPromotion = {
+    body: body_index,
+    nova: self,
+    ordinal: osr_ordinal,
+    object: None,
+  }
   let plan : CompilationPlan = {
     code: self.context.module_,
     manifest,
@@ -503,7 +509,7 @@ pub fn NovaCompiler::compile_single_body(
     } else {
       Some(i => i == index || (mutable_callee is Some(check) && check(i)))
     },
-    promotion: Some((body_index, self, osr_ordinal)),
+    promotion: Some(request),
     mask: None,
     count: 1,
   }
@@ -531,20 +537,26 @@ pub fn NovaCompiler::compile_single_body(
   } else {
     function
   }
-  let object = @code_object.build(
-    if self.context.arm {
-      AArch64
-    } else {
-      X64
-    },
-    code.code,
-    relocations=code.relocations,
-    sources=code.sources,
-    traps=code.traps,
-    safepoints=code.safepoints,
-    unwind=code.unwind,
-  ) catch {
-    e => raise LoweringFailed(index, "Nova code object: \{e}")
+  // Stable-entry promotion leaves the emitted bytes unchanged. OSR appends
+  // an entry stub and must validate the resulting object again.
+  let object = if osr_ordinal == 0 {
+    request.object.unwrap()
+  } else {
+    @code_object.build(
+      if self.context.arm {
+        AArch64
+      } else {
+        X64
+      },
+      code.code,
+      relocations=code.relocations,
+      sources=code.sources,
+      traps=code.traps,
+      safepoints=code.safepoints,
+      unwind=code.unwind,
+    ) catch {
+      e => raise LoweringFailed(index, "Nova code object: \{e}")
+    }
   }
   {
     function_index: index,

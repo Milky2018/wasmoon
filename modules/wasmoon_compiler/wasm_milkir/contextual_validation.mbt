@@ -1018,13 +1018,23 @@ pub fn verify_function_with_context(
   func : @milkir.Function,
   context : WasmValidationContext,
 ) -> Unit raise @milkir.VerifyError {
+  func.verify()
+  verify_wasm_dialect(func, context)
+}
+
+///|
+/// Check Wasm contracts after structural verification of an unchanged body.
+pub fn verify_wasm_dialect(
+  func : @milkir.Function,
+  context : WasmValidationContext,
+) -> Unit raise @milkir.VerifyError {
   fn validate(view : @milkir.ExtensionInstView) -> String? {
     context.validate_extension(view, func.results)
   }
   fn validate_global(data : @milkir.GlobalValueData) -> String? {
     context.validate_global_value(data)
   }
-  func.verify_with_dialect_validator(WASM_DIALECT, validate, validate_global)
+  func.verify_dialect(WASM_DIALECT, validate, validate_global)
 }
 
 ///|

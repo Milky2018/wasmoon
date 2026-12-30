@@ -3,6 +3,7 @@
 priv struct ComponentInstantiationFrame {
   linker : ComponentLinker
   component : Component
+  evidence : @component_validator.ValidatedComponent
   overrides : Map[String, ComponentExtern]
   override_types : Array[TypeDef?]
   outer_stack : Array[ComponentInstance]
@@ -16,6 +17,7 @@ fn instantiate_component(
   linker : ComponentLinker,
   name : String,
   component : Component,
+  evidence : @component_validator.ValidatedComponent,
   overrides : Map[String, ComponentExtern],
   override_types : Array[TypeDef?],
   outer_stack : Array[ComponentInstance],
@@ -42,6 +44,7 @@ fn instantiate_component(
   }
   let entry_state = ComponentInstanceEntryState(poisoned=async_state.trapped)
   let frame : ComponentInstantiationFrame = {
+    evidence,
     linker,
     component,
     overrides,
@@ -69,6 +72,7 @@ fn run_component_sections(
   frame : ComponentInstantiationFrame,
 ) -> Unit raise ComponentRuntimeError {
   let {
+    evidence,
     linker,
     component,
     overrides,
@@ -90,6 +94,7 @@ fn run_component_sections(
         let core_module = linker
           .core_engine()
           .decode_module(store, section.payload)
+          .with_validation(evidence)
         state.core_modules.push(core_module)
       }
       2 => {
@@ -117,9 +122,18 @@ fn run_component_sections(
               async_state.tasks.write_core_start_tasks(inst_task_id, ())
               // Core start runs during instantiation and must not block.
               push_task(async_state, inst_task_id, false)
-              let instance = @executor.instantiate_module_with_imports(
-                store, mod_, imports,
-              ) catch {
+              let instance = try {
+                match definition.validation() {
+                  Some(validated) =>
+                    @executor.instantiate_validated_module_with_imports(
+                      store, validated, imports,
+                    )
+                  None =>
+                    @executor.instantiate_module_with_imports(
+                      store, mod_, imports,
+                    )
+                }
+              } catch {
                 e => {
                   pop_task(async_state)
                   retire_task(async_state, inst_task_id)
@@ -202,6 +216,7 @@ fn run_component_sections(
         let env = state.environment()
         state.components.push({
           component: nested,
+          evidence,
           outer_stack: extend_outer_stack(outer_stack, env),
         })
       }
@@ -225,6 +240,7 @@ fn run_component_sections(
                 linker,
                 "\{name}::component\{component_idx}",
                 closure.component,
+                closure.evidence,
                 overrides_for_child,
                 state.types,
                 closure.outer_stack,

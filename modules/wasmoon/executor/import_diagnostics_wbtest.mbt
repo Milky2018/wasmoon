@@ -68,6 +68,42 @@ test "validate_imports_with_diagnostics: function signature mismatch" {
 }
 
 ///|
+test "import diagnostics preserve duplicate bindings and publication on a start trap" {
+  let store = @runtime.Store()
+  defer store.close()
+  let calls = Ref(0)
+  let addr = store.alloc_host_func_with_caller(
+    (_caller, _args) => {
+      calls.val += 1
+      []
+    },
+    func_type={ params: [], results: [], },
+    type_idx=0,
+  )
+  let imports = @runtime.Imports(store)
+  imports.add_func("env", "f", addr)
+  let imp : @types.Import = { mod_name: "env", name: "f", desc: Func(0), }
+  let mod : @types.Module = {
+    ..Module(),
+    types: [@types.SubType::func([], [])],
+    type_rec_groups: [0],
+    imports: [imp, imp],
+    funcs: [0],
+    codes: [{ locals: [], body: [Call(0), Call(1), Unreachable], }],
+    start: Some(2),
+  }
+  let before = store.counts()
+  guard instantiate_module_with_import_diagnostics(store, mod, imports)
+    is RuntimeFailure(error) else {
+    fail("expected start failure")
+  }
+  inspect(error.to_string(), content="unreachable")
+  assert_eq(calls.val, 2)
+  assert_eq(store.counts().instances, before.instances + 1)
+  assert_eq(store.counts().funcs, before.funcs + 1)
+}
+
+///|
 test "instantiate_module_with_import_diagnostics: returns import error" {
   let store = @runtime.Store()
   let mod = module_with_imported_func({ params: [], results: [I32], })

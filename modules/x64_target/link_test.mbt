@@ -1,4 +1,23 @@
 ///|
+test "X64 linker tracks duplicates across an out-of-order relocation" {
+  let code = Array::make(32, b'\x00')
+  let records : Array[@x64_target.X64Reloc[String]] = [
+    X64Reloc(0, Absolute64, "a"),
+    X64Reloc(16, Absolute64, "b"),
+    X64Reloc(8, Absolute64, "c"),
+  ]
+  @x64_target.prepare_x64_link(code, records) |> ignore
+  records.push(X64Reloc(16, Absolute64, "d"))
+  try @x64_target.prepare_x64_link(code, records) catch {
+    InvalidCodeObject(message~) =>
+      inspect(message, content="duplicate relocation offset 16")
+    e => fail(e.to_string())
+  } noraise {
+    _ => fail("accepted duplicate offset")
+  }
+}
+
+///|
 test "X64 linker applies relative and absolute relocations" {
   let code : Array[Byte] = [
     b'\xe8', b'\x00', b'\x00', b'\x00', b'\x00', b'\x48', b'\xb8', b'\x00', b'\x00',

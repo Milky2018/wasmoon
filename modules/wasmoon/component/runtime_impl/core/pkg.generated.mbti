@@ -215,6 +215,8 @@ pub(all) enum CoreModuleDefinition {
 }
 pub fn CoreModuleDefinition::decode(@runtime.Store, Bytes) -> Self raise ComponentRuntimeError
 pub fn CoreModuleDefinition::syntax(Self) -> @types.Module
+pub fn CoreModuleDefinition::validation(Self) -> @Milky2018/wasm_core/validator.ValidatedModule?
+pub fn CoreModuleDefinition::with_validation(Self, @Milky2018/wasm_component/validator.ValidatedComponent) -> Self
 
 pub(all) struct CoreModuleTypeSpec {
   imports : Map[(String, String), CoreExternType]

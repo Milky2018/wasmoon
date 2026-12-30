@@ -84,6 +84,7 @@ pub fn ComponentValidationConfig::default() -> Self
 
 type ValidatedComponent
 pub fn ValidatedComponent::component_bytes(Self) -> Bytes
+pub fn ValidatedComponent::core_module(Self, Bytes) -> @Milky2018/wasm_core/validator.ValidatedModule?
 
 // Type aliases
 

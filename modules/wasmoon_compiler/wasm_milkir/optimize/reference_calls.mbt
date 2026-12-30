@@ -127,7 +127,6 @@ fn reference_target_leaf(
         reference_leaf_cost(inner_fn, polling~, allow_packed=true)
         is Some(inner_cost) => {
         if verify_ir {
-          inner_fn.verify()
           @wasm_milkir.verify_function_with_context(inner_fn, context)
         }
         nested = Some(
@@ -294,7 +293,7 @@ fn inline_guarded_reference_calls(
           continue
         }
         if verify_ir {
-          @wasm_milkir.verify_function_with_context(callee, context)
+          @wasm_milkir.verify_wasm_dialect(callee, context)
         }
         if selected >= 0 {
           selected = -1

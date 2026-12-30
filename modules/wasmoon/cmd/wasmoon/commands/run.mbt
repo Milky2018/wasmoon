@@ -96,8 +96,8 @@ fn validate_run_input(
   features : @validator.WasmFeatures,
 ) -> @validator.ValidatedModule raise {
   let validated = validate_module_for_execution(module_, features~)
-  if features.stack_switching && features.gc {
-    @executor.validate_continuation_gc_storage(module_)
+  if validated.uses_continuation_gc_storage() {
+    raise @runtime.RuntimeError::UnsupportedGcContinuationStorage
   }
   validated
 }
