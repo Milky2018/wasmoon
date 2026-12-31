@@ -45,6 +45,32 @@ test "Nova compact ranges match exported sites and exclude synthetic code on bot
 }
 
 ///|
+test "Nova preserves supplied trap offsets when decoding a lazy body" {
+  let bytes = @encoder.encode_bytes(
+    @core_wat.parse("(module (func unreachable))"),
+  )
+  let input = @validator.ValidatedModule::from_skeleton(
+    @parser.parse_module_skeleton(bytes),
+  )
+  let (_, sources) = @parser.parse_module_with_sources(bytes)
+  let site = sources[0][0]
+  let offset = site.byte_offset + 100
+  sources[0][0] = { ..site, byte_offset: offset, }
+  for target in [NativeTarget::AArch64, X64] {
+    let compiler = NovaCompiler::prepare(
+      input,
+      target,
+      instruction_sources=sources,
+    )
+    let body = compiler.compile_single_body(0)
+    let trap = body.object.traps()[0]
+    assert_eq(trap.source.unwrap().byte_offset, Some(offset.to_int64()))
+    input.function_with_sources_checked(0) |> ignore
+    assert_eq(compiler.ensure_body_decoded(0)[0].byte_offset, offset)
+  }
+}
+
+///|
 test "Nova defers hashing the binary until a cache or exported artifact needs it" {
   let bytes = @encoder.encode_bytes(@core_wat.parse("(module (func nop))"))
   let input = @validator.ValidatedModule::from_skeleton(

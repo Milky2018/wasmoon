@@ -200,7 +200,7 @@ fn NovaCompiler::ensure_body_decoded(
       err => raise ValidationFailed(@validator.format_validation_error(err))
     }
     self.context.module_.codes[body_index] = code
-    if body_index < self.sources.length() && !src.is_empty() {
+    if self.collect_lazy_sources && !src.is_empty() {
       self.sources[body_index] = src[:].to_owned()
     }
     self.decoded_mask[body_index] = true
@@ -269,7 +269,11 @@ fn NovaCompiler::compile_raw_object(
     }
     self.context.module_.codes[body_index] = code
     transient = true
-    if src.is_empty() {
+    // Component callers already supplied offsets. A transient decode only
+    // collects its own sources when no external map was provided.
+    if !self.collect_lazy_sources {
+      self.sources.get(body_index).unwrap_or([])
+    } else if src.is_empty() {
       []
     } else {
       src[:].to_owned()
