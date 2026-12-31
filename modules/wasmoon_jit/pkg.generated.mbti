@@ -330,6 +330,7 @@ pub struct CachedValidatedTiered {
   validated : @validator.ValidatedModule
   image : @artifact.Artifact
   summary : @artifact.ModuleCacheSummary
+  // private fields
 }
 
 type CompiledImageLease

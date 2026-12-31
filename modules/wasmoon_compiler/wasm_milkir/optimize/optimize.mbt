@@ -220,7 +220,7 @@ fn scalar_leaf(
     return None
   }
   if verify_ir {
-    @wasm_milkir.verify_function_with_context(callee, context)
+    @wasm_milkir.verify_wasm_dialect(callee, context)
   }
   Some({ body: callee, cost, kind, traps_or_polls, nested: [], })
 }
@@ -337,7 +337,7 @@ fn inline_calls(
         let cost = checked_leaf_cost(callee, conditional_store=arity == 1)
         if cost >= 0 {
           if verify_ir {
-            @wasm_milkir.verify_function_with_context(callee, context)
+            @wasm_milkir.verify_wasm_dialect(callee, context)
           }
           checked_templates[index] = (callee, cost)
           true
@@ -350,7 +350,7 @@ fn inline_calls(
       context.admits_function_body(index, callee) &&
       classify_structured_callee(callee) is Some(structured) {
       if verify_ir {
-        @wasm_milkir.verify_function_with_context(callee, context)
+        @wasm_milkir.verify_wasm_dialect(callee, context)
       }
       structured_templates[index] = structured
     }

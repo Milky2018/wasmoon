@@ -200,7 +200,7 @@ fn NovaCompiler::ensure_body_decoded(
       err => raise ValidationFailed(@validator.format_validation_error(err))
     }
     self.context.module_.codes[body_index] = code
-    if body_index < self.sources.length() && !src.is_empty() {
+    if self.collect_lazy_sources && !src.is_empty() {
       self.sources[body_index] = src[:].to_owned()
     }
     self.decoded_mask[body_index] = true
@@ -269,7 +269,11 @@ fn NovaCompiler::compile_raw_object(
     }
     self.context.module_.codes[body_index] = code
     transient = true
-    if src.is_empty() {
+    // Component callers already supplied offsets. A transient decode only
+    // collects its own sources when no external map was provided.
+    if !self.collect_lazy_sources {
+      self.sources.get(body_index).unwrap_or([])
+    } else if src.is_empty() {
       []
     } else {
       src[:].to_owned()
@@ -489,6 +493,12 @@ pub fn NovaCompiler::compile_single_body(
   }
   self.ensure_body_decoded(body_index) |> ignore
   let manifest = self.entry_manifest()
+  let request : NovaPromotion = {
+    body: body_index,
+    nova: self,
+    ordinal: osr_ordinal,
+    emitted: None,
+  }
   let plan : CompilationPlan = {
     code: self.context.module_,
     manifest,
@@ -503,7 +513,7 @@ pub fn NovaCompiler::compile_single_body(
     } else {
       Some(i => i == index || (mutable_callee is Some(check) && check(i)))
     },
-    promotion: Some((body_index, self, osr_ordinal)),
+    promotion: Some(request),
     mask: None,
     count: 1,
   }
@@ -515,11 +525,15 @@ pub fn NovaCompiler::compile_single_body(
     on_debug=None,
   )
   guard image.functions.length() == 1 &&
-    image.functions[0].identity.function_index == index else {
+    image.functions[0].identity.function_index == index &&
+    request.emitted is Some(emitted) else {
     raise LoweringFailed(index, "unexpected tier-up image")
   }
   let function = image.functions[0]
-  let code = if osr_ordinal != 0 {
+  // Only OSR appends an entry stub and needs a new verified object.
+  let (code, object) = if osr_ordinal == 0 {
+    (function, emitted)
+  } else {
     let bytes = self.context.osr_code(
       index,
       function.identity.signature,
@@ -527,24 +541,23 @@ pub fn NovaCompiler::compile_single_body(
     ) catch {
       e => raise LoweringFailed(index, e.to_string())
     }
-    { ..function, entry_offset: function.code.length(), code: bytes, }
-  } else {
-    function
-  }
-  let object = @code_object.build(
-    if self.context.arm {
-      AArch64
-    } else {
-      X64
-    },
-    code.code,
-    relocations=code.relocations,
-    sources=code.sources,
-    traps=code.traps,
-    safepoints=code.safepoints,
-    unwind=code.unwind,
-  ) catch {
-    e => raise LoweringFailed(index, "Nova code object: \{e}")
+    let code = {
+      ..function,
+      entry_offset: function.code.length(),
+      code: bytes,
+    }
+    let object = @code_object.build(
+      emitted.architecture(),
+      code.code,
+      relocations=code.relocations,
+      sources=code.sources,
+      traps=code.traps,
+      safepoints=code.safepoints,
+      unwind=code.unwind,
+    ) catch {
+      e => raise LoweringFailed(index, "Nova code object: \{e}")
+    }
+    (code, object)
   }
   {
     function_index: index,

@@ -45,6 +45,32 @@ test "Nova compact ranges match exported sites and exclude synthetic code on bot
 }
 
 ///|
+test "Nova preserves supplied trap offsets when decoding a lazy body" {
+  let bytes = @encoder.encode_bytes(
+    @core_wat.parse("(module (func unreachable))"),
+  )
+  let input = @validator.ValidatedModule::from_skeleton(
+    @parser.parse_module_skeleton(bytes),
+  )
+  let (_, sources) = @parser.parse_module_with_sources(bytes)
+  let site = sources[0][0]
+  let offset = site.byte_offset + 100
+  sources[0][0] = { ..site, byte_offset: offset, }
+  for target in [NativeTarget::AArch64, X64] {
+    let compiler = NovaCompiler::prepare(
+      input,
+      target,
+      instruction_sources=sources,
+    )
+    let body = compiler.compile_single_body(0)
+    let trap = body.object.traps()[0]
+    assert_eq(trap.source.unwrap().byte_offset, Some(offset.to_int64()))
+    input.function_with_sources_checked(0) |> ignore
+    assert_eq(compiler.ensure_body_decoded(0)[0].byte_offset, offset)
+  }
+}
+
+///|
 test "Nova defers hashing the binary until a cache or exported artifact needs it" {
   let bytes = @encoder.encode_bytes(@core_wat.parse("(module (func nop))"))
   let input = @validator.ValidatedModule::from_skeleton(
@@ -571,11 +597,18 @@ test "Nova OSR uses a private signature and original byte offsets on both target
         r.target is External({ name: "nova.bridge", })
       }),
     )
-    let osr = c.compile_entry(0, optimize=true, osr_ordinal=4).functions[0]
+    let resumed = c.compile_single_body(0, optimize=true, osr_ordinal=4)
+    let osr = resumed.to_artifact(c).functions[0]
+    assert_true(resumed.entry_offset > 0)
+    assert_eq(resumed.entry_offset, osr.entry_offset)
+    assert_eq(resumed.object.code(), osr.code)
     assert_eq(osr.identity.signature.params, [I32, I64])
     let offset = sources[0].last().unwrap().byte_offset.to_int64()
     assert_true(osr.sources.any(s => s.source.byte_offset == Some(offset)))
-    let ordinary = c.compile_entry(0, optimize=true).functions[0]
+    let stable = c.compile_single_body(0, optimize=true)
+    let ordinary = stable.to_artifact(c).functions[0]
+    assert_eq(stable.entry_offset, 0)
+    assert_eq(stable.object.code(), ordinary.code)
     assert_eq(ordinary.identity.signature.params, [I32])
   }
 }

@@ -1,4 +1,23 @@
 ///|
+test "AArch64 linker tracks duplicates across an out-of-order relocation" {
+  let code = Array::make(32, b'\x00')
+  let records : Array[@aarch64_target.AArch64Reloc[String]] = [
+    AArch64Reloc(0, Absolute64, "a"),
+    AArch64Reloc(16, Absolute64, "b"),
+    AArch64Reloc(8, Absolute64, "c"),
+  ]
+  @aarch64_target.prepare_aarch64_link(code, records) |> ignore
+  records.push(AArch64Reloc(16, Absolute64, "d"))
+  try @aarch64_target.prepare_aarch64_link(code, records) catch {
+    InvalidCodeObject(message~) =>
+      inspect(message, content="duplicate relocation offset 16")
+    e => fail(e.to_string())
+  } noraise {
+    _ => fail("accepted duplicate offset")
+  }
+}
+
+///|
 test "AArch64 link plans share veneers and preserve branch kinds" {
   let code : Array[Byte] = [
     b'\x00', b'\x00', b'\x00', b'\x94', b'\x00', b'\x00', b'\x00', b'\x14',

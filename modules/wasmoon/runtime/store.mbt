@@ -1243,8 +1243,7 @@ pub fn Store::register_instance(
   }
   let lease_index = self.instance_leases.length()
   let admission = admission.unwrap_or_else(() => self.reserve_instance())
-  guard physical_equal(admission.owner, self.closed) else { raise ForeignStore }
-  guard !admission.consumed.val else { raise InvalidHandle }
+  self.check_instance_admission(admission)
   admission.consumed.val = true
   if admission.lease is Some(lease) {
     self.instance_leases.push(lease)

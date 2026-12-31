@@ -62,9 +62,7 @@ fn instantiate_fresh_module(
   errdefer store.close()
   let admission = store.reserve_instance(validated~)
   defer admission.cancel()
-  if validated.uses_continuation_gc_storage() {
-    raise UnsupportedGcContinuationStorage
-  }
+  check_execution_capabilities(validated)
   let mod = validated.declaration_snapshot()
   store.set_module_types(mod.types, rec_groups=mod.type_rec_groups)
   let instance = allocate_core_instance(
@@ -578,15 +576,27 @@ pub fn validate_imports_with_diagnostics(
   imports : @runtime.Imports,
 ) -> ImportDiagnosticsResult raise @runtime.RuntimeError {
   imports.check_store(store)
-  let work = store.admit_module_work(mod)
-  defer (if work is Some(lease) { lease.release() })
-  let validated = validate_execution_module(mod)
-  let mod = validated.snapshot()
+  let (validated, admission) = store.admit_execution_module(
+    mod,
+    diagnostics=true,
+  )
+  defer admission.cancel()
+  diagnose_imports(store, validated, imports)
+}
+
+///|
+fn diagnose_imports(
+  store : @runtime.Store,
+  validated : @validator.ValidatedModule,
+  imports : @runtime.Imports,
+  resolved? : CoreAddresses,
+) -> ImportDiagnosticsResult {
+  let mod = validated.declaration_snapshot()
   let result = ImportDiagnosticsResult()
   for import_index, imp in mod.imports {
     let expected_kind = import_desc_kind(imp.desc)
-    let resolved = imports.resolve(imp.mod_name, imp.name)
-    guard resolved is Some(extern_val) else {
+    let binding = imports.resolve(imp.mod_name, imp.name)
+    guard binding is Some(extern_val) else {
       push_import_diagnostic(
         result,
         import_index,
@@ -625,6 +635,8 @@ pub fn validate_imports_with_diagnostics(
         mismatch.actual,
         "import \{imp.mod_name}.\{imp.name} \{mismatch.message}",
       )
+    } else if resolved is Some(addresses) {
+      addresses.add_import(extern_val)
     }
   }
   result
@@ -644,13 +656,26 @@ pub fn instantiate_module_with_import_diagnostics(
   mod : @types.Module,
   imports : @runtime.Imports,
 ) -> InstantiateWithImportDiagnosticsResult {
-  let diagnostics = validate_imports_with_diagnostics(store, mod, imports) catch {
+  // No host code runs between resolving the imports and allocating the instance.
+  let resolved = CoreAddresses()
+  let (validated, admission) = try {
+    imports.check_store(store)
+    store.admit_execution_module(mod, diagnostics=true)
+  } catch {
     e => return RuntimeFailure(normalize_runtime_error(e))
   }
+  defer admission.cancel()
+  let diagnostics = diagnose_imports(store, validated, imports, resolved~)
   if !diagnostics.ok {
     return ImportError(diagnostics)
   }
-  let instance = instantiate_module_with_imports(store, mod, imports) catch {
+  let instance = instantiate_linked(
+    store,
+    validated,
+    imports,
+    admission~,
+    resolved~,
+  ) catch {
     e => return RuntimeFailure(normalize_runtime_error(e))
   }
   Ok(instance)
@@ -665,11 +690,11 @@ pub fn instantiate_module_with_imports_unstarted(
   imports : @runtime.Imports,
 ) -> @runtime.ModuleInstance raise @runtime.RuntimeError {
   imports.check_store(store)
-  let admission = store.reserve_instance(module_=mod)
+  let (validated, admission) = store.admit_execution_module(mod)
   errdefer admission.cancel()
   instantiate_validated_module_with_imports_unstarted(
     store,
-    validate_execution_module(mod),
+    validated,
     imports,
     admission~,
   )
@@ -699,6 +724,7 @@ fn instantiate_validated_module_with_imports_impl(
   validated : @validator.ValidatedModule,
   imports : @runtime.Imports,
   admission? : @runtime.InstanceAdmission,
+  resolved? : CoreAddresses,
 ) -> @runtime.ModuleInstance raise @runtime.RuntimeError {
   imports.check_store(store)
   let admission = admission.unwrap_or_else(() => {
@@ -706,13 +732,21 @@ fn instantiate_validated_module_with_imports_impl(
   })
   store.check_instance_admission(admission, validated~)
   errdefer admission.cancel()
-  if validated.uses_continuation_gc_storage() {
-    raise UnsupportedGcContinuationStorage
-  }
+  check_execution_capabilities(validated)
   let mod = validated.declaration_snapshot()
   // Set module types for GC support
   store.set_module_types(mod.types, rec_groups=mod.type_rec_groups)
 
+  if resolved is Some(addresses) {
+    return allocate_core_instance(
+      store,
+      validated,
+      mod,
+      admission,
+      addresses,
+      Linked,
+    )
+  }
   let addresses = CoreAddresses()
   for imp in mod.imports {
     guard imports.resolve(imp.mod_name, imp.name) is Some(value) &&
@@ -722,13 +756,7 @@ fn instantiate_validated_module_with_imports_impl(
     if check_import_type(store, mod, imp, value) is Some(mismatch) {
       raise mismatch.runtime_error
     }
-    match value {
-      Func(addr) => addresses.functions.push(addr)
-      Memory(addr) => addresses.memories.push(addr)
-      Table(addr) => addresses.tables.push(addr)
-      Global(addr) => addresses.globals.push(addr)
-      Tag(addr) => addresses.tags.push(addr)
-    }
+    addresses.add_import(value)
   }
   allocate_core_instance(store, validated, mod, admission, addresses, Linked)
 }
@@ -753,6 +781,20 @@ priv struct CoreAddresses {
 ///|
 fn CoreAddresses::CoreAddresses() -> CoreAddresses {
   { functions: [], tables: [], memories: [], globals: [], tags: [], }
+}
+
+///|
+fn CoreAddresses::add_import(
+  self : CoreAddresses,
+  value : @runtime.ExternVal,
+) -> Unit {
+  match value {
+    Func(addr) => self.functions.push(addr)
+    Memory(addr) => self.memories.push(addr)
+    Table(addr) => self.tables.push(addr)
+    Global(addr) => self.globals.push(addr)
+    Tag(addr) => self.tags.push(addr)
+  }
 }
 
 ///|
@@ -893,9 +935,8 @@ pub fn instantiate_module_with_imports(
 ) -> @runtime.ModuleInstance raise @runtime.RuntimeError {
   store.with_instantiation(fn() raise @runtime.RuntimeError {
     imports.check_store(store)
-    let admission = store.reserve_instance(module_=mod)
+    let (validated, admission) = store.admit_execution_module(mod)
     errdefer admission.cancel()
-    let validated = validate_execution_module(mod)
     instantiate_validated_module_with_imports(
       store,
       validated,
@@ -913,12 +954,24 @@ pub fn instantiate_validated_module_with_imports(
   imports : @runtime.Imports,
   admission? : @runtime.InstanceAdmission,
 ) -> @runtime.ModuleInstance raise @runtime.RuntimeError {
+  instantiate_linked(store, validated, imports, admission?)
+}
+
+///|
+fn instantiate_linked(
+  store : @runtime.Store,
+  validated : @validator.ValidatedModule,
+  imports : @runtime.Imports,
+  admission? : @runtime.InstanceAdmission,
+  resolved? : CoreAddresses,
+) -> @runtime.ModuleInstance raise @runtime.RuntimeError {
   store.with_instantiation(fn() raise @runtime.RuntimeError {
     let instance = instantiate_validated_module_with_imports_impl(
       store,
       validated,
       imports,
       admission?,
+      resolved?,
     )
     if validated.start() is Some(start_func_idx) {
       call_func_by_index(store, instance, start_func_idx, []) |> ignore
@@ -937,9 +990,8 @@ pub async fn instantiate_module_with_imports_async(
 ) -> @runtime.ModuleInstance raise @runtime.RuntimeError {
   store.with_async_instantiation(async fn() raise @runtime.RuntimeError {
     imports.check_store(store)
-    let admission = store.reserve_instance(module_=mod)
+    let (validated, admission) = store.admit_execution_module(mod)
     errdefer admission.cancel()
-    let validated = validate_execution_module(mod)
     let instance = instantiate_validated_module_with_imports_unstarted(
       store,
       validated,

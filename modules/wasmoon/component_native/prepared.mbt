@@ -43,6 +43,7 @@ pub fn prepare_native_component_code(
   let artifacts : Map[(Bytes, Int32?), PreparedComponentArtifact] = Map([])
   fn prepare(
     component : @component.Component,
+    evidence : @component_validator.ValidatedComponent,
   ) -> Unit raise @runtime_impl.ComponentRuntimeError {
     for bytes in component.core_modules {
       let (module_, instruction_sources) = @parser.parse_module_with_sources(
@@ -53,7 +54,9 @@ pub fn prepare_native_component_code(
       let memory_max = declared_component_memory_max(module_)
       let key = (bytes, memory_max)
       if !artifacts.contains(key) {
-        let validated = validate_component_core_module(module_)
+        let validated = evidence
+          .core_module(bytes)
+          .unwrap_or_else(() => validate_component_core_module(module_))
         let loaded = verify_component_artifact(
           compile_component_artifact(
             validated,
@@ -80,14 +83,14 @@ pub fn prepare_native_component_code(
       }
     }
     for child in component.components {
-      prepare(child)
+      prepare(child, evidence)
     }
   }
   for validated in components {
     let component = @component.parse_component(validated.component_bytes()) catch {
       error => raise NativeCompilationFailed(error.to_string())
     }
-    prepare(component)
+    prepare(component, validated)
   }
   { target, formbt, nan_canonicalization, artifacts, }
 }

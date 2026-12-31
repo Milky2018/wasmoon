@@ -303,39 +303,15 @@ pub fn NativeEntryTable::install_single(
     }),
   )
   let object = compiled.object
-  let has_relocs = !object.relocations().is_empty()
-  let arm_plan = if has_relocs && self.arm {
-    Some(
-      @aarch64_target.prepare_aarch64_link(object) catch {
-        e =>
-          raise @installer.JitInstallError::RelocationFailed(
-            function_index=index,
-            message=e.to_string(),
-          )
-      },
+  guard (object.architecture() == AArch64) == self.arm else {
+    raise @installer.JitInstallError::RelocationFailed(
+      function_index=index,
+      message="wrong architecture",
     )
-  } else {
-    None
   }
-  let x64_plan = if has_relocs && !self.arm {
-    Some(
-      @x64_target.prepare_x64_link(object) catch {
-        e =>
-          raise @installer.JitInstallError::RelocationFailed(
-            function_index=index,
-            message=e.to_string(),
-          )
-      },
-    )
-  } else {
-    None
-  }
-  let code_size = match (arm_plan, x64_plan) {
-    (Some(plan), _) => plan.code().length()
-    (_, Some(plan)) => plan.code().length()
-    _ => object.code().length()
-  }
-  if compiled.entry_offset < 0 || compiled.entry_offset >= code_size {
+  let plan = @installer.prepare_body_link(object, index)
+  let code_size = plan.size
+  if compiled.entry_offset < 0 || compiled.entry_offset >= object.code_size() {
     raise @installer.JitInstallError::RegistrationFailed(
       function_index=index,
       message="entry offset is outside linked code",
@@ -375,25 +351,7 @@ pub fn NativeEntryTable::install_single(
     self.arena.abort_stage()
     self.restore_arena_bytes(prev_reserved)
   })
-  let linked_array = match (arm_plan, x64_plan) {
-    (Some(plan), _) =>
-      plan.link(code_address, resolve_symbol) catch {
-        e =>
-          raise @installer.JitInstallError::RelocationFailed(
-            function_index=index,
-            message=e.to_string(),
-          )
-      }
-    (_, Some(plan)) =>
-      plan.link(code_address, resolve_symbol) catch {
-        e =>
-          raise @installer.JitInstallError::RelocationFailed(
-            function_index=index,
-            message=e.to_string(),
-          )
-      }
-    _ => object.code()
-  }
+  let linked_array = plan.link(index, code_address, resolve_symbol)
   let bytes = Bytes::from_array(linked_array[:])
   guard self.arena.commit_body(bytes, code_size) is Some(slab_commit) else {
     raise @installer.JitInstallError::ProtectionFailed(function_index=index)
@@ -428,7 +386,7 @@ pub fn NativeEntryTable::install_single(
   }
   errdefer self.rollback_last_body(installed)
   if optimize && osr_ordinal == 0 && cache is Some(c) {
-    c.record(compiler, compiled.to_artifact(compiler))
+    c.record(compiler, compiled.to_artifact(compiler), object~)
   }
   installed
 }
@@ -485,6 +443,7 @@ pub fn NativeEntryTable::install(
 fn NativeEntryTable::install_image(
   self : NativeEntryTable,
   artifact : @artifact.Artifact,
+  objects? : Map[Int32, @code_object.UnlinkedCodeObject],
   optimize~ : Bool,
   code_quota~ : @jit_ffi.Quota?,
 ) -> InstalledCode raise Error {
@@ -493,7 +452,11 @@ fn NativeEntryTable::install_image(
   // directly, so a module-sized PreparedSafepoints table would be redundant.
   let compatibility = jit_artifact_compatibility(artifact.manifest)
   compatibility.runtime_symbols.push(ExternalSymbol("nova.bridge"))
-  let loaded = @artifact_loader.verify_artifact(artifact, compatibility)
+  let loaded = match objects {
+    Some(objects) =>
+      @artifact_loader.assemble_tiered_image(artifact, compatibility, objects)
+    None => @artifact_loader.verify_artifact(artifact, compatibility)
+  }
   // Symbolic edges bind to this instance's current targets.
   let runtime = self.runtime
   for imp in artifact.imports {

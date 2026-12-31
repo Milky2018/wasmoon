@@ -80,6 +80,88 @@ pub fn image_layout(functions : Array[FunctionCode]) -> ImageLayout? {
 }
 
 ///|
+fn layout_body(
+  body_size : Int32,
+  relocations : Array[@code_object.Relocation],
+  small_veneers : Array[(@code_object.RelocationTarget, Int64, Int32)],
+  large_veneers : Map[(@code_object.RelocationTarget, Int64), Int32],
+) -> (Int64, Array[Int32]) {
+  let mut length = body_size.to_int64()
+  let reloc_count = relocations.length()
+  if reloc_count > 0 {
+    let slots = Array::make(reloc_count, -1)
+    if reloc_count <= 8 {
+      small_veneers.clear()
+      for j, r in relocations {
+        let width = match r.kind {
+          AArch64Call26 | AArch64Jump26 =>
+            @aarch64.AARCH64_VENEER_SIZE.to_int64()
+          X64PcRelative32 => @x64.X64_VENEER_SIZE.to_int64()
+          _ => continue
+        }
+        let mut found = -1
+        for entry in small_veneers {
+          if entry.1 == r.addend && entry.0 == r.target {
+            found = entry.2
+            break
+          }
+        }
+        if found >= 0 {
+          slots[j] = found
+        } else {
+          let offset = length.to_int()
+          small_veneers.push((r.target, r.addend, offset))
+          length += width
+          slots[j] = offset
+        }
+      }
+    } else {
+      large_veneers.clear()
+      for j, r in relocations {
+        let width = match r.kind {
+          AArch64Call26 | AArch64Jump26 =>
+            @aarch64.AARCH64_VENEER_SIZE.to_int64()
+          X64PcRelative32 => @x64.X64_VENEER_SIZE.to_int64()
+          _ => continue
+        }
+        let key = (r.target, r.addend)
+        slots[j] = match large_veneers.get(key) {
+          Some(offset) => offset
+          None => {
+            let offset = length.to_int()
+            large_veneers[key] = offset
+            length += width
+            offset
+          }
+        }
+      }
+    }
+    return (length, slots)
+  }
+  (length, [])
+}
+
+///|
+/// Use the image layout's veneer sharing rules for a standalone body.
+pub fn body_layout(
+  body_size : Int32,
+  relocations : Array[@code_object.Relocation],
+) -> (Int32, Array[Int32])? {
+  if body_size < 0 {
+    return None
+  }
+  if relocations.is_empty() {
+    return Some((body_size, []))
+  }
+  let (size, slots) = layout_body(body_size, relocations, [], {})
+  if size > 0x7fffffffL {
+    None
+  } else {
+    Some((size.to_int(), slots))
+  }
+}
+
+///|
 fn image_layout_with_lengths(
   functions : Array[FunctionCode],
   sizes : Array[Int32]?,
@@ -104,58 +186,13 @@ fn image_layout_with_lengths(
   let mut size = 0L
   let mut code_bytes = 0
   for i, function in functions {
-    let mut length = body_lengths[i].to_int64()
-    let reloc_count = function.relocations.length()
-    if reloc_count > 0 {
-      let slots = Array::make(reloc_count, -1)
-      if reloc_count <= 8 {
-        small_veneers.clear()
-        for j, r in function.relocations {
-          let width = match r.kind {
-            AArch64Call26 | AArch64Jump26 =>
-              @aarch64.AARCH64_VENEER_SIZE.to_int64()
-            X64PcRelative32 => @x64.X64_VENEER_SIZE.to_int64()
-            _ => continue
-          }
-          let mut found = -1
-          for entry in small_veneers {
-            if entry.1 == r.addend && entry.0 == r.target {
-              found = entry.2
-              break
-            }
-          }
-          if found >= 0 {
-            slots[j] = found
-          } else {
-            let offset = length.to_int()
-            small_veneers.push((r.target, r.addend, offset))
-            length += width
-            slots[j] = offset
-          }
-        }
-      } else {
-        large_veneers.clear()
-        for j, r in function.relocations {
-          let width = match r.kind {
-            AArch64Call26 | AArch64Jump26 =>
-              @aarch64.AARCH64_VENEER_SIZE.to_int64()
-            X64PcRelative32 => @x64.X64_VENEER_SIZE.to_int64()
-            _ => continue
-          }
-          let key = (r.target, r.addend)
-          slots[j] = match large_veneers.get(key) {
-            Some(offset) => offset
-            None => {
-              let offset = length.to_int()
-              large_veneers[key] = offset
-              length += width
-              offset
-            }
-          }
-        }
-      }
-      veneer_offsets[i] = slots
-    }
+    let (length, slots) = layout_body(
+      body_lengths[i],
+      function.relocations,
+      small_veneers,
+      large_veneers,
+    )
+    veneer_offsets[i] = slots
     size = (size + 63L) & -64L
     if size + length > 0x7fffffffL {
       return None

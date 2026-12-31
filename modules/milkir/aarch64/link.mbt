@@ -72,9 +72,8 @@ fn encode_int_binary_immediate(
 pub fn prepare_aarch64_link(
   object : @code_object.UnlinkedCodeObject,
 ) -> @hw.AArch64LinkPlan[@code_object.RelocationTarget] raise @hw.AArch64LinkError {
-  object.verify() catch {
-    error => raise InvalidCodeObject(message=error.to_string())
-  }
+  // UnlinkedCodeObject owns a verified snapshot. The target linker still
+  // checks the raw relocation records produced by the conversion below.
   if object.architecture() != AArch64 {
     raise InvalidCodeObject(message="expected an AArch64 code object")
   }

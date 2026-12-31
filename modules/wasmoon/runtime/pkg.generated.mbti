@@ -542,6 +542,7 @@ pub struct Store {
   // private fields
 }
 pub fn Store::Store(nan_canonicalization? : Bool, interpreter_limits? : InterpreterLimits, resource_budget? : ResourceBudget?) -> Self raise RuntimeError
+pub fn Store::admit_execution_module(Self, @types.Module, diagnostics? : Bool) -> (@validator.ValidatedModule, InstanceAdmission) raise RuntimeError
 pub fn Store::admit_module_work(Self, @types.Module) -> ResourceLease? raise RuntimeError
 pub fn Store::alloc_array(Self, Int32, Array[@types.Value], instance? : ModuleInstance) -> Int32 raise RuntimeError
 pub fn Store::alloc_array_repeated(Self, Int32, Int32, @types.Value, instance? : ModuleInstance) -> Int32 raise RuntimeError

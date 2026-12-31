@@ -177,6 +177,8 @@ pub fn verify_function(@milkir.Function) -> Unit raise @milkir.VerifyError
 
 pub fn verify_function_with_context(@milkir.Function, WasmValidationContext) -> Unit raise @milkir.VerifyError
 
+pub fn verify_wasm_dialect(@milkir.Function, WasmValidationContext) -> Unit raise @milkir.VerifyError
+
 pub fn wasm_externref_type() -> @milkir.Type
 
 pub fn wasm_funcref_type() -> @milkir.Type

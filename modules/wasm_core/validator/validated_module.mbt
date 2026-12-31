@@ -82,7 +82,8 @@ pub fn types_declare_continuation_gc_storage(
 }
 
 ///|
-fn detect_continuation_gc_storage(module_ : @types.Module) -> Bool {
+/// Inspect raw module syntax when no validation evidence is available.
+pub fn detect_continuation_gc_storage(module_ : @types.Module) -> Bool {
   if !types_declare_continuation_gc_storage(module_.types[:]) {
     return false
   }

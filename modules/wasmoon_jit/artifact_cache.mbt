@@ -262,7 +262,9 @@ pub struct CachedValidatedJIT {
 pub struct CachedValidatedTiered {
   path : String
   validated : @validator.ValidatedModule
+  // Public inspection must not expose the arrays used for cache installation.
   image : @artifact.Artifact
+  priv loaded : @artifact_loader.LoadedArtifact
   summary : @artifact.ModuleCacheSummary
 }
 
@@ -303,11 +305,9 @@ pub fn try_load_skeleton_tiered_cache(
     available_cpu_features: host_cpu_features(),
   }
   let loaded = try {
-    match @artifact_loader.load_artifact_file(path, compatibility) {
-      Some(artifact) => {
-        artifact.verify_cold_diagnostics()
-        artifact
-      }
+    match
+      @artifact_loader.load_artifact_file(path, compatibility, materialize=true) {
+      Some(artifact) => artifact
       None => return None
     }
   } catch {
@@ -330,7 +330,7 @@ pub fn try_load_skeleton_tiered_cache(
   if on_debug is Some(log) {
     log("Tiered: skeleton cache summary hit \{path}")
   }
-  Some({ path, validated, image: loaded.artifact(), summary, })
+  Some({ path, validated, image: loaded.snapshot().metadata, loaded, summary, })
 }
 
 ///|

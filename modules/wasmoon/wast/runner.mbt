@@ -397,7 +397,7 @@ fn WastContext::validate_module_for_wast(
   } else {
     @validator.ValidatedModule::new(module_, features=self.features)
   }
-  @executor.validate_continuation_gc_storage(module_)
+  @executor.check_execution_capabilities(validated)
   validated
 }
 

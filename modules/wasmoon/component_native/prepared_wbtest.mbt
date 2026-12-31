@@ -9,6 +9,22 @@ fn prepared_test_component(
 }
 
 ///|
+test "component validation follows the decoded binary, never a host definition" {
+  let component = prepared_test_component("(component (core module (func)))")
+  let bytes = @component.parse_component(component.component_bytes()).core_modules[0]
+  let store = @runtime.Store()
+  defer store.close()
+  let original = @runtime_impl.CoreModuleDefinition::decode(store, bytes)
+  assert_true(original.with_validation(component).validation() is Some(_))
+  let replacement = @runtime_impl.CoreModuleDefinition::decode(
+    store, b"\x00asm\x01\x00\x00\x00",
+  )
+  assert_true(replacement.with_validation(component).validation() is None)
+  let host : @runtime_impl.CoreModuleDefinition = HostModule(original.syntax())
+  assert_true(host.with_validation(component).validation() is None)
+}
+
+///|
 test "prepared code avoids compilation across independent live Stores" {
   let component = prepared_test_component(
     (

@@ -1496,6 +1496,26 @@ pub fn NativeCompiler::compile_wasm_body_artifact_function(
   signature~ : @native.Signature,
   diagnostics~ : NativeObserver? = None,
 ) -> @artifact.FunctionCode raise JitPipelineError {
+  self.compile_body_code(
+    function,
+    validation_context,
+    function_index~,
+    signature~,
+    diagnostics~,
+    promotion=None,
+  )
+}
+
+///|
+fn NativeCompiler::compile_body_code(
+  self : NativeCompiler,
+  function : @milkir.Function,
+  validation_context : @wasm_milkir.WasmValidationContext,
+  function_index~ : Int32,
+  signature~ : @native.Signature,
+  diagnostics~ : NativeObserver?,
+  promotion~ : NovaPromotion?,
+) -> @artifact.FunctionCode raise JitPipelineError {
   if function_index < 0 {
     raise InvalidFunctionIndex(index=function_index)
   }
@@ -1506,6 +1526,9 @@ pub fn NativeCompiler::compile_wasm_body_artifact_function(
     diagnostics~,
     record_metrics=@perf.enabled(),
   )
+  if promotion is Some(request) {
+    request.emitted = Some(object)
+  }
   let packaging_tick = detail_metrics_tick(@perf.enabled())
   let result = artifact_function_from_code_object(
     object,

@@ -96,9 +96,7 @@ fn validate_run_input(
   features : @validator.WasmFeatures,
 ) -> @validator.ValidatedModule raise {
   let validated = validate_module_for_execution(module_, features~)
-  if features.stack_switching && features.gc {
-    @executor.validate_continuation_gc_storage(module_)
-  }
+  @executor.check_execution_capabilities(validated)
   validated
 }
 
@@ -350,12 +348,8 @@ async fn load_run_module_input(
               "\{ValidateModuleError(@options.validation_message(err))}",
             )
         }
-        if features.stack_switching &&
-          features.gc &&
-          validated.uses_continuation_gc_storage() {
-          raise ValidateFailed(
-            @runtime.RuntimeError::UnsupportedGcContinuationStorage.to_string(),
-          )
+        @executor.check_execution_capabilities(validated) catch {
+          e => raise ValidateFailed(e.to_string())
         }
         if !preload {
           @logger.debug(

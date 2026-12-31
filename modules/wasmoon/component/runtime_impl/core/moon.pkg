@@ -2,4 +2,6 @@ import {
   "Milky2018/wasmoon/executor",
   "Milky2018/wasmoon/runtime",
   "Milky2018/wasm_core/types",
+  "Milky2018/wasm_core/validator" @core_validator,
+  "Milky2018/wasm_component/validator" @component_validator,
 }

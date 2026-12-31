@@ -133,7 +133,16 @@ test "guest continuation GC capability: unused storage types remain valid" {
     #|)
   // The module is valid WebAssembly; the restriction belongs to the engine.
   let used_module = @wat.parse(used)
-  @validator.validate_module(used_module, features~)
+  let validated = @validator.ValidatedModule::new(used_module, features~)
+  @executor.check_execution_capabilities(
+    @validator.ValidatedModule::new(@wat.parse(unused), features~),
+  )
+  try @executor.check_execution_capabilities(validated) catch {
+    UnsupportedGcContinuationStorage => ()
+    error => fail(error.to_string())
+  } noraise {
+    _ => fail("expected a capability error before instantiation")
+  }
   let store = @runtime.Store()
   defer store.close()
   try

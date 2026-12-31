@@ -47,6 +47,8 @@ pub const FEATURE_BIT_TAIL_CALL : Int32 = 8192
 
 pub const FEATURE_BIT_THREADS : Int32 = 1024
 
+pub fn detect_continuation_gc_storage(@types.Module) -> Bool
+
 pub fn format_validation_error(ValidationError) -> String
 
 pub fn measure_module_compilation_units(@types.Module) -> (Int64, Int32)

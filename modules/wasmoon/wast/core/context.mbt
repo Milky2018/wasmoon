@@ -67,7 +67,7 @@ impl WastEngine for CoreWastContext with fn validate(self, module_) {
     module_,
     features=self.features,
   )
-  @executor.validate_continuation_gc_storage(module_)
+  @executor.check_execution_capabilities(validated)
   validated
 }
 

@@ -67,6 +67,17 @@ test "embedded core module validation drops Section-10 AST bodies while retainin
   let component = @component.parse_component(Bytes::from_array(comp_buf))
   let scope = ComponentScope::root(ComponentValidationConfig::default())
   ignore(validate_component_with_scope(component, scope))
+  let accepted = scope.validated_core_by_bytes.get(core_bytes).unwrap()
+  let nested = scope.nested_scope()
+  ignore(validate_component_with_scope(component, nested))
+  assert_true(
+    physical_equal(
+      accepted,
+      nested.validated_core_by_bytes.get(core_bytes).unwrap(),
+    ),
+  )
+  assert_eq(scope.core.modules.length(), 1)
+  assert_eq(nested.core.modules.length(), 1)
   let header = scope.core.modules[0].definition.unwrap()
   inspect(header.funcs.length(), content="1")
   inspect(header.exports.length(), content="1")

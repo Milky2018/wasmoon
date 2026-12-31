@@ -154,7 +154,9 @@ fn load_component_jit_context(
   }
   if prepared is None && engine is (Tiered | Nova) {
     on_compile()
-    let validated = validate_component_core_module(module_)
+    let validated = definition
+      .validation()
+      .unwrap_or_else(() => validate_component_core_module(module_))
     return @core_jit.bind_engine(
       store,
       validated,
@@ -187,7 +189,11 @@ fn load_component_jit_context(
       )
     None => {
       on_compile()
-      let validated = validate_component_core_module(lowered_module)
+      let validated = if !rewritten && definition.validation() is Some(accepted) {
+        accepted
+      } else {
+        validate_component_core_module(lowered_module)
+      }
       let loaded = verify_component_artifact(
         compile_component_artifact(
           validated,

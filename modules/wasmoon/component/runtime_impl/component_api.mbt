@@ -110,6 +110,7 @@ pub impl Show for CoreInstance with fn output(_self, logger) {
 /// `Component(closure)` extern around an unchecked component.
 struct ComponentClosure {
   component : Component
+  evidence : @component_validator.ValidatedComponent
   outer_stack : Array[ComponentInstance]
 }
 
@@ -531,7 +532,10 @@ pub fn ComponentLinker::add_component(
   let isolated = @component.parse_component(component.component_bytes()) catch {
     e => raise ComponentParseError(e.to_string())
   }
-  self.add_import(name, Component({ component: isolated, outer_stack: [], }))
+  self.add_import(
+    name,
+    Component({ component: isolated, evidence: component, outer_stack: [], }),
+  )
 }
 
 ///|
@@ -609,7 +613,16 @@ pub fn ComponentLinker::instantiate(
       let isolated = @component.parse_component(bytes) catch {
         e => raise ComponentParseError(e.to_string())
       }
-      instantiate_component(self, name, isolated, Map([]), [], [], staged)
+      instantiate_component(
+        self,
+        name,
+        isolated,
+        component,
+        Map([]),
+        [],
+        [],
+        staged,
+      )
     },
     rollback=fn() { transaction.rollback() },
   )

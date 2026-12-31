@@ -392,24 +392,65 @@ priv enum InstallFailurePoint {
 }
 
 ///|
-fn link_function(
+/// Only a verified code object can provide the bytes and relocation records.
+/// Keep its veneer slots private until the arena assigns an address.
+pub struct BodyLinkPlan {
+  size : Int32
+  priv object : @code_object.UnlinkedCodeObject
+  priv relocations : Array[@code_object.Relocation]
+  priv veneers : Array[Int32]
+}
+
+///|
+pub fn prepare_body_link(
   object : @code_object.UnlinkedCodeObject,
   function_index : Int32,
-  code_address : Int64,
+) -> BodyLinkPlan raise JitInstallError {
+  let relocations = object.relocations()
+  guard @artifact.body_layout(object.code_size(), relocations)
+    is Some((size, veneers)) else {
+    raise RelocationFailed(function_index~, message="code image too large")
+  }
+  { size, object, relocations, veneers, }
+}
+
+///|
+pub fn BodyLinkPlan::link(
+  self : BodyLinkPlan,
+  function_index : Int32,
+  address : Int64,
   resolver : (@code_object.RelocationTarget) -> Int64?,
 ) -> Array[Byte] raise JitInstallError {
-  match object.architecture() {
-    AArch64 =>
-      @aarch64_target.prepare_aarch64_link(object).link(code_address, resolver) catch {
-        error =>
-          raise RelocationFailed(function_index~, message=error.to_string())
-      }
-    X64 =>
-      @x64_target.prepare_x64_link(object).link(code_address, resolver) catch {
-        error =>
-          raise RelocationFailed(function_index~, message=error.to_string())
-      }
+  if address < 0L ||
+    (self.object.architecture() == AArch64 && address % 4L != 0L) {
+    raise RelocationFailed(function_index~, message="invalid code base")
   }
+  let code = self.object.code()
+  if self.relocations.is_empty() {
+    return code
+  }
+  for _ in code.length()..<self.size {
+    code.push(b'\x00')
+  }
+  patch_relocations(
+    function_index,
+    self.relocations,
+    address,
+    self.veneers,
+    resolver,
+    at => {
+      code[at].to_uint() |
+      (code[at + 1].to_uint() << 8) |
+      (code[at + 2].to_uint() << 16) |
+      (code[at + 3].to_uint() << 24)
+    },
+    (at, value, width) => {
+      for i in 0..<width {
+        code[at + i] = (value >> (8 * i)).to_byte()
+      }
+    },
+  )
+  code
 }
 
 ///|
@@ -442,10 +483,31 @@ fn patch_mapped_function(
   write : (Int32, Int64, Int32) -> Unit,
   default_code_addresses~ : FixedArray[Int64] = [],
 ) -> Unit raise JitInstallError {
-  let function_index = function.identity.function_index
-  for i, r in function.relocations {
-    guard lookup_relocation_address(r.target, default_code_addresses, resolved)
-      is Some(symbol) else {
+  patch_relocations(
+    function.identity.function_index,
+    function.relocations,
+    address,
+    veneers,
+    target => {
+      lookup_relocation_address(target, default_code_addresses, resolved)
+    },
+    read,
+    write,
+  )
+}
+
+///|
+fn patch_relocations(
+  function_index : Int32,
+  relocations : Array[@code_object.Relocation],
+  address : Int64,
+  veneers : Array[Int32],
+  resolve : (@code_object.RelocationTarget) -> Int64?,
+  read : (Int32) -> UInt32,
+  write : (Int32, Int64, Int32) -> Unit,
+) -> Unit raise JitInstallError {
+  for i, r in relocations {
+    guard resolve(r.target) is Some(symbol) else {
       raise RelocationFailed(
         function_index~,
         message="unresolved relocation \{i}",
@@ -824,9 +886,13 @@ fn install_artifact_with_failure(
     let bytes = if function.relocations.is_empty() {
       object.code()
     } else {
-      link_function(object, function_index, base + offset.to_int64(), target => {
-        lookup_relocation_address(target, default_code_addresses, resolved)
-      })
+      prepare_body_link(object, function_index).link(
+        function_index,
+        base + offset.to_int64(),
+        target => {
+          lookup_relocation_address(target, default_code_addresses, resolved)
+        },
+      )
     }
     if bytes.length() != lengths[index] {
       raise RelocationFailed(

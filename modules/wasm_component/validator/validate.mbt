@@ -20,6 +20,9 @@ fn ComponentScope::validate_core_module(
   self : ComponentScope,
   payload : Bytes,
 ) -> Unit raise ComponentValidationError {
+  if self.validated_core_by_bytes.get(payload) is Some(cached) {
+    return self.register_core_module(cached)
+  }
   if @component.sniff_binary_kind(payload) != Some(CoreModule) {
     raise CoreModuleParseError("unknown binary version")
   }
@@ -43,6 +46,15 @@ fn ComponentScope::validate_core_module(
       )
     }
   }
+  self.register_core_module(validated)
+  self.validated_core_by_bytes[payload] = validated
+}
+
+///|
+fn ComponentScope::register_core_module(
+  self : ComponentScope,
+  validated : @core_validator.ValidatedModule,
+) -> Unit raise ComponentValidationError {
   let core_mod = validated.header_snapshot()
   check_duplicate_core_imports(core_mod.imports)
   let exports : Map[String, Int32] = Map([])
@@ -467,6 +479,7 @@ pub fn validate_component_for_instantiation_with_config(
   let snapshot = @component.parse_component(component_bytes) catch {
     e => raise section_decode_error(0, e, context="component snapshot: ")
   }
-  validate_component_with_config(snapshot, cfg)
-  { component_bytes, }
+  let scope = ComponentScope::root(cfg)
+  ignore(validate_component_with_scope(snapshot, scope))
+  { component_bytes, validated_core_by_bytes: scope.validated_core_by_bytes, }
 }

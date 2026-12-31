@@ -565,12 +565,65 @@ pub fn verify_artifact(
 }
 
 ///|
+/// Reassemble selected tiered bodies with their current imports. Only the
+/// immutable objects supply executable bytes and their associated metadata.
+/// Recheck the new image's symbols, compatibility, sizes and entry offsets.
+pub fn assemble_tiered_image(
+  image : @artifact.Artifact,
+  compatibility : ArtifactCompatibility,
+  bodies : Map[Int32, @code_object.UnlinkedCodeObject],
+) -> LoadedArtifact raise ArtifactLoadError {
+  let arch = image.manifest.target.architecture
+  let objects = Array(capacity=image.functions.length())
+  let functions = image.functions.map(f => {
+    let object = match bodies.get(f.identity.function_index) {
+      Some(obj) => obj
+      None =>
+        build_object(arch, f) catch {
+          err => raise CodeObjectInvalid(cause=err)
+        }
+    }
+    guard object.architecture() == arch &&
+      f.entry_offset >= 0 &&
+      f.entry_offset < object.code_size() &&
+      (arch != AArch64 || f.entry_offset % 4 == 0) else {
+      raise NativePreparationFailed(message="incompatible tiered body")
+    }
+    objects.push(object)
+    {
+      ..f,
+      code: object.code(),
+      relocations: object.relocations(),
+      sources: object.sources(),
+      traps: object.traps(),
+      safepoints: object.safepoints(),
+      unwind: object.unwind(),
+    }
+  })
+  let decoded = { ..image, functions, }
+  guard @artifact.image_layout(functions) is Some(layout) else {
+    raise NativePreparationFailed(
+      message="module code image exceeds the native size limit",
+    )
+  }
+  verify_image(
+    decoded,
+    compatibility,
+    layout,
+    None,
+    @artifact.DecodeLimits::default(),
+    objects~,
+  )
+}
+
+///|
 fn verify_image(
   decoded : @artifact.Artifact,
   expected : ArtifactCompatibility,
   layout : @artifact.ImageLayout,
   file : @jit_ffi.CodeFile?,
   limits : @artifact.DecodeLimits,
+  objects? : Array[@code_object.UnlinkedCodeObject],
 ) -> LoadedArtifact raise ArtifactLoadError {
   verify_artifact_compatibility(decoded, expected) catch {
     error => raise Incompatible(cause=error)
@@ -582,6 +635,8 @@ fn verify_image(
     if file is Some(file) {
       verify_file(decoded, layout, file)
       []
+    } else if objects is Some(verified) {
+      verified
     } else {
       build_verified_code_objects(decoded)
     }
@@ -606,6 +661,7 @@ fn verify_image(
 pub fn load_artifact_file(
   path : String,
   compatibility : ArtifactCompatibility,
+  materialize~ : Bool = false,
   limits~ : @artifact.DecodeLimits = @artifact.DecodeLimits::default(),
 ) -> LoadedArtifact? raise ArtifactLoadError {
   if path.contains("\u0000") {
@@ -614,6 +670,15 @@ pub fn load_artifact_file(
   let file = @jit_ffi.CodeFile::open(path, limits.max_artifact_bytes)
   if !file.available() {
     return None
+  }
+  if materialize {
+    let (decoded, layout) = @artifact.decode_tiered_image(
+      file.read(0, file.size().to_int()),
+      limits~,
+    ) catch {
+      error => raise DecodeFailed(cause=error)
+    }
+    return Some(verify_image(decoded, compatibility, layout, None, limits))
   }
   let (decoded, layout) = @artifact.decode_mapped(
     file.size(),

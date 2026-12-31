@@ -11,9 +11,11 @@ import {
 }
 
 // Values
+pub fn assemble_tiered_image(@artifact.Artifact, ArtifactCompatibility, Map[Int32, @code_object.UnlinkedCodeObject]) -> LoadedArtifact raise ArtifactLoadError
+
 pub fn load_artifact(Bytes, ArtifactCompatibility, limits? : @artifact.DecodeLimits) -> LoadedArtifact raise ArtifactLoadError
 
-pub fn load_artifact_file(String, ArtifactCompatibility, limits? : @artifact.DecodeLimits) -> LoadedArtifact? raise ArtifactLoadError
+pub fn load_artifact_file(String, ArtifactCompatibility, materialize? : Bool, limits? : @artifact.DecodeLimits) -> LoadedArtifact? raise ArtifactLoadError
 
 pub fn verify_artifact(@artifact.Artifact, ArtifactCompatibility, limits? : @artifact.DecodeLimits) -> LoadedArtifact raise ArtifactLoadError
 
