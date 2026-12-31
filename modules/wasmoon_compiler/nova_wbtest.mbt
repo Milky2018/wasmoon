@@ -110,6 +110,33 @@ test "Nova forwards integer constants without crossing arms or shifting source s
 }
 
 ///|
+test "Nova invalidates checked addresses on folded integer local writes" {
+  let wat =
+    #|(module (memory 0) (memory 1)
+    #|  (func (param i32) (result i32)
+    #|    local.get 0 i32.load 1 drop
+    #|    local.get 0
+    #|    local.get 0 i32.const 4 i32.add local.tee 0
+    #|    i32.load 1 drop
+    #|    drop
+    #|    local.get 0 i32.const 4 i32.add local.set 0
+    #|    local.get 0 i32.load 1))
+  let bytes = @encoder.encode_bytes(@core_wat.parse(wat))
+  let (m, sources) = @parser.parse_module_with_sources(bytes)
+  let tree = @validator.ValidatedModule::new(m)
+  let flat = @validator.ValidatedModule::from_skeleton(
+    @parser.parse_module_skeleton(bytes),
+  )
+  for target in [NativeTarget::AArch64, X64] {
+    let a = NovaCompiler::prepare(tree, target, instruction_sources=sources)
+    let b = NovaCompiler::prepare(flat, target).compile_function(0)
+    assert_eq(b, a.compile_function(0))
+    let checks = b.traps.filter(t => t.reason is MemoryOutOfBounds)
+    assert_eq(checks.map(t => t.source.unwrap().line), [2, 9, 17])
+  }
+}
+
+///|
 test "Nova checks deferred bodies before emitting baseline code" {
   let bytes = @encoder.encode_bytes(
     @core_wat.parse("(module (func (result i32) i64.const 0))"),

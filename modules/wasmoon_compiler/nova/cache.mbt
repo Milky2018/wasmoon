@@ -1434,16 +1434,25 @@ fn CacheState::write_cached_local(
 }
 
 ///|
+#inline
+fn CacheState::invalidate_checked_local(
+  self : CacheState,
+  slot : Int32,
+) -> Unit {
+  if self.out.checked_local is Some((_, checked_slot, _)) &&
+    checked_slot == slot {
+    self.out.checked_local = None
+  }
+}
+
+///|
 fn CacheState::write_local(
   self : CacheState,
   index : Int32,
   keep : Bool,
 ) -> Unit {
   let slot = self.local_slot(index)
-  if self.out.checked_local is Some((_, checked_slot, _)) &&
-    checked_slot == slot {
-    self.out.checked_local = None
-  }
+  self.invalidate_checked_local(slot)
   let kind = self.slot_kind[slot]
   if slot <= MAX_CACHEABLE_SLOT && kind == IntSlot {
     self.write_cached_local(self.gpr, slot, true, keep, self.pop())
@@ -1493,9 +1502,16 @@ fn CacheState::binary_target(
 }
 
 ///|
+priv enum ImmediateResult {
+  StackResult
+  SetResult
+  TeeResult
+}
+
+///|
 /// A fused local.get borrows its register without taking a stack reference.
-/// Pin it through allocation and push only the result. Otherwise replace the
-/// existing left operand in its one-word home.
+/// Pin it through allocation. A following local write can bind the result
+/// directly. With a stacked left operand, reuse its one-word home.
 fn CacheState::binary_const(
   self : CacheState,
   operation : Binary,
@@ -1503,6 +1519,7 @@ fn CacheState::binary_const(
   value : Int64,
   target_slot : SlotHint,
   cached_pid~ : Int32 = -1,
+  result~ : ImmediateResult = StackResult,
 ) -> Unit {
   let mut op = operation
   let mut k = value
@@ -1528,12 +1545,27 @@ fn CacheState::binary_const(
     let pin = if lhs_pid >= 0 { 1 << lhs_pid } else { 0 }
     self.alloc_gpr(pinned_mask=pin)
   }
-  self.gpr.claim(dst_pid)
   let dst = self.gpr.regs[dst_pid]
   let left = if cached_pid >= 0 {
-    self.push(Reg(dst))
+    if result is StackResult {
+      self.gpr.claim(dst_pid)
+      self.push(Reg(dst))
+    } else {
+      let slot = target_slot.slot()
+      self.invalidate_checked_local(slot)
+      // The input is still bound, so dst_pid is either the target's own
+      // register or a free one. Binding it cannot emit a move.
+      self.write_cached_local(
+        self.gpr,
+        slot,
+        true,
+        result is TeeResult,
+        Reg(dst),
+      )
+    }
     self.gpr.regs[cached_pid]
   } else {
+    self.gpr.claim(dst_pid)
     let lhs = self.stack[top]
     self.stack[top] = Reg(dst)
     self.read_reg(lhs, dst)

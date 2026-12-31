@@ -355,7 +355,19 @@ fn Compiler::integer_constant(
   frame.cursor += 1
   self.ordinal += 1
   cache.out.ordinal = self.ordinal
-  cache.binary_const(op, wide, n, self.next_target_slot(), cached_pid~)
+  let target = self.next_target_slot()
+  let mut result : ImmediateResult = StackResult
+  if cached_pid >= 0 && target.is_some() && target.slot() <= MAX_CACHEABLE_SLOT {
+    // Only the arithmetic emits code. Leave out.ordinal at that instruction.
+    result = if frame.body[frame.cursor] is LocalTee(_) {
+      TeeResult
+    } else {
+      SetResult
+    }
+    frame.cursor += 1
+    self.ordinal += 1
+  }
+  cache.binary_const(op, wide, n, target, cached_pid~, result~)
 }
 
 ///|
