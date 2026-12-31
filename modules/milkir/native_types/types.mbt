@@ -68,6 +68,13 @@ pub(all) struct StackObject {
 pub(all) enum Callee {
   Internal(CodeSymbol)
   External(ExternalSymbol)
+  // No result suspends the current guest. An I32 result resumes a guest
+  // and selects its handler. Both directions clobber every allocatable
+  // register and use adjacent guest/caller contexts for direct transfers.
+  StackSwitch(ExternalSymbol, ExternalSymbol)
+  // Pure machine transfer. State transitions and both landing paths live
+  // in the surrounding CFG. The operand is the guest/caller context pair.
+  StackExchange(resuming~ : Bool)
   Indirect
 }
 

@@ -277,7 +277,7 @@ pub fn[Inst, Failure] DirectLoweringState::tail_call_inputs(
   let start = match call.callee {
     Internal(_) => 0
     Indirect => 1
-    External(_) =>
+    External(_) | StackSwitch(_, _) | StackExchange(_) =>
       raise UnsupportedAbi(
         "internal tail calls cannot target an external symbol",
       )

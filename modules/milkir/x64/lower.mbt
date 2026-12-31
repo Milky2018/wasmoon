@@ -137,6 +137,27 @@ fn lower_call(
   metadata : @vcode.InstructionMetadata,
   preserve_live_for~ : @native.ExternalSymbol? = None,
 ) -> Array[@vcode.Value] raise X64LowerError {
+  if call.callee is StackExchange(resuming~) {
+    if call.protocol != Platform ||
+      !(call.signature.params is [Ptr64]) ||
+      !result_types.is_empty() ||
+      call.behavior != @native.CallBehavior::conservative() {
+      raise UnsupportedAbi(message="invalid context exchange")
+    }
+    ignore(
+      builder.append_body(
+        block,
+        StackExchange(resuming~),
+        [@vcode.Input::any(operands[0])],
+        [],
+        stack_switch_clobbers(),
+        metadata,
+      ) catch {
+        error => raise BuildFailure(cause=error)
+      },
+    )
+    return lower_call_results(builder, block, result_types, [], metadata)
+  }
   let (instruction, inputs, clobbers, locations) : (
     X64Inst,
     Array[@vcode.Input],
@@ -151,6 +172,15 @@ fn lower_call(
       }
       let target = match call.callee {
         External(symbol) => symbol
+        StackSwitch(symbol, finish) => {
+          if call.behavior != @native.CallBehavior::conservative() ||
+            !(call.signature.results is ([] | [I32])) ||
+            symbol.name.is_empty() ||
+            finish.name.is_empty() {
+            raise UnsupportedAbi(message="invalid stack switch contract")
+          }
+          symbol
+        }
         _ =>
           raise UnsupportedAbi(
             message="platform calls require a direct external symbol",
@@ -164,7 +194,8 @@ fn lower_call(
       ) catch {
         error => raise BuildFailure(cause=error)
       }
-      if preserve_live_for == Some(target) &&
+      if call.callee is External(_) &&
+        preserve_live_for == Some(target) &&
         !call.behavior.returns_twice &&
         call.signature.params is [Ptr64] &&
         call.signature.results.is_empty() &&
@@ -183,7 +214,9 @@ fn lower_call(
           platform_call_layout(call.signature.params).arguments,
           is_allocatable,
         )
-        let instruction = if call.behavior.returns_twice {
+        let instruction = if call.callee is StackSwitch(_, finish) {
+          StackSwitchCall(target, finish, call.signature)
+        } else if call.behavior.returns_twice {
           ReturnsTwicePlatformCall(target, call.signature)
         } else {
           PlatformCall(target, call.signature)
@@ -191,7 +224,11 @@ fn lower_call(
         (
           instruction,
           inputs,
-          platform_call_clobbers(),
+          if instruction is StackSwitchCall(_, _, _) {
+            stack_switch_clobbers()
+          } else {
+            platform_call_clobbers()
+          },
           result_registers.map(reg => CallResultRegister(reg)),
         )
       }
@@ -205,7 +242,7 @@ fn lower_call(
       let target = match call.callee {
         Internal(symbol) => Some(symbol)
         Indirect => None
-        External(_) =>
+        External(_) | StackSwitch(_, _) | StackExchange(_) =>
           raise UnsupportedAbi(
             message="internal calls require a code symbol or function pointer",
           )

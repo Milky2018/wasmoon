@@ -2257,6 +2257,7 @@ fn emit_register_pair_save_or_restore(
   first : @vcode.PhysicalReg,
   second : @vcode.PhysicalReg,
   offset : Int32,
+  base_reg~ : UInt32 = 31U,
 ) -> Unit {
   let base : UInt32 = match (first.class, load) {
     (Int, false) => 0xA9000000U
@@ -2270,9 +2271,92 @@ fn emit_register_pair_save_or_restore(
     base |
     (((offset / 8).reinterpret_as_uint() & 0x7FU) << 15) |
     (reg_bits(second) << 10) |
-    (31U << 5) |
+    (base_reg << 5) |
     reg_bits(first),
   )
+}
+
+///|
+fn emit_context_exchange(
+  buffer : CodeBuffer,
+  resuming : Bool,
+  native_caller~ : Bool,
+) -> Unit raise AArch64EmitError {
+  let source = if resuming { 168 } else { 0 }
+  let target = 168 - source
+  buffer.emit_word(0x910003E9U) // mov x9, sp
+  buffer.emit_word(0xF9000009U | ((source / 8).reinterpret_as_uint() << 10))
+  emit_register_pair_save_or_restore(
+    buffer,
+    false,
+    PhysicalReg(29, Int),
+    PhysicalReg(30, Int),
+    source + 88,
+    base_reg=0U,
+  )
+  if native_caller && !resuming {
+    buffer.emit_word(0xF940000AU | (42U << 10)) // ldr x10, [x0, #336] (caller_jit)
+    let skip = buffer.position()
+    buffer.emit_word(0xB500000AU) // cbnz x10, short
+    for i in 0..<10 {
+      if i == 5 {
+        continue
+      }
+      let fp = i >= 6
+      let id = if fp { 8 + (i - 6) * 2 } else { 19 + i * 2 }
+      let bank : @vcode.RegClass = if fp { FpVector } else { Int }
+      emit_register_pair_save_or_restore(
+        buffer,
+        true,
+        PhysicalReg(id, bank),
+        PhysicalReg(id + 1, bank),
+        target + 8 + 16 * i,
+        base_reg=0U,
+      )
+    }
+    patch_relative_branch(buffer, skip, buffer.position(), 19)
+  }
+  buffer.emit_word(0xF9400009U | ((target / 8).reinterpret_as_uint() << 10))
+  emit_register_pair_save_or_restore(
+    buffer,
+    true,
+    PhysicalReg(29, Int),
+    PhysicalReg(30, Int),
+    target + 88,
+    base_reg=0U,
+  )
+  buffer.emit_word(0x9100013FU) // mov sp, x9
+  // A JIT peer resumes at a different PC from the caller's return stack.
+  buffer.emit_word(if native_caller { 0xD65F03C0U } else { 0xD61F03C0U }) // ret / br x30
+}
+
+///|
+/// The two contexts use stack_switch_aarch64.S offsets. A direct transfer
+/// exchanges SP, FP and the local BL's return PC. Native resumers still need
+/// their entire ABI-preserved register set restored.
+fn emit_stack_switch(
+  buffer : CodeBuffer,
+  resuming : Bool,
+  finish : @native.ExternalSymbol,
+) -> Unit raise AArch64EmitError {
+  if resuming {
+    buffer.emit_word(0xF240001FU)
+  } // tst x0, #1
+  let managed = buffer.position()
+  buffer.emit_word(if resuming { 0x54000001U } else { 0xB4000000U }) // b.ne or cbz x0
+  buffer.emit_word(0x94000003U) // bl swap
+  buffer.relocations.push(
+    Relocation(buffer.position(), AArch64Call26, External(finish)),
+  )
+  buffer.emit_word(0x94000000U)
+  let done = buffer.position()
+  buffer.emit_word(0x14000000U)
+  emit_context_exchange(buffer, resuming, native_caller=true)
+  patch_relative_branch(buffer, managed, buffer.position(), 19)
+  if resuming {
+    buffer.emit_word(0xD341FC00U)
+  } // lsr x0, x0, #1
+  patch_relative_branch(buffer, done, buffer.position(), 26)
 }
 
 ///|
@@ -2736,7 +2820,8 @@ fn emit_instruction(
   let operands : InstructionOperands = { inputs, instruction_index, }
   let reg = index => operands.register(index)
   let mut metadata_offset = buffer.position()
-  match function.instruction(instruction).unwrap() {
+  let inst = function.instruction(instruction).unwrap()
+  match inst {
     IncomingReg(_, _) | IncomingStack(_, _) | IncomingResultArea(_) =>
       emit_incoming_values(
         buffer,
@@ -3387,7 +3472,17 @@ fn emit_instruction(
       )
       metadata_offset = emit_preserving_call(buffer, mask, target, reg(0))
     }
-    PlatformCall(target, signature)
+    StackExchange(resuming~) => {
+      emit_move(buffer, Ptr64, PhysicalReg(0, Int), reg(0))
+      // ADR x30, landing. Both addresses are instruction aligned.
+      let adr = buffer.position()
+      buffer.emit_word(0U)
+      emit_context_exchange(buffer, resuming, native_caller=false)
+      let words = (buffer.position() - adr) / 4
+      buffer.patch_word(adr, 0x1000001EU | (words.reinterpret_as_uint() << 5))
+    }
+    StackSwitchCall(target, _, signature)
+    | PlatformCall(target, signature)
     | ReturnsTwicePlatformCall(target, signature) => {
       let layout = platform_call_layout(signature.params)
       emit_call_arguments(
@@ -3404,6 +3499,9 @@ fn emit_instruction(
       buffer.relocations.push(
         Relocation(metadata_offset, AArch64Call26, External(target)),
       )
+      if inst is StackSwitchCall(_, finish, sig_) {
+        emit_stack_switch(buffer, !sig_.results.is_empty(), finish)
+      }
     }
     InternalCall(target, signature, plan) => {
       emit_call_arguments(

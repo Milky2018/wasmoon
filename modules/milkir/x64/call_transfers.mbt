@@ -52,7 +52,9 @@ fn instruction_call_plan(
   stack_base~ : Int32 = 0,
 ) -> @vcode.ResolvedCallTransferPlan? raise @vcode.CallTransferError {
   match inst {
-    PlatformCall(_, signature) | ReturnsTwicePlatformCall(_, signature) => {
+    StackSwitchCall(_, _, signature)
+    | PlatformCall(_, signature)
+    | ReturnsTwicePlatformCall(_, signature) => {
       let layout = platform_call_layout(signature.params)
       Some(
         plan_call_arguments(

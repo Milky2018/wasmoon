@@ -378,7 +378,9 @@ pub(all) enum WasmRuntimeHelper {
   ContNew
   ContBind
   ContSuspend
+  ContFinish
   ContResume
+  ContResumeFinish
   ContSwitch
   ExceptionGetValue
   ExceptionGetValueCount

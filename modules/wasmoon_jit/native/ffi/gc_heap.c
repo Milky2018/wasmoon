@@ -390,7 +390,7 @@ void gc_heap_unregister_parked_roots(void* opaque_registration) {
     } else if (registration->owner_kind == GC_ROOT_CONTINUATION) {
         if (--heap->continuation_root_count == 0) heap->continuation_arena = NULL;
     }
-    if (registration->source) {
+    if (!registration->roots) {
         memset(registration, 0, sizeof(*registration));
     } else {
         free(registration->roots);
@@ -407,18 +407,20 @@ int32_t gc_heap_bind_exception_roots(void *opaque, struct native_exception_arena
     GcParkedRoots *registration = opaque;
     if (!registration || registration->owner_kind == GC_ROOT_CONTINUATION || (registration->heap->exception_arena &&
         registration->heap->exception_arena != arena)) return 0;
-    registration->owner_reference = reference;
+    registration->exception_reference = reference;
     registration->heap->exception_arena = arena;
     if (!registration->owner_kind) ++registration->heap->exception_root_count;
     registration->owner_kind = GC_ROOT_EXCEPTION;
     return 1;
 }
 
-int32_t gc_heap_bind_continuation_roots(void *opaque, struct native_continuation_arena *arena, int64_t reference) {
+int32_t gc_heap_bind_continuation_roots(void *opaque, struct native_continuation_arena *arena, const int64_t *reference) {
     GcParkedRoots *registration = opaque;
     if (!registration || registration->owner_kind == GC_ROOT_EXCEPTION || (registration->heap->continuation_arena &&
         registration->heap->continuation_arena != arena)) return 0;
-    registration->owner_reference = reference;
+    // The body owns this registration and outlives it. A direct switch
+    // consumes and republishes the handle without rebinding GC metadata.
+    registration->continuation_reference = reference;
     registration->heap->continuation_arena = arena;
     if (!registration->owner_kind) ++registration->heap->continuation_root_count;
     registration->owner_kind = GC_ROOT_CONTINUATION;
@@ -428,18 +430,21 @@ int32_t gc_heap_bind_continuation_roots(void *opaque, struct native_continuation
 int32_t gc_heap_registered_root_count(void *opaque) {
     GcParkedRoots *registration = opaque;
     if (!registration) return 0;
-    return registration->source
-        ? registration->copy_source(registration->source, NULL)
-        : registration->root_count;
+    int32_t extra = registration->source
+        ? registration->copy_source(registration->source, NULL) : 0;
+    if (extra < 0 || extra > INT32_MAX - registration->root_count) return -1;
+    return registration->root_count + extra;
 }
 
 int32_t gc_heap_copy_registered_roots(void *opaque, int64_t *roots) {
     GcParkedRoots *registration = opaque;
-    if (registration && registration->source) {
-        return registration->copy_source(registration->source, roots);
-    } else if (registration && registration->root_count)
-        memcpy(roots, registration->roots, (size_t)registration->root_count * sizeof(int64_t));
-    return registration ? registration->root_count : 0;
+    if (!registration) return 0;
+    int32_t count = registration->root_count;
+    if (count) memcpy(roots, registration->roots, (size_t)count * sizeof(int64_t));
+    if (!registration->source) return count;
+    int32_t extra = registration->copy_source(registration->source, roots + count);
+    if (extra < 0 || extra > INT32_MAX - count) return -1;
+    return count + extra;
 }
 
 typedef struct {
@@ -467,7 +472,9 @@ static int32_t copy_execution_roots(GcHeap *heap, int64_t *destination) {
     if (active < 0) return -1;
     int64_t total = active;
     for (GcParkedRoots *entry = heap->parked_jit_roots_head; entry; entry = entry->next) {
-        if (entry->owner_reference) continue;
+        if (entry->owner_kind == GC_ROOT_EXCEPTION && entry->exception_reference) continue;
+        if (entry->owner_kind == GC_ROOT_CONTINUATION && heap->precise_roots &&
+            *entry->continuation_reference) continue;
         int32_t count = gc_heap_registered_root_count(entry);
         if (count < 0 || total + count > INT32_MAX) return -1;
         if (destination && count &&
@@ -572,7 +579,7 @@ MOONBIT_FFI_EXPORT void wasmoon_gc_collection_mark_conservative(GcCollectionRequ
     gc_heap_mark_roots(heap, request->roots, request->count);
     for (GcParkedRoots *entry = heap->parked_jit_roots_head; entry; entry = entry->next) {
         if (entry->source) entry->mark_source(entry->source, heap);
-        else gc_heap_mark_roots(heap, entry->roots, entry->root_count);
+        if (entry->roots) gc_heap_mark_roots(heap, entry->roots, entry->root_count);
     }
 }
 

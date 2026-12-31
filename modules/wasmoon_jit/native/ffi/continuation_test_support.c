@@ -1,5 +1,9 @@
 #include "continuation.h"
 
+MOONBIT_FFI_EXPORT void wasmoon_test_continuation_generation(continuation_storage_t *storage, int32_t next) {
+    storage->next_reference = next;
+}
+
 // Invoke the real managed create/publish callbacks with a borrowed request.
 // No guest instructions are executed; this fixture tests unpublished ownership.
 MOONBIT_FFI_EXPORT int64_t wasmoon_test_create_continuation(

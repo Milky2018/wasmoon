@@ -20,9 +20,9 @@ import {
 }
 
 // Values
-pub const WASMOON_CODEGEN_REVISION : String = "direct-vcode-103"
+pub const WASMOON_CODEGEN_REVISION : String = "direct-vcode-107"
 
-pub const WASMOON_JIT_ABI_VERSION : Int32 = 10
+pub const WASMOON_JIT_ABI_VERSION : Int32 = 13
 
 pub fn artifact_function_from_code_object(@code_object.UnlinkedCodeObject, frame_size~ : Int32, function_index~ : Int32, signature~ : @native_types.Signature) -> @artifact.FunctionCode
 

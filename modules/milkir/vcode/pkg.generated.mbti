@@ -71,7 +71,7 @@ pub fn select_vector_conversion(@native_lowering.VectorConversionOp) -> VectorCo
 
 pub fn[Inst : Eq] threaded_branch_target(Function[Inst], Allocation, Block, Inst, @allocation_types.PhysicalReg, @allocation_types.PhysicalReg) -> Block raise MoveResolveError
 
-pub fn[Inst] used_callee_saved_registers(Function[Inst], Allocation, (@allocation_types.PhysicalReg) -> Bool, link_register? : @allocation_types.PhysicalReg?) -> Array[@allocation_types.PhysicalReg]
+pub fn[Inst] used_callee_saved_registers(Function[Inst], Allocation, (@allocation_types.PhysicalReg) -> Bool, link_register? : @allocation_types.PhysicalReg?, stack_switch? : (Inst) -> Bool) -> Array[@allocation_types.PhysicalReg]
 
 pub fn[Inst] verify_abi_materialization(Function[Inst], (Inst) -> AbiMaterialization, (Array[@native_types.ValueType]) -> Array[@allocation_types.PhysicalReg]) -> Unit raise TargetVCodeVerifyError
 

@@ -52,7 +52,10 @@ fn frame_requirements(
   match
     @vcode.collect_frame_requirements(function, inst => {
       match inst {
-        PlatformCall(_, signature) | ReturnsTwicePlatformCall(_, signature) =>
+        StackExchange(_) => Some(Call(0, 0))
+        StackSwitchCall(_, _, signature)
+        | PlatformCall(_, signature)
+        | ReturnsTwicePlatformCall(_, signature) =>
           Some(Call(platform_call_layout(signature.params).stack_size, 0))
         PreserveLiveCall(_) => Some(Call(0, 0))
         InternalCall(_, _, plan) | InternalCallIndirect(_, plan) =>

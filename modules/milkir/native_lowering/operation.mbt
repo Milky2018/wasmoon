@@ -1210,6 +1210,21 @@ pub fn verify_call_operands(
       if symbol.name.is_empty() {
         return operation_error("\{context} external symbol must not be empty")
       }
+    StackExchange(_) =>
+      if call.protocol != Platform ||
+        !(call.signature.params is [Ptr64]) ||
+        !call.signature.results.is_empty() ||
+        call.behavior != @native.CallBehavior::conservative() {
+        return operation_error("\{context} invalid context exchange")
+      }
+    StackSwitch(enter, finish) =>
+      if enter.name.is_empty() ||
+        finish.name.is_empty() ||
+        call.protocol != Platform ||
+        !(call.signature.results is ([] | [I32])) ||
+        call.behavior != @native.CallBehavior::conservative() {
+        return operation_error("\{context} invalid stack switch contract")
+      }
     Indirect => ()
   }
   let expected = call_operand_types(call)

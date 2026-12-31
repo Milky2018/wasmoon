@@ -83,6 +83,16 @@ void jit_trap_activation_pop(jit_trap_activation_t *activation);
 jit_trap_activation_t *jit_trap_activation_detach(void);
 void jit_trap_activation_attach(jit_trap_activation_t *activation);
 void jit_trap_activation_abandon(jit_trap_activation_t *activation);
+
+// A fiber borrows its activation from its own stack until resume or cancellation.
+typedef struct jit_parked_activation {
+    jit_trap_activation_t *activation;
+    void *roots;
+} jit_parked_activation_t;
+void jit_share_parked_roots(jit_parked_activation_t *parked, GcParkedRoots *owner);
+int jit_park_activation(jit_parked_activation_t *parked);
+void jit_resume_activation(jit_parked_activation_t *parked);
+void jit_abandon_activation(jit_parked_activation_t *parked);
 void jit_mark_active_gc_roots(GcHeap *heap);
 
 int jit_parked_gc_roots_register(

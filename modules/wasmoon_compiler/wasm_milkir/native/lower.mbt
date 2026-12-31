@@ -25,6 +25,7 @@ struct Environment {
   mut call_ref_budget : Int32
   mut cast_budget : Int32
   projection_sites : InlineProjectionSites?
+  inline_continuations : Bool
   poll_budget_offset : Int32?
   prepared_arrays : Bool
   expand_structs : Bool
@@ -51,6 +52,7 @@ pub fn Environment::Environment(
   mutable_callee~ : ((Int32) -> Bool)? = None,
   indirect_targets~ : IndirectTargetLayout? = None,
   gc_heap_field~ : @native_types.EnvironmentField? = None,
+  inline_continuations~ : Bool = false,
   poll_budget_offset~ : Int32? = None,
   inline_heap~ : InlineHeapLayout? = None,
   heap_cast_pages~ : Int32? = None,
@@ -67,6 +69,7 @@ pub fn Environment::Environment(
     global_cell_field,
     runtime_symbol,
     gc_heap_field,
+    inline_continuations,
     poll_budget_offset,
     prepared_arrays: gc_heap_field is Some(_),
     projection_budget: 8,

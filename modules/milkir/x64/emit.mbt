@@ -4630,6 +4630,68 @@ fn InstructionOperands::register(
 }
 
 ///|
+fn emit_context_exchange(
+  buffer : CodeBuffer,
+  resuming : Bool,
+  native_caller~ : Bool,
+) -> Unit {
+  let source = if resuming { 56 } else { 0 }
+  let target = 56 - source
+  buffer.encoder.x86_emit_mov_m64_r64(0, source, 4)
+  buffer.encoder.x86_emit_mov_m64_r64(0, source + 16, 5)
+  if native_caller && !resuming {
+    buffer.encoder.x86_emit_mov_r64_m64(1, 0, 112) // caller_jit
+    buffer.encoder.x86_emit_gpr(Test, R64, 1, 1)
+    let skip = buffer.emit_local_jcc(RawNe)
+    for (id, offset) in [(3, 8), (12, 24), (13, 32), (14, 40), (15, 48)] {
+      buffer.encoder.x86_emit_mov_r64_m64(id, 0, target + offset)
+    }
+    buffer.patch_local_rel32(skip, buffer.position())
+  }
+  buffer.encoder.x86_emit_mov_r64_m64(5, 0, target + 16)
+  buffer.encoder.x86_emit_mov_r64_m64(4, 0, target)
+  if native_caller {
+    buffer.encoder.x86_emit_ret()
+  } else {
+    buffer.encoder.x86_emit_pop_r64(1)
+    buffer.encoder.x86_emit_jmp_r64(1)
+  }
+}
+
+///|
+/// Context offsets match stack_switch_x86_64.S. CALL puts the resumption
+/// PC on the source stack. Only a native caller needs a full ABI restore.
+fn emit_stack_switch(
+  buffer : CodeBuffer,
+  resuming : Bool,
+  finish : @native.ExternalSymbol,
+) -> Unit {
+  if resuming {
+    buffer.emit_byte(0xA8) // test al, 1
+    buffer.emit_byte(1)
+  } else {
+    buffer.encoder.x86_emit_gpr(Test, R64, 0, 0)
+  }
+  let managed = buffer.emit_local_jcc(if resuming { RawNe } else { RawEq })
+  buffer.emit_byte(0xE8)
+  let swap = buffer.position()
+  emit_u32_le(buffer.encoder, 0)
+  buffer.emit_byte(0xE8)
+  buffer.relocations.push(
+    Relocation(buffer.position(), X64PcRelative32, External(finish)),
+  )
+  emit_u32_le(buffer.encoder, 0)
+  let done = buffer.emit_local_jmp()
+  buffer.patch_local_rel32(swap, buffer.position())
+  emit_context_exchange(buffer, resuming, native_caller=true)
+  buffer.patch_local_rel32(managed, buffer.position())
+  if resuming {
+    buffer.encoder.x86_emit_gpr_shift_imm8(Shr, R64, 0, 1)
+  }
+  buffer.patch_local_rel32(done, buffer.position())
+}
+
+///|
 fn emit_instruction(
   buffer : CodeBuffer,
   inputs : (@vcode.Function[X64Inst], @vcode.Allocation),
@@ -5437,7 +5499,22 @@ fn emit_instruction(
       )
       metadata_offset = emit_preserving_call(buffer, mask, target, reg(0))
     }
-    PlatformCall(target, _) | ReturnsTwicePlatformCall(target, _) => {
+    StackExchange(resuming~) => {
+      emit_move(buffer, Ptr64, PhysicalReg(0, Int), reg(0))
+      // LEA rcx, [rip + landing]. Keep the native stack's return-PC
+      // layout without predicting a return to this stack on the peer.
+      buffer.emit_byte(0x48)
+      buffer.emit_byte(0x8D)
+      buffer.emit_byte(0x0D)
+      let landing = buffer.position()
+      emit_u32_le(buffer.encoder, 0)
+      buffer.encoder.x86_emit_push_r64(1)
+      emit_context_exchange(buffer, resuming, native_caller=false)
+      buffer.patch_local_rel32(landing, buffer.position())
+    }
+    StackSwitchCall(target, _, _)
+    | PlatformCall(target, _)
+    | ReturnsTwicePlatformCall(target, _) => {
       emit_call_arguments(buffer, allocation, frame, instruction, inst)
       metadata_offset = buffer.position()
       buffer.emit_byte(0xE8)
@@ -5446,6 +5523,9 @@ fn emit_instruction(
       buffer.relocations.push(
         Relocation(displacement, X64PcRelative32, External(target)),
       )
+      if inst is StackSwitchCall(_, finish, sig_) {
+        emit_stack_switch(buffer, !sig_.results.is_empty(), finish)
+      }
     }
     InternalCall(_, _, plan) | InternalCallIndirect(_, plan) => {
       emit_call_arguments(buffer, allocation, frame, instruction, inst)

@@ -78,7 +78,9 @@ pub(all) enum WasmRuntimeHelper {
   ContNew
   ContBind
   ContSuspend
+  ContFinish
   ContResume
+  ContResumeFinish
   ContSwitch
   ExceptionGetValue
   ExceptionGetValueCount
@@ -157,9 +159,11 @@ fn WasmRuntimeHelper::suffix(self : WasmRuntimeHelper) -> String {
     ExceptionDelegate => "exception.delegate"
     ContNew => "continuation.new"
     ContBind => "continuation.bind"
-    ContSuspend => "continuation.suspend"
-    ContResume => "continuation.resume"
-    ContSwitch => "continuation.switch"
+    ContSuspend => "continuation.suspend.begin"
+    ContFinish => "continuation.finish"
+    ContResume => "continuation.resume.begin"
+    ContResumeFinish => "continuation.resume.finish"
+    ContSwitch => "continuation.switch.begin"
     ExceptionGetRef => "exception.get_ref"
     ExceptionGetTag => "exception.get_tag"
     ExceptionGetValue => "exception.get_value"

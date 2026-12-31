@@ -51,7 +51,10 @@ fn frame_requirements(
   match
     @vcode.collect_frame_requirements(function, inst => {
       match inst {
-        PlatformCall(_, signature) | ReturnsTwicePlatformCall(_, signature) =>
+        StackExchange(_) => Some(Call(0, 0))
+        StackSwitchCall(_, _, signature)
+        | PlatformCall(_, signature)
+        | ReturnsTwicePlatformCall(_, signature) =>
           Some(Call(platform_call_layout(signature.params).stack_size, 0))
         PreserveLiveCall(_) => Some(Call(0, 0))
         InternalCall(_, _, plan) | InternalCallIndirect(_, plan) =>
@@ -80,6 +83,7 @@ fn used_callee_saved_registers(
     function,
     allocation,
     is_callee_saved,
+    stack_switch=inst => inst is (StackSwitchCall(_, _, _) | StackExchange(_)),
     link_register=if function.protocol() != Internal && has_calls {
       Some(PhysicalReg(30, Int))
     } else {
