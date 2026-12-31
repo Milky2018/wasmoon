@@ -1874,6 +1874,16 @@ pub fn decode(
 }
 
 ///|
+/// Materialize the tiered cache in one pass, checking the cold section before
+/// decoding any diagnostics and retaining the validated module summary.
+pub fn decode_tiered_image(
+  data : Bytes,
+  limits~ : DecodeLimits = DecodeLimits::default(),
+) -> (Artifact, ImageLayout) raise ArtifactDecodeError {
+  decode_image(data, data.length(), limits, mapped=false, check_digest=true)
+}
+
+///|
 /// Decode only hot execution metadata. Function bodies AND cold source
 /// diagnostics remain in the mapped image until requested on demand.
 pub fn decode_mapped(
@@ -1943,6 +1953,7 @@ fn decode_image(
   size : Int32,
   limits : DecodeLimits,
   mapped~ : Bool,
+  check_digest~ : Bool = false,
 ) -> (Artifact, ImageLayout) raise ArtifactDecodeError {
   if size > limits.max_artifact_bytes {
     raise ArtifactTooLarge(
@@ -2122,6 +2133,11 @@ fn decode_image(
     raise TrailingBytes(count=size - start - layout.size)
   }
   if !mapped {
+    if check_digest {
+      verify_cold_sources_digest(layout, (offset, count) => {
+        data[offset:offset + count].to_owned()
+      })
+    }
     for i, function in functions {
       let mut updated = function
       let slice = cold_slices[i]

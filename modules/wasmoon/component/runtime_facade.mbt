@@ -421,6 +421,19 @@ pub fn ComponentRuntime::instantiate(
   name : String,
   bytes : Bytes,
 ) -> ComponentInstance raise ComponentRuntimeError {
+  let instantiate = self.prepare_instantiation(name, bytes)
+  instantiate()
+}
+
+///|
+/// Validate before installing host resources. The returned operation runs
+/// against this runtime, with its original policy, Store and resource limits.
+pub fn ComponentRuntime::prepare_instantiation(
+  self : ComponentRuntime,
+  name : String,
+  bytes : Bytes,
+  source_name? : String,
+) -> (() -> ComponentInstance raise ComponentRuntimeError) raise ComponentRuntimeError {
   self.state.ensure_open()
   let validated = self.state.linker.validate_input(
     bytes,
@@ -433,10 +446,16 @@ pub fn ComponentRuntime::instantiate(
     @runtime_impl.ComponentRuntimeError::ComponentParseError(message) =>
       raise ParseFailed(message)
     @component_model.ComponentValidationError::CoreModuleError(message) =>
-      raise ValidationFailed(message)
+      match source_name {
+        Some(path) => raise ValidationFailed("\{path}: \{message}")
+        None => raise ValidationFailed(message)
+      }
     error => raise ValidationFailed(error.to_string())
   }
-  self.instantiate_validated(name, validated)
+  fn() raise ComponentRuntimeError {
+    self.state.ensure_open()
+    self.instantiate_validated(name, validated)
+  }
 }
 
 ///|

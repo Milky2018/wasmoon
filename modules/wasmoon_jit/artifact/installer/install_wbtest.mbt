@@ -397,7 +397,18 @@ test "mapped writes match both target linkers for shared veneers and distinct ad
       code,
       relocations~,
     )
-    let expected = link_function(object, 1, base, target => resolved.get(target))
+    let expected = if arm {
+      @aarch64_target.prepare_aarch64_link(object).link(base, target => {
+        resolved.get(target)
+      })
+    } else {
+      @x64_target.prepare_x64_link(object).link(base, target => {
+        resolved.get(target)
+      })
+    }
+    let plan = prepare_body_link(object, 1)
+    assert_eq(plan.size, expected.length())
+    assert_true(plan.link(1, base, target => resolved.get(target)) == expected)
     assert_eq(layout.lengths[0], expected.length())
     let patched = Array::make(expected.length(), b'\x00')
     code[:].blit_to(patched)

@@ -160,3 +160,26 @@ test "instantiate_module_with_import_diagnostics: returns runtime failure" {
     _ => fail("Expected RuntimeFailure")
   }
 }
+
+///|
+test "diagnostics defer instance admission and release temporary compilation work" {
+  let budget = @runtime.ResourceBudget::new(instances=0L)
+  let store = @runtime.Store(resource_budget=Some(budget))
+  defer store.close()
+  let imports = @runtime.Imports(store)
+  let missing = module_with_imported_func({ params: [], results: [I32], })
+  assert_true(
+    instantiate_module_with_import_diagnostics(store, missing, imports)
+    is ImportError(_),
+  )
+  assert_eq(budget.used(CompilationUnits), 0L)
+  let valid = @types.Module::simple([], [I32], [I32Const(1)], "run")
+  assert_true(validate_imports_with_diagnostics(store, valid, imports).ok)
+  assert_eq(budget.used(CompilationUnits), 0L)
+  assert_true(
+    instantiate_module_with_import_diagnostics(store, valid, imports)
+    is RuntimeFailure(ResourceLimitExceeded(Instances)),
+  )
+  assert_eq(budget.used(CompilationUnits), 0L)
+  assert_eq(budget.used(Instances), 0L)
+}

@@ -52,6 +52,7 @@ struct TieredCache {
   path : String
   manifest : @artifact.CompatibilityManifest
   mut module_summary : @artifact.ModuleCacheSummary?
+  objects : Map[Int32, @code_object.UnlinkedCodeObject]
   bodies : Map[Int32, @artifact.FunctionCode]
   imports : Map[Int32, @artifact.ImportIdentity]
   dirty : Ref[Bool]
@@ -73,12 +74,13 @@ pub fn TieredCaches::open(
     manifest,
     module_summary: compiler.cached_module_summary(),
     bodies: {},
+    objects: {},
     imports: {},
     dirty: Ref(false),
   }
   if self.preloaded.get(path) is Some(hit) {
     self.preloaded.remove(path)
-    cache.merge(hit.image)
+    cache.merge(hit.loaded.metadata, objects=hit.loaded.code_objects)
     if cache.module_summary is None && hit.summary.compilation_units > 0L {
       cache.module_summary = Some(hit.summary)
     }
@@ -88,10 +90,13 @@ pub fn TieredCaches::open(
       available_cpu_features: host_cpu_features(),
     }
     try {
-      if @artifact_loader.load_artifact_file(path, compatibility)
+      if @artifact_loader.load_artifact_file(
+          path,
+          compatibility,
+          materialize=true,
+        )
         is Some(loaded) {
-        loaded.verify_cold_diagnostics()
-        cache.merge(loaded.artifact())
+        cache.merge(loaded.metadata, objects=loaded.code_objects)
         if cache.module_summary is None {
           let disk_summary = loaded.layout.module_summary
           if disk_summary.compilation_units > 0L {
@@ -108,7 +113,11 @@ pub fn TieredCaches::open(
 }
 
 ///|
-fn TieredCache::merge(self : TieredCache, image : @artifact.Artifact) -> Unit {
+fn TieredCache::merge(
+  self : TieredCache,
+  image : @artifact.Artifact,
+  objects? : Array[@code_object.UnlinkedCodeObject],
+) -> Unit {
   for feature in image.manifest.required_cpu_features {
     if !self.manifest.required_cpu_features.contains(feature) {
       self.manifest.required_cpu_features.push(feature)
@@ -117,8 +126,13 @@ fn TieredCache::merge(self : TieredCache, image : @artifact.Artifact) -> Unit {
   for imp in image.imports {
     self.imports[imp.function_index] = imp
   }
-  for body in image.functions {
-    self.bodies[body.identity.function_index] = body
+  for i, body in image.functions {
+    let index = body.identity.function_index
+    self.bodies[index] = body
+    match objects {
+      Some(objects) => self.objects[index] = objects[i]
+      None => self.objects.remove(index)
+    }
   }
 }
 
@@ -127,11 +141,12 @@ fn TieredCache::record(
   self : TieredCache,
   compiler : @compiler.NovaCompiler,
   image : @artifact.Artifact,
+  object? : @code_object.UnlinkedCodeObject,
 ) -> Unit raise Error {
   guard physical_equal(self.compiler, compiler) else {
     fail("Tiered cache belongs to another compiler")
   }
-  self.merge(image)
+  self.merge(image, objects?=object.map(obj => [obj]))
   self.dirty.val = true
 }
 
@@ -171,6 +186,7 @@ pub fn TieredCache::install_cached(
     entries.install_image(
       { manifest: self.manifest, imports, functions, },
       optimize=true,
+      objects=self.objects,
       code_quota~,
     ),
   )

@@ -1902,6 +1902,7 @@ fn lower_extension(
 ///
 /// `verify_input=false` is reserved for compiler-owned IR that has already
 /// crossed a checked boundary. Public callers should keep the default.
+/// Observers must leave the function and its validation context unchanged.
 pub fn lower_to_sink(
   function : @milkir.Function,
   validation_context : @wasm_milkir.WasmValidationContext,
@@ -2073,7 +2074,10 @@ pub fn lower_to_sink(
     resolve_context_field,
     sink,
     call_abi?,
-    verify_input=verify_input || !cached_polls.is_empty(),
+    // GC preparation already verified its final IR with the same memory
+    // contracts. Poll caching is the only subsequent IR edit.
+    verify_input=(verify_input && environment.gc_heap_field is None) ||
+      !cached_polls.is_empty(),
     root_free_extension=op => {
       decode_cached_poll(op) is Some(Publish) ||
       (

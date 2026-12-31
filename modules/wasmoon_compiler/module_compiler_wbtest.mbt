@@ -249,3 +249,47 @@ test "take_scalar_callee retains transitive wrapper targets until their last ind
   assert_true(templates.contains(1))
   assert_true(ctx.take_scalar_callee(templates, 2) is Some(_))
 }
+
+///|
+test "checked native lowering validates unchanged IR once with or without GC preparation" {
+  let b = @milkir.FunctionBuilder("checked_lowering")
+  b.add_param(Ptr) |> ignore
+  b.return_([])
+  let f = b.finalize()
+  for gc in [false, true] {
+    let session = @aarch64_target.DirectLoweringSession::new(
+      f.name,
+      Internal,
+      [Ptr64],
+      [],
+      LoweringContext(wasm_internal_abi(AArch64)),
+    )
+    let environment = @wasm_native.Environment(
+      _ => CodeSymbol("unused"),
+      _ => EnvironmentField("memory", Ptr64),
+      EnvironmentField("table", Ptr64),
+      _ => ExternalSymbol("unused"),
+      gc_heap_field=if gc {
+        Some(EnvironmentField("heap", Ptr64))
+      } else {
+        None
+      },
+    )
+    let passes = []
+    @wasm_native.lower_to_sink(
+      f,
+      @wasm_milkir.WasmValidationContext::empty(),
+      environment,
+      session.sink(),
+      on_event=event => {
+        match event {
+          PreparationStarted(name="gc_memory_input_validation") =>
+            passes.push("gc")
+          InputValidationStarted => passes.push("native")
+          _ => ()
+        }
+      },
+    )
+    assert_eq(passes, if gc { ["gc"] } else { ["native"] })
+  }
+}

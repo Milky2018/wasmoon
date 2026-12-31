@@ -98,3 +98,28 @@ test "component invocation keeps the guest trap kind when the function name cont
     _ => fail("expected a guest trap")
   }
 }
+
+///|
+test "prepared command validates before host setup and observes runtime close" {
+  let runtime = ComponentRuntime(engine=interpreter_component_engine())
+  try runtime.prepare_instantiation("command", b"bad") catch {
+    ParseFailed(_) => ()
+    error => fail(error.to_string())
+  } noraise {
+    _ => fail("malformed component reached host setup")
+  }
+  let instantiate = runtime.prepare_instantiation(
+    "command",
+    component_runtime_async_import_fixture(),
+  )
+  runtime.install(component_runtime_async_host(Ref(true), Ref(0)))
+  let instance = instantiate()
+  instance.bind("wait") |> ignore
+  runtime.close()
+  try instantiate() catch {
+    RuntimeClosed => ()
+    error => fail(error.to_string())
+  } noraise {
+    _ => fail("prepared instantiation reused a closed runtime")
+  }
+}

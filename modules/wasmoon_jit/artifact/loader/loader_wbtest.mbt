@@ -397,3 +397,42 @@ test "record limits allow a selectively compiled function at a higher source ind
     _ => fail("expected the source function index to exceed the slot limit")
   }
 }
+
+///|
+test "tiered assembly uses the verified body and checks the new import set" {
+  let a = loader_artifact()
+  let compatibility = loader_compatibility(a)
+  let loaded = verify_artifact(a, compatibility)
+  let object = loaded.code_objects[0]
+  let index = a.functions[0].identity.function_index
+  let bodies = Map([(index, object)])
+  a.functions[0].code.clear()
+  a.functions[0].relocations.clear()
+  let selected = assemble_tiered_image(a, compatibility, bodies)
+  assert_true(physical_equal(selected.code_objects[0], object))
+  assert_eq(selected.metadata, loader_artifact())
+  try
+    assemble_tiered_image({ ..a, imports: [], }, compatibility, bodies)
+  catch {
+    Incompatible(_) => ()
+    _ => fail("expected a symbol error")
+  } noraise {
+    _ => fail("missing import accepted")
+  }
+}
+
+///|
+test "tiered decoding rejects a bad cold digest before reading diagnostics" {
+  let bytes = @artifact.encode(loader_artifact())
+  let (_, layout) = @artifact.decode_tiered_image(bytes)
+  assert_true(layout.cold_sources_size > 0)
+  let damaged = bytes.to_array()
+  let offset = layout.hot_metadata_size
+  damaged[offset] = damaged[offset] ^ b'\xff'
+  try @artifact.decode_tiered_image(Bytes::from_array(damaged)) catch {
+    InvalidValue(field="artifact.cold_sources.digest", ..) => ()
+    _ => fail("cold data decoded before digest verification")
+  } noraise {
+    _ => fail("corrupt tiered image accepted")
+  }
+}

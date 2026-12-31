@@ -12,6 +12,8 @@ import {
 // Values
 pub const FORMAT_VERSION : Int32 = 16
 
+pub fn body_layout(Int32, Array[@code_object.Relocation]) -> (Int32, Array[Int32])?
+
 pub fn decode(Bytes, limits? : DecodeLimits) -> Artifact raise ArtifactDecodeError
 
 pub fn decode_cold_function_diagnostics(Bytes, Int32, Int32, Int32, Array[String], Array[@code_object.SafepointSite], limits? : DecodeLimits) -> (Array[@code_object.SourceSite], Array[@code_object.TrapSite], Array[@code_object.SafepointSite], Array[@code_object.UnwindDirective]) raise ArtifactDecodeError
@@ -19,6 +21,8 @@ pub fn decode_cold_function_diagnostics(Bytes, Int32, Int32, Int32, Array[String
 pub fn decode_cold_source_sites_only(Bytes, Int32, Array[String], limits? : DecodeLimits) -> Array[@code_object.SourceSite] raise ArtifactDecodeError
 
 pub fn decode_mapped(Int64, (Int32, Int32) -> Bytes, limits? : DecodeLimits) -> (Artifact, ImageLayout) raise ArtifactDecodeError
+
+pub fn decode_tiered_image(Bytes, limits? : DecodeLimits) -> (Artifact, ImageLayout) raise ArtifactDecodeError
 
 pub fn encode(Artifact, module_summary? : ModuleCacheSummary) -> Bytes raise ArtifactEncodeError
 

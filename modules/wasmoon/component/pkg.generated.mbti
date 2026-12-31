@@ -189,6 +189,7 @@ pub fn ComponentRuntime::close(Self) -> Unit
 pub fn ComponentRuntime::install(Self, ComponentHostInstaller) -> Unit raise ComponentRuntimeError
 pub fn ComponentRuntime::instantiate(Self, String, Bytes) -> ComponentInstance raise ComponentRuntimeError
 pub fn ComponentRuntime::instantiate_component(Self, String, @model.Component) -> ComponentInstance raise ComponentRuntimeError
+pub fn ComponentRuntime::prepare_instantiation(Self, String, Bytes, source_name? : String) -> (() -> ComponentInstance raise ComponentRuntimeError) raise ComponentRuntimeError
 pub fn[T] ComponentRuntime::with_execution_limits(Self, () -> T raise, timeout_ms? : Int32?, safepoints? : Int64?, cancel? : (() -> Bool)?) -> T raise
 
 #derive(Eq, @debug.Debug)

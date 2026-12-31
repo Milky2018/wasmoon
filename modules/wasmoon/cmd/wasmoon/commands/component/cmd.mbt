@@ -522,22 +522,12 @@ async fn run_wasi_component_command_with_evidence(
   component_implements~ : Bool = true,
   features~ : @core_validator.WasmFeatures = WasmFeatures(),
 ) -> Int32 {
-  let parsed = run_component_command_eval(
-    file_path,
-    validate=true,
-    wit_names~,
-    component_implements~,
-    features~,
-  )
-  guard parsed.parsed is Some(component) else {
-    return report_component_run_error(error_format, parsed.phase, parsed.detail)
-  }
-  let ctx = component_command_context(file_path, args, envs, dirs, network) catch {
-    e =>
+  let bytes = @fs.read_binary(file_path) catch {
+    _ =>
       return report_component_run_error(
         error_format,
-        "configure",
-        e.to_string(),
+        "read",
+        "file \{file_path} not found",
       )
   }
   let runtime = @component_runtime.ComponentRuntime(
@@ -554,6 +544,30 @@ async fn run_wasi_component_command_with_evidence(
       )
   }
   defer runtime.close()
+  let instantiate = runtime.prepare_instantiation(
+    "command",
+    bytes,
+    source_name=file_path,
+  ) catch {
+    ParseFailed(message) =>
+      return report_component_run_error(error_format, "parse", message)
+    ValidationFailed(message) =>
+      return report_component_run_error(error_format, "validate", message)
+    error =>
+      return report_component_run_error(
+        error_format,
+        "instantiate",
+        error.to_string(),
+      )
+  }
+  let ctx = component_command_context(file_path, args, envs, dirs, network) catch {
+    e =>
+      return report_component_run_error(
+        error_format,
+        "configure",
+        e.to_string(),
+      )
+  }
   runtime.install(@wasi_component.wasi_command_component_host(ctx)) catch {
     e =>
       return report_component_run_error(
@@ -562,7 +576,7 @@ async fn run_wasi_component_command_with_evidence(
         e.to_string(),
       )
   }
-  let instance = runtime.instantiate_component("command", component) catch {
+  let instance = instantiate() catch {
     e =>
       return report_component_run_error(
         error_format,

@@ -118,6 +118,37 @@ fn ResourceBudget::admit_module(
 }
 
 ///|
+/// Meter the raw AST before copying it and bind the charge to the snapshot
+/// validated here. No caller can substitute a different module between steps.
+/// Import diagnostics defer the instance quota until linking succeeds.
+pub fn Store::admit_execution_module(
+  self : Store,
+  module_ : @types.Module,
+  diagnostics~ : Bool = false,
+) -> (@validator.ValidatedModule, InstanceAdmission) raise RuntimeError {
+  let admission : InstanceAdmission = if diagnostics {
+    {
+      owner: self.closed,
+      consumed: Ref(false),
+      lease: None,
+      compilation: self.admit_module_work(module_),
+      validated: None,
+    }
+  } else {
+    self.reserve_instance(module_~)
+  }
+  errdefer admission.cancel()
+  let validated = @validator.ValidatedModule::new(
+    module_,
+    features=WasmFeatures(stack_switching=true),
+  ) catch {
+    error => raise InvalidModule(error.to_string())
+  }
+  admission.validated = Some(validated)
+  (validated, admission)
+}
+
+///|
 fn ResourceBudget::admit_validated_module(
   self : ResourceBudget,
   validated : @validator.ValidatedModule,
@@ -143,6 +174,9 @@ pub fn Store::check_instance_admission(
   self.ensure_open()
   guard physical_equal(admission.owner, self.closed) else { raise ForeignStore }
   guard !admission.consumed.val else { raise InvalidHandle }
+  if admission.lease is None && self.resource_budget is Some(budget) {
+    admission.lease = Some(budget.reserve(Instances, 1L))
+  }
   if validated is Some(validated) && self.resource_budget is Some(budget) {
     if admission.validated is Some(accepted) &&
       physical_equal(accepted, validated) {
@@ -154,6 +188,7 @@ pub fn Store::check_instance_admission(
       previous.release()
     }
     admission.compilation = None
+    admission.validated = None
     admission.compilation = Some(budget.admit_validated_module(validated))
     admission.validated = Some(validated)
   }

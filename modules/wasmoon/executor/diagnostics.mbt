@@ -146,9 +146,8 @@ pub fn instantiate_module_with_diagnostics(
 ) -> @runtime.ModuleInstance raise InterpreterDiagnosticError {
   store.with_instantiation(fn() raise {
     imports.check_store(store)
-    let admission = store.reserve_instance(module_~)
+    let (validated, admission) = store.admit_execution_module(module_)
     errdefer admission.cancel()
-    let validated = validate_execution_module(module_)
     let instance = instantiate_validated_module_with_imports_unstarted(
       store,
       validated,

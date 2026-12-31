@@ -389,3 +389,29 @@ test "Core initialization traps retain quota for functions published into an imp
   assert_eq(budget.used(Instances), 0L)
   assert_eq(budget.used(CompilationUnits), 0L)
 }
+
+///|
+test "a failed admission change cannot leave an uncharged accepted snapshot" {
+  let budget = @runtime.ResourceBudget::new(compilation_units=32L)
+  let store = @runtime.Store(resource_budget=Some(budget))
+  defer store.close()
+  let raw = @types.Module::simple([], [], [Nop], "run")
+  let (original, admission) = store.admit_execution_module(raw)
+  defer admission.cancel()
+  let charge = budget.used(CompilationUnits)
+  assert_true(charge > 0L)
+  for _ in 0..<32 {
+    raw.funcs.push(0)
+    raw.codes.push(raw.codes[0])
+  }
+  let larger = @validator.ValidatedModule::new(raw)
+  try store.check_instance_admission(admission, validated=larger) catch {
+    ResourceLimitExceeded(CompilationUnits) => ()
+    error => fail(error.to_string())
+  } noraise {
+    _ => fail("admission followed a mutated module")
+  }
+  assert_eq(budget.used(CompilationUnits), 0L)
+  store.check_instance_admission(admission, validated=original)
+  assert_eq(budget.used(CompilationUnits), charge)
+}

@@ -12,6 +12,8 @@ import {
 // Values
 pub fn append_trampoline_bytes(Array[Byte], Array[Byte]) -> Int32 raise JitInstallError
 
+pub fn prepare_body_link(@code_object.UnlinkedCodeObject, Int32) -> BodyLinkPlan raise JitInstallError
+
 pub fn reserve_code(@ffi.Quota?, Int32) -> @ffi.Reservation? raise JitInstallError
 
 // Errors
@@ -31,6 +33,12 @@ pub fn JitInstallError::not_equal(Self, Self) -> Bool
 pub fn JitInstallError::to_repr(Self) -> @debug.Repr
 
 // Types and methods
+pub struct BodyLinkPlan {
+  size : Int32
+  // private fields
+}
+pub fn BodyLinkPlan::link(Self, Int32, Int64, (@code_object.RelocationTarget) -> Int64?) -> Array[Byte] raise JitInstallError
+
 type InstalledCode
 pub fn InstalledCode::entry_address(Self, Int32) -> Int64?
 pub fn InstalledCode::function_by_wasm_index(Self, Int32) -> InstalledFunction?
