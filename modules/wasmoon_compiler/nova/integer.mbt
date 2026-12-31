@@ -317,16 +317,24 @@ fn Compiler::integer_constant(
   frame : Control,
   n : Int64,
   wide : Bool,
+  cached_pid~ : Int32 = -1,
 ) -> Unit {
   let cache = self.cache
+  if cached_pid >= 0 {
+    // The dispatcher has only advanced over local.get so far.
+    frame.cursor += 1
+    self.ordinal += 1
+    cache.out.ordinal = self.ordinal
+  }
   guard self.flat is Some(_) && frame.cursor < frame.body.length() else {
-    return cache.push(Const(n))
+    return cache.push_integer_operands(n, cached_pid)
   }
   let op : Binary = match frame.body[frame.cursor] {
     // Leave the existing flag-producing loop counter fold intact.
     I32Add | I32Sub if frame.cursor + 2 < frame.body.length() &&
       frame.body[frame.cursor + 1] is LocalTee(_) &&
-      frame.body[frame.cursor + 2] is BrIf(_) => return cache.push(Const(n))
+      frame.body[frame.cursor + 2] is BrIf(_) =>
+      return cache.push_integer_operands(n, cached_pid)
     I32Add | I64Add => Add
     I32Sub | I64Sub => Sub
     I32Mul | I64Mul => Mul
@@ -338,14 +346,28 @@ fn Compiler::integer_constant(
     I32ShrU | I64ShrU => Shr
     I32Rotl | I64Rotl => Rol
     I32Rotr | I64Rotr => Ror
-    _ => return cache.push(Const(n))
+    _ => return cache.push_integer_operands(n, cached_pid)
   }
-  // Preserve the frame size that the omitted constant push would require.
-  cache.peak = cache.peak.max(cache.next() + 1)
+  // Count both operands for the frame peak even when neither was pushed.
+  cache.peak = cache.peak.max(
+    cache.next() + (if cached_pid >= 0 { 2 } else { 1 }),
+  )
   frame.cursor += 1
   self.ordinal += 1
   cache.out.ordinal = self.ordinal
-  cache.binary_rhs(op, wide, Const(n), self.next_target_slot())
+  cache.binary_const(op, wide, n, self.next_target_slot(), cached_pid~)
+}
+
+///|
+fn CacheState::push_integer_operands(
+  self : CacheState,
+  n : Int64,
+  pid : Int32,
+) -> Unit {
+  if pid >= 0 {
+    self.push_local_reg(pid)
+  }
+  self.push(Const(n))
 }
 
 ///|

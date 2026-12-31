@@ -1270,6 +1270,14 @@ fn CacheState::reload_local_bank(
 }
 
 ///|
+#inline
+fn CacheState::push_local_reg(self : CacheState, pid : Int32) -> Unit {
+  self.gpr.retain(pid)
+  self.push(Reg(self.gpr.regs[pid]))
+}
+
+///|
+#inline
 fn CacheState::local_get(self : CacheState, index : Int32) -> Unit {
   let slot = self.local_slot(index)
   if slot > MAX_CACHEABLE_SLOT {
@@ -1280,8 +1288,7 @@ fn CacheState::local_get(self : CacheState, index : Int32) -> Unit {
   let pid = self.slot_reg[slot]
   if pid >= 0 {
     if kind == IntSlot {
-      self.gpr.retain(pid)
-      self.push(Reg(self.gpr.regs[pid]))
+      self.push_local_reg(pid)
     } else {
       self.fpr.retain(pid)
       self.push(FloatReg(self.fpr.regs[pid], kind == F64Slot))
@@ -1471,35 +1478,131 @@ fn is_commutative_binary(op : Binary) -> Bool {
 }
 
 ///|
+#inline
+fn CacheState::binary_target(
+  self : CacheState,
+  target_slot : SlotHint,
+) -> Int32 {
+  if target_slot.is_some() &&
+    target_slot.slot() < self.base &&
+    self.slot_kind[target_slot.slot()] == IntSlot {
+    self.slot_reg[target_slot.slot()]
+  } else {
+    -1
+  }
+}
+
+///|
+/// A fused local.get borrows its register without taking a stack reference.
+/// Pin it through allocation and push only the result. Otherwise replace the
+/// existing left operand in its one-word home.
+fn CacheState::binary_const(
+  self : CacheState,
+  operation : Binary,
+  wide : Bool,
+  value : Int64,
+  target_slot : SlotHint,
+  cached_pid~ : Int32 = -1,
+) -> Unit {
+  let mut op = operation
+  let mut k = value
+  if op is Mul {
+    let bits = if wide { k } else { k & 0xffffffffL }
+    if bits.popcnt() == 1 {
+      op = Shl
+      k = bits.ctz().to_int64()
+    }
+  }
+  let top = self.stack.length() - 1
+  let lhs_pid = if cached_pid >= 0 {
+    cached_pid
+  } else {
+    self.release_operand(self.stack[top])
+  }
+  let tgt_pid = self.binary_target(target_slot)
+  let dst_pid = if lhs_pid >= 0 && self.gpr.is_free(lhs_pid) {
+    lhs_pid
+  } else if tgt_pid >= 0 && !self.gpr.on_stack(tgt_pid) {
+    tgt_pid
+  } else {
+    let pin = if lhs_pid >= 0 { 1 << lhs_pid } else { 0 }
+    self.alloc_gpr(pinned_mask=pin)
+  }
+  self.gpr.claim(dst_pid)
+  let dst = self.gpr.regs[dst_pid]
+  let left = if cached_pid >= 0 {
+    self.push(Reg(dst))
+    self.gpr.regs[cached_pid]
+  } else {
+    let lhs = self.stack[top]
+    self.stack[top] = Reg(dst)
+    self.read_reg(lhs, dst)
+  }
+  if self.out.arm {
+    if !self.out.binary_immediate(op, wide, dst, left, k) {
+      self.out.imm(1, k)
+      self.out.binary(op, wide, dst~, left~)
+    }
+  } else {
+    if op is Mul && (!wide || k == k.to_int().to_int64()) {
+      self.out.x.x86_emit_imul_imm(
+        if wide {
+          R64
+        } else {
+          R32
+        },
+        dst,
+        left,
+        k.to_int(),
+      )
+      return
+    }
+    if left != dst &&
+      (op is Add || op is Sub) &&
+      k >= -2147483647L &&
+      k <= 2147483647L {
+      let delta = if op is Add { k.to_int() } else { -k.to_int() }
+      self.out.x.x86_emit_lea_disp(
+        if wide {
+          R64
+        } else {
+          R32
+        },
+        dst,
+        left,
+        delta,
+      )
+      return
+    }
+    if left != dst {
+      self.out.mov(dst, left)
+    }
+    if !self.out.binary_immediate(op, wide, dst, dst, k) {
+      self.out.imm(1, k)
+      self.out.binary(op, wide, dst~)
+    }
+  }
+}
+
+///|
 fn CacheState::binary(
   self : CacheState,
   operation : Binary,
   wide : Bool,
   target_slot~ : SlotHint,
 ) -> Unit {
-  self.binary_rhs(operation, wide, self.pop(), target_slot)
-}
-
-///|
-fn CacheState::binary_rhs(
-  self : CacheState,
-  operation : Binary,
-  wide : Bool,
-  right : Location,
-  target_slot : SlotHint,
-) -> Unit {
   let mut op = operation
-  let mut rhs = right
+  let mut rhs = self.pop()
   // Work at the Wasm width, including the unsigned high bit. Zero and
   // signed divisors must keep their trap and rounding semantics.
-  if rhs is Const(k) && op is (Mul | Div(false, _)) {
+  if rhs is Const(k) && op is Div(false, _) {
     let bits = if wide { k } else { k & 0xffffffffL }
     if bits.popcnt() == 1 {
       if op is Div(false, true) {
         op = And
         rhs = Const(bits - 1L)
       } else {
-        op = if op is Mul { Shl } else { Shr }
+        op = Shr
         rhs = Const(bits.ctz().to_int64())
       }
     }
@@ -1511,80 +1614,16 @@ fn CacheState::binary_rhs(
     self.result(target_slot~)
     return
   }
+  if rhs is Const(k) {
+    return self.binary_const(op, wide, k, target_slot)
+  }
   // An integer result occupies the left operand's one-word home. Release
   // its register now and keep it pinned during allocation until read.
   let top = self.stack.length() - 1
   let lhs = self.stack[top]
   let lhs_pid = self.release_operand(lhs)
   let rhs_pid = if rhs is Reg(r) { self.gpr.to_pid[r] } else { -1 }
-  let tgt_pid = if target_slot.is_some() &&
-    target_slot.slot() < self.base &&
-    self.slot_kind[target_slot.slot()] == IntSlot {
-    self.slot_reg[target_slot.slot()]
-  } else {
-    -1
-  }
-
-  if rhs is Const(k) {
-    let dst_pid = if lhs_pid >= 0 && self.gpr.is_free(lhs_pid) {
-      lhs_pid
-    } else if tgt_pid >= 0 && !self.gpr.on_stack(tgt_pid) {
-      tgt_pid
-    } else {
-      let pin = if lhs_pid >= 0 { 1 << lhs_pid } else { 0 }
-      self.alloc_gpr(pinned_mask=pin)
-    }
-    self.gpr.claim(dst_pid)
-    let dst = self.gpr.regs[dst_pid]
-    self.stack[top] = Reg(dst)
-    if self.out.arm {
-      let left = self.read_reg(lhs, dst)
-      if !self.out.binary_immediate(op, wide, dst, left, k) {
-        self.out.imm(1, k)
-        self.out.binary(op, wide, dst~, left~)
-      }
-    } else {
-      let left = self.resident_reg(lhs)
-      if op is Mul && (!wide || k == k.to_int().to_int64()) {
-        let src = self.read_reg(lhs, dst)
-        self.out.x.x86_emit_imul_imm(
-          if wide {
-            R64
-          } else {
-            R32
-          },
-          dst,
-          src,
-          k.to_int(),
-        )
-        return
-      }
-      if left >= 0 &&
-        left != dst &&
-        (op is Add || op is Sub) &&
-        k >= -2147483647L &&
-        k <= 2147483647L {
-        let delta = if op is Add { k.to_int() } else { -k.to_int() }
-        self.out.x.x86_emit_lea_disp(
-          if wide {
-            R64
-          } else {
-            R32
-          },
-          dst,
-          left,
-          delta,
-        )
-        return
-      }
-      self.read(lhs, dst)
-      if !self.out.binary_immediate(op, wide, dst, dst, k) {
-        self.out.imm(1, k)
-        self.out.binary(op, wide, dst~)
-      }
-    }
-    return
-  }
+  let tgt_pid = self.binary_target(target_slot)
 
   if self.out.arm {
     let dst_pid = if tgt_pid >= 0 &&

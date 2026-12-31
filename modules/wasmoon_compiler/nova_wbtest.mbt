@@ -77,6 +77,10 @@ test "Nova forwards integer constants without crossing arms or shifting source s
       (
         #|(module
         #|  (func (param i32 i64 v128) (result i64)
+        #|    local.get 0 local.get 0 i32.const 7 i32.add local.tee 0 i32.xor drop
+        #|    local.get 1 i64.const 8 i64.mul local.set 1
+        #|    local.get 1 i64.const 4294967297 i64.add local.tee 1
+        #|    local.get 1 i64.const -1 i64.xor i64.add drop
         #|    local.get 2
         #|    local.get 1
         #|    local.get 0 if (result i64)

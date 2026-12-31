@@ -1015,7 +1015,31 @@ pub fn Context::compile_body(
       }
       let start = out.pc()
       match op {
-        LocalGet(i) => cache.local_get(i)
+        LocalGet(i) => {
+          // A resident integer needs no load or source site. Delay taking a
+          // stack reference until we know whether the next constant folds.
+          let slot = cache.local_slot(i)
+          if slot <= MAX_CACHEABLE_SLOT &&
+            cache.slot_reg[slot] >= 0 &&
+            cache.slot_kind[slot] == IntSlot {
+            let pid = cache.slot_reg[slot]
+            guard flat is Some(_) && frame.cursor < ops.length() else {
+              cache.push_local_reg(pid)
+              continue
+            }
+            match ops[frame.cursor] {
+              I32Const(k) =>
+                c.integer_constant(frame, k.to_int64(), false, cached_pid=pid)
+              I64Const(k) => c.integer_constant(frame, k, true, cached_pid=pid)
+              _ => {
+                cache.push_local_reg(pid)
+                continue
+              }
+            }
+          } else {
+            cache.local_get(i)
+          }
+        }
         LocalSet(i) => cache.write_local(i, false)
         LocalTee(i) => cache.write_local(i, true)
         I32Const(n) => c.integer_constant(frame, n.to_int64(), false)
