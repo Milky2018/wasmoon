@@ -1,12 +1,174 @@
 ///|
+test "Nova flat decoding preserves control boundaries, source sites and OSR exits" {
+  let wat =
+    #|(module
+    #|  (func (param i32) (result i32) (local i32)
+    #|    i32.const -64 local.set 1
+    #|    local.get 0 if
+    #|      block
+    #|        br 0
+    #|        loop i32.const 1 if nop else unreachable end end
+    #|      end
+    #|      i32.const 63 local.set 1
+    #|    else
+    #|      loop
+    #|        local.get 0 if i32.const -65 local.set 1 else nop end
+    #|        local.get 0 i32.const 1 i32.sub local.tee 0 br_if 0
+    #|      end
+    #|    end
+    #|    local.get 1 i32.const 64 i32.add))
+  let bytes = @encoder.encode_bytes(@core_wat.parse(wat))
+  let (module_, sources) = @parser.parse_module_with_sources(bytes)
+  let tree = @validator.ValidatedModule::new(module_)
+  let flat = @validator.ValidatedModule::from_skeleton(
+    @parser.parse_module_skeleton(bytes),
+  )
+  for target in [NativeTarget::AArch64, X64] {
+    for budget in [None, Some(100)] {
+      let a = NovaCompiler::prepare(tree, target, instruction_sources=sources)
+      let b = NovaCompiler::prepare(flat, target)
+      assert_eq(b.compile_function(0, budget~), a.compile_function(0, budget~))
+      assert_eq(b.osr, a.osr)
+      assert_false(b.decoded_mask[0])
+    }
+  }
+}
+
+///|
+test "Nova flat scans resume after nested loops, conditional calls and try tables" {
+  let wat =
+    #|(module
+    #|  (func (param i32 i32 i32 i32)
+    #|    loop
+    #|      local.get 0 if
+    #|        local.get 1 if call 1 end
+    #|        block call 1 end
+    #|      else
+    #|        try_table local.get 3 drop end
+    #|      end
+    #|      local.get 2 i32.const 1 i32.add local.set 2
+    #|      loop nop end
+    #|      call 1
+    #|      local.get 3 br_if 0
+    #|    end)
+    #|  (func)
+    #|  (func (param i32 i32 i32 i32)
+    #|    loop block loop nop end end end
+    #|    call 1))
+  let bytes = @encoder.encode_bytes(@core_wat.parse(wat))
+  let (module_, sources) = @parser.parse_module_with_sources(bytes)
+  let tree = @validator.ValidatedModule::new(module_)
+  let flat = @validator.ValidatedModule::from_skeleton(
+    @parser.parse_module_skeleton(bytes),
+  )
+  for target in [NativeTarget::AArch64, X64] {
+    let a = NovaCompiler::prepare(tree, target, instruction_sources=sources)
+    let b = NovaCompiler::prepare(flat, target)
+    for i in [0, 2] {
+      assert_eq(b.compile_function(i), a.compile_function(i))
+    }
+  }
+}
+
+///|
+test "Nova forwards integer constants without crossing arms or shifting source sites" {
+  let bytes = @encoder.encode_bytes(
+    @core_wat.parse(
+      (
+        #|(module
+        #|  (func (param i32 i64 v128) (result i64)
+        #|    local.get 0 local.get 0 i32.const 7 i32.add local.tee 0 i32.xor drop
+        #|    local.get 1 i64.const 8 i64.mul local.set 1
+        #|    local.get 1 i64.const 4294967297 i64.add local.tee 1
+        #|    local.get 1 i64.const -1 i64.xor i64.add drop
+        #|    local.get 2
+        #|    local.get 1
+        #|    local.get 0 if (result i64)
+        #|      local.get 1 i64.const -17 i64.mul i64.const 9 i64.rotl
+        #|    else
+        #|      i64.const 4
+        #|    end
+        #|    i64.sub i64.const 63 i64.shr_s local.set 1
+        #|    drop local.get 1))
+      ),
+    ),
+  )
+  let (module_, sources) = @parser.parse_module_with_sources(bytes)
+  let tree = @validator.ValidatedModule::new(module_)
+  let flat = @validator.ValidatedModule::from_skeleton(
+    @parser.parse_module_skeleton(bytes),
+  )
+  for target in [NativeTarget::AArch64, X64] {
+    let a = NovaCompiler::prepare(tree, target, instruction_sources=sources)
+    let b = NovaCompiler::prepare(flat, target)
+    assert_eq(b.compile_function(0), a.compile_function(0))
+    assert_eq(
+      b.compile_single_body(0, budget=Some(32_000_000)).conditional_paths,
+      1,
+    )
+  }
+}
+
+///|
+test "Nova invalidates checked addresses on folded integer local writes" {
+  let wat =
+    #|(module (memory 0) (memory 1)
+    #|  (func (param i32) (result i32)
+    #|    local.get 0 i32.load 1 drop
+    #|    local.get 0
+    #|    local.get 0 i32.const 4 i32.add local.tee 0
+    #|    i32.load 1 drop
+    #|    drop
+    #|    local.get 0 i32.const 4 i32.add local.set 0
+    #|    local.get 0 i32.load 1))
+  let bytes = @encoder.encode_bytes(@core_wat.parse(wat))
+  let (m, sources) = @parser.parse_module_with_sources(bytes)
+  let tree = @validator.ValidatedModule::new(m)
+  let flat = @validator.ValidatedModule::from_skeleton(
+    @parser.parse_module_skeleton(bytes),
+  )
+  for target in [NativeTarget::AArch64, X64] {
+    let a = NovaCompiler::prepare(tree, target, instruction_sources=sources)
+    let b = NovaCompiler::prepare(flat, target).compile_function(0)
+    assert_eq(b, a.compile_function(0))
+    let checks = b.traps.filter(t => t.reason is MemoryOutOfBounds)
+    assert_eq(checks.map(t => t.source.unwrap().line), [2, 9, 17])
+  }
+}
+
+///|
+test "Nova checks deferred bodies before emitting baseline code" {
+  let bytes = @encoder.encode_bytes(
+    @core_wat.parse("(module (func (result i32) i64.const 0))"),
+  )
+  let input = @validator.ValidatedModule::from_trusted_cache_skeleton(
+    @parser.parse_module_skeleton(bytes),
+  )
+  assert_true(input.prevalidated_flat_body(0) is None)
+  try NovaCompiler::prepare(input, AArch64).compile_function(0) catch {
+    ValidationFailed(_) => ()
+    e => fail("unexpected error: \{e}")
+  } noraise {
+    _ => fail("accepted a function with an invalid result type")
+  }
+}
+
+///|
 test "Nova compact ranges match exported sites and exclude synthetic code on both targets" {
   let bytes = @encoder.encode_bytes(
     @core_wat.parse(
-      "(module (func (param i32) (result i32) local.get 0 if unreachable end i32.const 42))",
+      (
+        #|(module
+        #|  (func (param i32) (result i32) local.get 0 if unreachable end i32.const 42)
+        #|  (func unreachable))
+      ),
     ),
   )
   let (mod_, sources) = @parser.parse_module_with_sources(bytes)
   let input = @validator.ValidatedModule::new(mod_)
+  let flat = @validator.ValidatedModule::from_skeleton(
+    @parser.parse_module_skeleton(bytes),
+  )
   for target in [NativeTarget::AArch64, X64] {
     for capture in [true, false] {
       let compiler = NovaCompiler::prepare(
@@ -15,9 +177,18 @@ test "Nova compact ranges match exported sites and exclude synthetic code on bot
         instruction_sources=if capture { sources } else { [] },
       )
       let body = compiler.compile_single_body(0)
+      if capture {
+        let lazy_body = NovaCompiler::prepare(flat, target).compile_function(0)
+        assert_eq(lazy_body.traps, body.object.traps())
+        assert_eq(lazy_body.sources, body.object.sources())
+      }
       let map = body.object.source_map()
       assert_true(map is Compact(_, _, _))
       let exported = body.to_artifact(compiler).functions[0]
+      // Reusing the emitter for a different function must preserve the first body.
+      compiler.compile_single_body(1) |> ignore
+      assert_eq(body.object.code(), exported.code)
+      assert_eq(body.object.sources(), exported.sources)
       assert_false(exported.sources.is_empty())
       assert_true(exported.sources[0].offset > 0)
       for offset in 0..<exported.code.length() {
@@ -339,7 +510,7 @@ test "Nova passes cached integers directly and uses single immediate instruction
   for target in [NativeTarget::AArch64, X64] {
     let body = NovaCompiler::prepare(validated, target).compile_function(1)
     let call = body.sources.iter().find_first(s => s.source.line == 4).unwrap()
-    // Lazily spill dirty parameter, load VMContext, move argument, call, move result.
+    // Spill the dirty parameter, set up both arguments, call, move result.
     assert_eq(call.length, 20)
     for line in [6, 8, 10] {
       let op = body.sources
@@ -536,9 +707,30 @@ test "Nova keeps both loop locals in registers on the backedge" {
   for target in [NativeTarget::AArch64, X64] {
     let body = NovaCompiler::prepare(input, target).compile_function(0)
     let edge = body.sources.iter().find_first(s => s.source.line == 12).unwrap()
-    // The decrement sets the flags. Only the conditional jump remains,
-    // including the reserved word for a possible long branch on AArch64.
-    assert_eq(edge.length, if target is AArch64 { 8 } else { 6 })
+    // The decrement sets the flags. Only the conditional jump remains.
+    assert_eq(edge.length, if target is AArch64 { 4 } else { 6 })
+  }
+}
+
+///|
+test "Nova restores loop registers directly after a scalar call" {
+  for ty in ["i32", "f64"] {
+    let source =
+      $|(module (func $id (param \{ty}) (result \{ty}) local.get 0)
+      $| (func (param i32 \{ty}) (result \{ty})
+      #|   loop
+      #|     local.get 1 call $id local.set 1
+      #|     local.get 0 i32.const 1 i32.sub local.tee 0 br_if 0
+      #|   end local.get 1))
+    let input = @validator.ValidatedModule::new(@core_wat.parse(source))
+    for target in [NativeTarget::AArch64, X64] {
+      let body = NovaCompiler::prepare(input, target).compile_function(1)
+      let edge = body.sources
+        .iter()
+        .find_first(s => s.source.line == 9)
+        .unwrap()
+      assert_eq(edge.length, if target is AArch64 { 4 } else { 6 })
+    }
   }
 }
 
@@ -1092,4 +1284,151 @@ test "Nova keeps saturating float truncations and float select in FPRs on AArch6
   let sel = body.sources.iter().find_first(s => s.source.line == 6).unwrap()
   let trunc = body.sources.iter().find_first(s => s.source.line == 7).unwrap()
   debug_inspect((sel.length, trunc.length), content="(4, 4)")
+}
+
+///|
+test "Nova emits fixed-stride branch tables on both targets" {
+  let source =
+    #|(module (func (param i32)
+    #|  block block local.get 0 br_table 0 1 0 1 0 1 0 1 0 1 0 1 1 end end))
+  let input = @validator.ValidatedModule::new(@core_wat.parse(source))
+  for target in [NativeTarget::AArch64, X64] {
+    let body = NovaCompiler::prepare(input, target).compile_function(0)
+    let site = body.sources.iter().find_first(s => s.source.line == 4).unwrap()
+    let stride = if target is AArch64 { 4 } else { 5 }
+    let table = site.offset + site.length - 12 * stride
+    assert_true(table - site.offset < 48)
+    if target is X64 {
+      // RIP-relative LEA must land on the first JMP after ADD and JMP RAX.
+      assert_eq(body.code[table - 12:table - 5].to_owned(), [
+        0x48, 0x8d, 0x0d, 5, 0, 0, 0,
+      ])
+    }
+    for i in 0..<12 {
+      let entry = table + i * stride
+      if target is AArch64 {
+        assert_eq(body.code[entry + 3], 0x14)
+      } else {
+        assert_eq(body.code[entry], 0xe9)
+      }
+    }
+  }
+}
+
+///|
+test "Nova discards an unread scalar call result without moving it out of the ABI register" {
+  let wat =
+    #|(module
+    #|  (func $id (result i32) i32.const 12)
+    #|  (func (local i32) call $id local.set 0)
+    #|  (func (result i32) (local i32) call $id local.set 0 local.get 0))
+  let input = @validator.ValidatedModule::new(@core_wat.parse(wat))
+  for target in [NativeTarget::AArch64, X64] {
+    let compiler = NovaCompiler::prepare(input, target)
+    let dead = compiler.compile_function(1)
+    let live = compiler.compile_function(2)
+    assert_true(dead.sources[0].length < live.sources[0].length)
+    assert_eq(dead.relocations.length(), 1)
+  }
+}
+
+///|
+test "Nova keeps the AArch64 loop counter in a callee-saved register across a call" {
+  let wat =
+    #|(module (func $f)
+    #| (func (param i32)
+    #|   loop call $f local.get 0 i32.const 1 i32.sub local.tee 0 br_if 0 end))
+  let input = @validator.ValidatedModule::new(@core_wat.parse(wat))
+  let compiler = NovaCompiler::prepare(input, AArch64)
+  let (obj, _) = compiler.context.compile_function(1)
+  let body = compiler.compile_function(1)
+  // No reload for local.get, and no store before the VMContext move and BL.
+  assert_false(body.sources.iter().any(s => s.source.line == 3))
+  let call = body.sources.iter().find_first(s => s.source.line == 2).unwrap()
+  assert_eq(call.length, 8)
+  let mutable = compiler.compile_function(1, mutable_callee=Some(_ => true))
+  let site = mutable.sources.iter().find_first(s => s.source.line == 2).unwrap()
+  // MOV, LDR x16, [x25], BLR. Only the table base is loop-invariant.
+  assert_eq(site.length, 12)
+  assert_eq(mutable.code[site.offset + 4:site.offset + 8].to_owned(), [
+    0x30, 0x03, 0x40, 0xf9,
+  ])
+  for r in [22, 23, 24] {
+    assert_true(
+      obj
+      .unwind()
+      .iter()
+      .any(d => d.operation is SaveRegister(_, id, cfa_offset=_) && id == r),
+    )
+  }
+}
+
+///|
+test "Nova AArch64 retains six dirty parameters through repeated calls after a long prefix" {
+  let wat =
+    #|(module (func $f)
+    #|  (func (param i32 i32 i32 i32 i32 i32) (result i32)
+    #|    call $f call $f
+    $|    \{"nop ".repeat(64)}
+    #|    block call $f end
+    #|    local.get 5 local.get 0 i32.add)
+    #|  (func (param i32) (result i32) call $f call $f call $f local.get 0))
+  let bytes = @encoder.encode_bytes(@core_wat.parse(wat))
+  let (module_, sources) = @parser.parse_module_with_sources(bytes)
+  let tree = @validator.ValidatedModule::new(module_)
+  let flat = @validator.ValidatedModule::from_skeleton(
+    @parser.parse_module_skeleton(bytes),
+  )
+  let compiler = NovaCompiler::prepare(
+    tree,
+    AArch64,
+    instruction_sources=sources,
+  )
+  let body = compiler.compile_function(1)
+  assert_eq(NovaCompiler::prepare(flat, AArch64).compile_function(1), body)
+  // Only the VMContext move and BL remain at each call.
+  for line in [1, 2, 68] {
+    let call = body.sources
+      .iter()
+      .find_first(s => s.source.line == line)
+      .unwrap()
+    assert_eq(call.length, 8)
+  }
+  assert_false(
+    body.sources.iter().any(s => s.source.line == 69 || s.source.line == 70),
+  )
+  let (obj, _) = compiler.context.compile_function(1)
+  let (wrapper, _) = compiler.context.compile_function(2)
+  for r in [26, 27, 28] {
+    assert_false(
+      wrapper
+      .unwind()
+      .iter()
+      .any(d => d.operation is SaveRegister(_, id, cfa_offset=_) && id == r),
+    )
+    assert_true(
+      obj
+      .unwind()
+      .iter()
+      .any(d => d.operation is SaveRegister(_, id, cfa_offset=_) && id == r),
+    )
+  }
+}
+
+///|
+test "Nova branches to the function exit without spilling dirty parameters" {
+  let wat =
+    #|(module (func (param i32)
+    #|  local.get 0 i32.const 1 i32.add local.set 0
+    #|  br 0))
+  let input = @validator.ValidatedModule::new(@core_wat.parse(wat))
+  for target in [NativeTarget::AArch64, X64] {
+    let body = NovaCompiler::prepare(input, target).compile_function(0)
+    let branch = body.sources
+      .iter()
+      .find_first(s => s.source.line == 5)
+      .unwrap()
+    // A single unconditional jump on either target.
+    inspect(branch.length <= 5, content="true")
+  }
 }

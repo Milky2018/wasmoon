@@ -142,9 +142,9 @@ fn CacheState::float_result(
       if (wide && kind == F64Slot) || (!wide && kind == F32Slot) {
         let pid = self.slot_reg[slot]
         if pid >= 0 &&
-          self.fpr.use_count[pid] == 1 &&
+          !self.fpr.on_stack(pid) &&
           (pinned_mask & (1 << pid)) == 0 {
-          self.fpr.inc(pid)
+          self.fpr.claim(pid)
           self.set_fpr_wide(pid, wide)
           let r = self.fpr.regs[pid]
           self.push(FloatReg(r, wide))
@@ -153,8 +153,8 @@ fn CacheState::float_result(
       }
     }
   }
-  let pid = self.alloc_fpr(pinned_mask~)
-  self.fpr.inc(pid)
+  let pid = self.alloc_pool(self.fpr, pinned_mask~, target_slot~)
+  self.fpr.claim(pid)
   self.set_fpr_wide(pid, wide)
   let r = self.fpr.regs[pid]
   self.push(FloatReg(r, wide))
@@ -183,19 +183,19 @@ fn CacheState::float_arm_op_dst(
   } else {
     -1
   }
-  if tgt_pid >= 0 && self.fpr.use_count[tgt_pid] == 1 {
-    self.fpr.inc(tgt_pid)
+  if tgt_pid >= 0 && !self.fpr.on_stack(tgt_pid) {
+    self.fpr.claim(tgt_pid)
     self.set_fpr_wide(tgt_pid, wide)
     let r = self.fpr.regs[tgt_pid]
     self.push(FloatReg(r, wide))
     r
-  } else if lhs_pid >= 0 && self.fpr.use_count[lhs_pid] == 0 {
-    self.fpr.inc(lhs_pid)
+  } else if lhs_pid >= 0 && self.fpr.is_free(lhs_pid) {
+    self.fpr.claim(lhs_pid)
     self.set_fpr_wide(lhs_pid, wide)
     self.push(FloatReg(lhs, wide))
     lhs
-  } else if rhs_pid >= 0 && self.fpr.use_count[rhs_pid] == 0 {
-    self.fpr.inc(rhs_pid)
+  } else if rhs_pid >= 0 && self.fpr.is_free(rhs_pid) {
+    self.fpr.claim(rhs_pid)
     self.set_fpr_wide(rhs_pid, wide)
     self.push(FloatReg(rhs, wide))
     rhs
@@ -217,13 +217,41 @@ fn Compiler::float_op(
     Eq | Ne | Lt | Le | Gt | Ge => true
     _ => false
   }
-  let reverse = !out.arm && (op is Gt || op is Ge)
-  let rhs = if op is Root {
-    0
-  } else {
-    self.cache.float_input(if reverse { 0 } else { 1 }, wide)
+  if !out.arm && op is (Lt | Le | Gt | Ge) {
+    // JA and JAE both reject unordered operands. Reverse < and <= so
+    // that UCOMIS always feeds one of those conditions.
+    let right = self.cache.read_fpr(self.cache.pop(), 1, wide)
+    let left = self.cache.read_fpr(self.cache.pop(), 0, wide)
+    let reverse = op is (Lt | Le)
+    out.x.x86_emit_xmm(
+      if wide {
+        Ucomisd
+      } else {
+        Ucomiss
+      },
+      if reverse {
+        right
+      } else {
+        left
+      },
+      if reverse {
+        left
+      } else {
+        right
+      },
+    )
+    self.condition_result(
+      if op is (Lt | Gt) {
+        RawHi
+      } else {
+        RawHs
+      },
+      target_slot~,
+    )
+    return
   }
-  let lhs = self.cache.float_input(if reverse { 1 } else { 0 }, wide)
+  let rhs = if op is Root { 0 } else { self.cache.float_input(1, wide) }
+  let lhs = self.cache.float_input(0, wide)
   if out.arm {
     let word = match op {
       Plus => 0x1e212800U
@@ -260,7 +288,7 @@ fn Compiler::float_op(
       return
     }
     if compare {
-      out.set(
+      self.condition_result(
         match op {
           Eq => RawEq
           Ne => RawNe
@@ -270,7 +298,9 @@ fn Compiler::float_op(
           Ge => RawGe
           _ => abort("invalid floating comparison")
         },
+        target_slot~,
       )
+      return
     }
   } else if op is Min || op is Max {
     // SSE min/max select the second input for unordered or equal values.
@@ -319,14 +349,7 @@ fn Compiler::float_op(
     )
     out.x.emit_byte(if op is Root { 0xc0 } else { 0xc1 })
     if compare {
-      out.x.emit_byte(
-        match op {
-          Eq => 0
-          Ne => 4
-          Lt | Gt => 1
-          _ => 2
-        },
-      )
+      out.x.emit_byte(if op is Eq { 0 } else { 4 })
       out.x.x86_emit_movd_r32_xmm(0, 0)
       out.x.x86_emit_gpr_imm(And, R32, 0, 1)
     }

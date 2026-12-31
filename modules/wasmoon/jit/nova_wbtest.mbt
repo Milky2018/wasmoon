@@ -619,6 +619,25 @@ test "Nova direct calls bind final bodies and follow later promotions through sl
 }
 
 ///|
+test "Nova loop carries integer locals while a callee promotes" {
+  let wat =
+    #|(module
+    #| (func $inc (param i32) (result i32) local.get 0 i32.const 1 i32.add)
+    #| (func (param i32) (result i32) (local i32)
+    #|   loop
+    #|     local.get 1 call $inc local.set 1
+    #|     local.get 0 i32.const 1 i32.sub local.tee 0 br_if 0
+    #|   end local.get 1))
+  let jm = lazy_module(wat, budget=Some(4000))
+  defer jm.close()
+  let caller = jm.get_func(1).unwrap()
+  assert_eq(jm.call_with_context(caller, [12L]), [12L])
+  assert_false(jm.nova.unwrap().entries.is_mutable_callee(0))
+  assert_eq(jm.nova_counts(), (2, 1))
+  assert_eq(jm.call_with_context(caller, [1000L]), [1000L])
+}
+
+///|
 test "Nova loop polls cancellation with tiering disabled" {
   let wat =
     #|(module (func (param i32) (result i32)

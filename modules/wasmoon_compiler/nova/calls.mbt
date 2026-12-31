@@ -1,10 +1,15 @@
 ///|
-/// Reusable per-context compiler scratch buffers avoiding 18+ heap allocations
-/// per compiled function across large modules.
+/// Reusable per-context compiler scratch buffers. Stacks of instruction views
+/// stay function-local so popped frames cannot retain entire decoded bodies.
 priv struct CompileScratch {
+  // Only stable calls need a relocation. Reuse one target per callee.
+  direct_targets : Map[Int32, @obj.RelocationTarget]
+  code_buf : EmitBuffer
+  source_buf : Array[@obj.CompactSourceSite]
   mut slot_kind_buf : FixedArray[SlotKind]
   mut slot_reg_buf : FixedArray[Int32]
   gpr_pool : RegPool
+  saved_gpr_pool : RegPool
   fpr_pool : RegPool
   reconcile_scratch : FixedArray[Int32]
   loop_g_seed : LoopSeedSet
@@ -12,31 +17,29 @@ priv struct CompileScratch {
   locals_buf : Array[Location]
   stack_buf : Array[Location]
   homes_buf : Array[Int32]
-  frames_buf : Array[Control]
   slow_paths_buf : Array[OsrExit]
   osr_signatures_buf : Map[Array[@types.ValueType], @types.FuncType?]
-  scan_stack : Array[(ReadOnlyArray[@types.Instruction], Int32, Int32)]
-  preseed_stack : Array[(ReadOnlyArray[@types.Instruction], Int32, Bool)]
 }
 
 ///|
-fn CompileScratch::new() -> CompileScratch {
+fn CompileScratch::new(arm : Bool) -> CompileScratch {
   {
+    direct_targets: {},
+    code_buf: EmitBuffer::new(large=arm),
+    source_buf: [],
     slot_kind_buf: FixedArray::make(256, IntSlot),
     slot_reg_buf: FixedArray::make(256, -1),
-    gpr_pool: RegPool::new(),
-    fpr_pool: RegPool::new(),
+    gpr_pool: RegPool::gprs(arm, false),
+    saved_gpr_pool: RegPool::gprs(arm, true),
+    fpr_pool: RegPool::fprs(arm),
     reconcile_scratch: FixedArray::make(12, -1),
     loop_g_seed: LoopSeedSet::new(),
     loop_f_seed: LoopSeedSet::new(),
     locals_buf: Array(capacity=64),
     stack_buf: Array(capacity=32),
     homes_buf: Array(capacity=32),
-    frames_buf: Array(capacity=16),
     slow_paths_buf: [],
     osr_signatures_buf: {},
-    scan_stack: Array(capacity=8),
-    preseed_stack: Array(capacity=8),
   }
 }
 
@@ -159,7 +162,7 @@ pub fn Context::new(
     symbols,
     signature,
     canonical,
-    scratch: CompileScratch::new(),
+    scratch: CompileScratch::new(arm),
   }
 }
 
@@ -228,6 +231,7 @@ fn Context::call_layout(
 fn CacheState::enter(
   self : CacheState,
   plan : @abi.InternalCallPlan,
+  body : ArrayView[@types.Instruction],
   poll_at_entry~ : Bool = false,
 ) -> Unit {
   let out = self.out
@@ -338,7 +342,22 @@ fn CacheState::enter(
     }
   }
   if has_extra_locals && !zeroed {
-    out.zero_locals(first_local_slot, local_end)
+    let mut initialized = 0
+    if local_end - first_local_slot <= 8 && !poll_at_entry {
+      // Leading scalar constant assignments cannot read a previous home.
+      // Stop at the first other instruction, including control flow.
+      for i = 0; i + 1 < body.length(); i = i + 2 {
+        guard body[i] is (I32Const(_) | I64Const(_) | F32Const(_) | F64Const(_)) &&
+          body[i + 1] is LocalSet(index) else {
+          break
+        }
+        let slot = self.locals[index + 1].slot()
+        if slot >= first_local_slot {
+          initialized = initialized | (1 << (slot - first_local_slot))
+        }
+      }
+    }
+    out.zero_locals(first_local_slot, local_end, initialized~)
   }
 }
 
@@ -367,7 +386,7 @@ fn Compiler::invoke_ref(
     self.cache.out.mov(16, 0)
   }
   if tail {
-    self.cache.invoke(None, plan, tail=Some(self.incoming))
+    self.cache.invoke(None, plan, tail=Some(self.plan.stack_size))
     self.live = false
   } else {
     self.cache.invoke(None, plan)
@@ -375,14 +394,69 @@ fn Compiler::invoke_ref(
 }
 
 ///|
-/// Spill values live across the call. Integer arguments can be forwarded
-/// unless an earlier ABI destination would overwrite their source (x64).
+/// Forward scalar arguments in either direction when the register copies
+/// allow it. Delay VMContext only when its register still holds an input.
+fn CacheState::pass_integer_arguments(
+  self : CacheState,
+  plan : @abi.InternalCallPlan,
+  first : Int32,
+) -> Bool {
+  let args = plan.arguments
+  guard args[0] is CallRegister(ctx) else { return false }
+  let mut sources = 0
+  let mut destinations = 0
+  let mut forward = true
+  let mut reverse = true
+  for i in 1..<args.length() {
+    guard args[i] is CallRegister(r) && r.class is Int else { return false }
+    let dst = 1 << r.id
+    match self.stack[first + i - 1] {
+      Reg(src) => {
+        if src == r.id {
+          continue
+        }
+        if (destinations & (1 << src)) != 0 {
+          forward = false
+        }
+        sources = sources | (1 << src)
+      }
+      Const(_) | Slot(_) => ()
+      _ => return false
+    }
+    if (sources & dst) != 0 {
+      reverse = false
+    }
+    destinations = destinations | dst
+  }
+  if !forward && !reverse {
+    return false
+  }
+  let delay_ctx = (sources & (1 << ctx.id)) != 0
+  if !delay_ctx {
+    self.out.load_vmctx_to(ctx.id)
+  }
+  for j in 1..<args.length() {
+    let i = if forward { j } else { args.length() - j }
+    guard args[i] is CallRegister(r) else { abort("expected register") }
+    match self.stack[first + i - 1] {
+      Slot(slot) => self.out.load(r.id, self.out.sp, slot * 8)
+      loc => self.read(loc, r.id)
+    }
+  }
+  if delay_ctx {
+    self.out.load_vmctx_to(ctx.id)
+  }
+  true
+}
+
+///|
+/// For mixed signatures, stack arguments or conflicting copies, spill
+/// operands whose sources an earlier ABI destination would overwrite.
 fn CacheState::prepare_arguments(
   self : CacheState,
   first : Int32,
   plan : @abi.InternalCallPlan,
 ) -> Unit {
-  self.sync(count=first)
   let mut int_written = 0
   let mut fp_written = 0
   for i, arg in plan.arguments {
@@ -510,6 +584,9 @@ fn CacheState::invoke(
   index : Int32?,
   layout : (@abi.InternalCallPlan, @native.Signature),
   tail~ : Int32? = None,
+  discard~ : Bool = false,
+  keep~ : Int32 = 0,
+  target_slot~ : SlotHint = no_slot_hint,
 ) -> Unit raise CompileError {
   let out = self.out
   let (plan, sig) = layout
@@ -537,35 +614,49 @@ fn CacheState::invoke(
     None
   }
   if roots is None {
-    self.prepare_arguments(first, plan)
+    self.flush_all_locals(keep_gprs=keep)
+    if first > 0 {
+      self.sync(count=first, keep_locals=true)
+    }
   }
-  self.pass_arguments(
-    plan,
-    sig,
-    total,
-    self.homes[first:],
-    tail=tail is Some(_),
-    first~,
-  )
+  if roots is Some(_) ||
+    total != 0 ||
+    tail is Some(_) ||
+    !self.pass_integer_arguments(plan, first) {
+    if roots is None {
+      self.prepare_arguments(first, plan)
+    }
+    self.pass_arguments(
+      plan,
+      sig,
+      total,
+      self.homes[first:],
+      tail=tail is Some(_),
+      first~,
+    )
+  }
   // Reuse the indirect-call register for a target that can still tier up.
   let direct = if index is Some(i) &&
     out.mutable_callee is Some(is_mutable) &&
     is_mutable(i) {
     let target = if out.arm { 16 } else { 0 }
-    let ctx_reg = if out.vmctx_reg.is_some() {
-      out.vmctx_reg.id()
-    } else if out.arm {
-      0
+    let table = if out.targets_reg.is_some() {
+      out.targets_reg.id()
     } else {
-      7
+      let ctx_reg = if out.vmctx_reg.is_some() {
+        out.vmctx_reg.id()
+      } else if out.arm {
+        0
+      } else {
+        7
+      }
+      out.load_table(target, ctx_reg, NovaTargets)
+      target
     }
-    out.load_table(target, ctx_reg, NovaTargets)
-    if out.arm && i >= 4096 {
-      out.imm(11, i.to_int64() * 8L)
-      out.binary(Add, true, dst=target, src=11)
-      out.load(target, target, 0)
+    if out.arm {
+      out.arm_mem(0xf9400000U, target, table, i)
     } else {
-      out.load(target, target, i * 8)
+      out.load(target, table, i * 8)
     }
     None
   } else {
@@ -576,7 +667,11 @@ fn CacheState::invoke(
     return
   }
   if direct is Some(i) {
-    out.call(Code(CodeSymbol("wasm.func.\{i}")))
+    out.call(
+      self.direct_targets.get_or_init(i, () => {
+        Code(CodeSymbol("wasm.func.\{i}"))
+      }),
+    )
   } else if out.arm {
     out.a.emit_word(@a64.encode_register_branch(16, link=true))
   } else {
@@ -585,22 +680,31 @@ fn CacheState::invoke(
   if save_r12 {
     out.load(12, out.sp, plan.result_area_size)
   }
+  // Void calls and discarded scalars need no result homes.
+  if discard || sig.results.is_empty() {
+    self.truncate(first)
+    out.adjust(area, false)
+    if roots is Some(slot) {
+      self.leave_roots(slot)
+    }
+    return
+  }
   // A single integer or float result needs no result area. Keep it in a
   // register unless root teardown below will call back into the runtime.
   if roots is None && plan.results is [CallResultRegister(r)] {
     if sig.results is [I32 | I64] {
       self.truncate(first)
-      out.mov(self.reserve_result(), r.id)
+      out.mov(self.reserve_result(target_slot~), r.id)
       return
     }
     if sig.results is [F32 | F64] {
       let wide = sig.results[0] is F64
       self.truncate(first)
-      out.fp_mov(self.float_result(wide), r.id)
+      out.fp_mov(self.float_result(wide, target_slot~), r.id)
       return
     }
   }
-  self.restore(first, sig.results[:])
+  self.restore_stack_only(first, sig.results[:])
   for i, res in plan.results {
     let dest = area + self.homes[first + i] * 8
     if res is CallResultRegister(r) {
@@ -649,7 +753,8 @@ fn CacheState::leave(self : CacheState, plan : @abi.InternalCallPlan) -> Unit {
       return
     }
   }
-  self.sync()
+  // Only the result homes survive a return.
+  self.sync(keep_locals=true)
   if plan.result_area_size > 0 {
     self.out.load(11, self.out.sp, (self.base - 1) * 8)
     for i, res in plan.results {

@@ -145,6 +145,7 @@ pub fn ValidatedModule::memories(Self) -> ReadOnlyArray[@types.MemoryType]
 pub fn ValidatedModule::mutated_tables(Self) -> ReadOnlyArray[Bool]?
 pub fn ValidatedModule::new(@types.Module, features? : WasmFeatures) -> Self raise ValidationError
 pub fn ValidatedModule::new_with_context(@types.Module, features? : WasmFeatures) -> Self raise ValidationError
+pub fn ValidatedModule::prevalidated_flat_body(Self, Int32) -> @parser.FlatBody? raise ValidationError
 pub fn ValidatedModule::required_feature_bits(Self) -> Int32
 pub fn ValidatedModule::scan_prevalidated_bodies(Self, (Int32, ((@parser.ScannedControlOp) -> Bool, (@types.Instruction) -> Bool) -> Bool) -> Bool) -> Bool
 pub fn ValidatedModule::snapshot(Self) -> @types.Module

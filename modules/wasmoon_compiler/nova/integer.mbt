@@ -1,4 +1,5 @@
 ///|
+#valtype
 priv enum Binary {
   Add
   Sub
@@ -121,15 +122,21 @@ fn Asm::binary_immediate(
     And | Or | Xor =>
       if self.arm {
         let width : @a64.GprWidth = if wide { W64 } else { W32 }
-        let logical : @a64.AArch64ImmOp = match op {
-          And => And
-          Or => Orr
-          _ => Eor
+        guard @a64.logical_immediate_bits(k.reinterpret_as_uint64(), width)
+          is Some(bits) else {
+          return false
         }
-        let bits = k.reinterpret_as_uint64()
-        guard @a64.valid_imm_binary(width, logical, bits) else { return false }
+        let base = match op {
+          And => 0x12000000U
+          Or => 0x32000000U
+          _ => 0x52000000U
+        }
         self.a.emit_word(
-          @a64.encode_imm_binary(width, logical, bits, dst, left),
+          base |
+          (if wide { 0x80000000U } else { 0U }) |
+          (bits.reinterpret_as_uint() << 10) |
+          (left.reinterpret_as_uint() << 5) |
+          dst.reinterpret_as_uint(),
         )
       } else {
         // The 64-bit encoding sign-extends imm32.
@@ -303,6 +310,79 @@ fn CacheState::count_bits(
 }
 
 ///|
+/// A constant emits no code. Forward it to an adjacent integer operation
+/// within the current arm and attribute the result to that operation.
+fn Compiler::integer_constant(
+  self : Compiler,
+  frame : Control,
+  n : Int64,
+  wide : Bool,
+  cached_pid~ : Int32 = -1,
+) -> Unit {
+  let cache = self.cache
+  if cached_pid >= 0 {
+    // The dispatcher has only advanced over local.get so far.
+    frame.cursor += 1
+    self.ordinal += 1
+    cache.out.ordinal = self.ordinal
+  }
+  guard self.flat is Some(_) && frame.cursor < frame.body.length() else {
+    return cache.push_integer_operands(n, cached_pid)
+  }
+  let op : Binary = match frame.body[frame.cursor] {
+    // Leave the existing flag-producing loop counter fold intact.
+    I32Add | I32Sub if frame.cursor + 2 < frame.body.length() &&
+      frame.body[frame.cursor + 1] is LocalTee(_) &&
+      frame.body[frame.cursor + 2] is BrIf(_) =>
+      return cache.push_integer_operands(n, cached_pid)
+    I32Add | I64Add => Add
+    I32Sub | I64Sub => Sub
+    I32Mul | I64Mul => Mul
+    I32And | I64And => And
+    I32Or | I64Or => Or
+    I32Xor | I64Xor => Xor
+    I32Shl | I64Shl => Shl
+    I32ShrS | I64ShrS => Sar
+    I32ShrU | I64ShrU => Shr
+    I32Rotl | I64Rotl => Rol
+    I32Rotr | I64Rotr => Ror
+    _ => return cache.push_integer_operands(n, cached_pid)
+  }
+  // Count both operands for the frame peak even when neither was pushed.
+  cache.peak = cache.peak.max(
+    cache.next() + (if cached_pid >= 0 { 2 } else { 1 }),
+  )
+  frame.cursor += 1
+  self.ordinal += 1
+  cache.out.ordinal = self.ordinal
+  let target = self.next_target_slot()
+  let mut result : ImmediateResult = StackResult
+  if cached_pid >= 0 && target.is_some() && target.slot() <= MAX_CACHEABLE_SLOT {
+    // Only the arithmetic emits code. Leave out.ordinal at that instruction.
+    result = if frame.body[frame.cursor] is LocalTee(_) {
+      TeeResult
+    } else {
+      SetResult
+    }
+    frame.cursor += 1
+    self.ordinal += 1
+  }
+  cache.binary_const(op, wide, n, target, cached_pid~, result~)
+}
+
+///|
+fn CacheState::push_integer_operands(
+  self : CacheState,
+  n : Int64,
+  pid : Int32,
+) -> Unit {
+  if pid >= 0 {
+    self.push_local_reg(pid)
+  }
+  self.push(Const(n))
+}
+
+///|
 /// Fold an in-place i32 counter update and its local.tee on any GPR-cached
 /// local slot. The following br_if consumes the arithmetic flags directly.
 fn Compiler::counter_update(self : Compiler, subtract : Bool) -> Bool {
@@ -367,6 +447,7 @@ fn Compiler::compare(
 fn Compiler::condition_result(
   self : Compiler,
   cond : @x64.RawCondition,
+  target_slot~ : SlotHint = no_slot_hint,
 ) -> Unit {
   let f = self.frames[self.frames.length() - 1]
   if f.cursor < f.body.length() &&
@@ -374,7 +455,7 @@ fn Compiler::condition_result(
     self.condition = Some(cond)
   } else {
     self.cache.out.set(cond)
-    self.cache.result()
+    self.cache.result(target_slot~)
   }
 }
 

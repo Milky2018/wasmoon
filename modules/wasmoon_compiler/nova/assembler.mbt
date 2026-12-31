@@ -60,14 +60,14 @@ fn SlotHint::slot(self : SlotHint) -> Int32 {
 /// Registers 3..7 on AArch64 and 6..7 on x64 cache local writes.
 priv struct Asm {
   arm : Bool
-  code : Array[Byte]
   mut encode_vector : ((@lowering.VectorOp) -> Unit raise Error)?
   mutable_callee : ((Int32) -> Bool)?
-  a : @a64.CodeBuffer
+  a : EmitBuffer
   x : @x64.CodeBuffer
   sp : Int32
   fp : Int32
   vmctx_reg : OptPhysReg
+  targets_reg : OptPhysReg
   mem0_reg : OptPhysReg
   mem0_base_offset : Int32
   saved_regs : ReadOnlyArray[Int32]
@@ -79,6 +79,7 @@ priv struct Asm {
   sources : Array[@obj.CompactSourceSite]
   symbol : String
   mut ordinal : Int32
+  flat : @parser.FlatBody?
   mut byte_offset : Int32
   // Last successful memory32 check (memory, local slot, exclusive end offset).
   mut checked_local : (Int32, Int32, Int64)?
@@ -90,21 +91,23 @@ priv struct Asm {
 ///|
 fn Asm::new(
   arm : Bool,
+  buffer~ : EmitBuffer = EmitBuffer::new(),
+  sources~ : Array[@obj.CompactSourceSite] = [],
   mutable_callee~ : ((Int32) -> Bool)? = None,
   symbol~ : String = "",
+  flat~ : @parser.FlatBody? = None,
   vmctx_reg~ : OptPhysReg = no_phys_reg,
+  targets_reg~ : OptPhysReg = no_phys_reg,
   mem0_reg~ : OptPhysReg = no_phys_reg,
   mem0_base_offset~ : Int32 = -1,
   saved_regs~ : ReadOnlyArray[Int32] = [],
 ) -> Asm {
-  let code = []
   {
     arm,
-    code,
     encode_vector: None,
     mutable_callee,
-    a: CodeBuffer(long_branches=true, code~),
-    x: CodeBuffer(code),
+    a: buffer,
+    x: CodeBuffer(buffer.code),
     sp: if arm {
       31
     } else {
@@ -116,6 +119,7 @@ fn Asm::new(
       5
     },
     vmctx_reg,
+    targets_reg,
     mem0_reg,
     mem0_base_offset,
     saved_regs,
@@ -124,8 +128,9 @@ fn Asm::new(
     relocations: [],
     traps: [],
     polls: [],
-    sources: [],
+    sources,
     symbol,
+    flat,
     ordinal: 0,
     byte_offset: -1,
     checked_local: None,
@@ -157,18 +162,63 @@ fn Asm::load_vmctx_to(self : Asm, dst : Int32) -> Unit {
 
 ///|
 fn Asm::pc(self : Asm) -> Int32 {
-  if self.arm {
-    self.a.position()
-  } else {
-    self.x.position()
+  self.a.code.length() + self.a.used
+}
+
+///|
+/// Scalar AArch64 instructions are staged as whole little-endian words.
+/// x64 and the vector encoders write directly into the byte array.
+priv struct EmitBuffer {
+  code : Array[Byte]
+  words : FixedArray[Byte]
+  mut used : Int32
+}
+
+///|
+fn EmitBuffer::new(large~ : Bool = false) -> EmitBuffer {
+  {
+    code: [],
+    words: FixedArray::make(if large { 4096 } else { 32 }, 0),
+    used: 0,
+  }
+}
+
+///|
+fn EmitBuffer::reset(self : EmitBuffer) -> Unit {
+  self.code.clear()
+  self.used = 0
+}
+
+///|
+/// Synchronize before reading, patching, or appending through another encoder.
+fn Asm::code(self : Asm) -> Array[Byte] {
+  self.a.flush()
+  self.a.code
+}
+
+///|
+#inline
+fn EmitBuffer::emit_word(self : EmitBuffer, word : UInt32) -> Unit {
+  if self.used == self.words.length() {
+    self.flush()
+  }
+  // SAFETY: both capacities are positive multiples of four. Only full words
+  // enter the buffer and a full buffer has just been drained.
+  let at = self.used
+  self.words.unsafe_write_uint32_le(at, word)
+  self.used = at + 4
+}
+
+///|
+fn EmitBuffer::flush(self : EmitBuffer) -> Unit {
+  if self.used != 0 {
+    self.code.append(self.words[:self.used])
+    self.used = 0
   }
 }
 
 ///|
 fn Asm::label(self : Asm) -> Int32 {
-  if self.arm {
-    return self.a.new_label()
-  }
   self.labels.push(-1)
   self.labels.length() - 1
 }
@@ -182,11 +232,7 @@ fn Asm::invalidate_memory_cache(self : Asm) -> Unit {
 
 ///|
 fn Asm::bind_preserving_cache(self : Asm, label : Int32) -> Unit {
-  if self.arm {
-    self.a.bind_label(label)
-  } else {
-    self.labels[label] = self.pc()
-  }
+  self.labels[label] = self.pc()
 }
 
 ///|
@@ -202,10 +248,11 @@ fn Asm::jump(
   cond~ : @x64.RawCondition = RawAl,
 ) -> Unit {
   if self.arm {
+    self.branches.push((self.pc(), label))
     if cond is RawAl {
-      self.a.emit_label_branch(label, 26, @a64.AARCH64_BRANCH)
+      self.a.emit_word(@a64.AARCH64_BRANCH)
     } else {
-      self.a.emit_label_branch(label, 19, 0x54000000U | arm_condition(cond))
+      self.a.emit_word(0x54000000U | arm_condition(cond))
     }
   } else {
     if cond is RawAl {
@@ -251,15 +298,22 @@ fn Asm::call(self : Asm, target : @obj.RelocationTarget) -> Unit {
 }
 
 ///|
+#inline
+fn Asm::source_offset(self : Asm) -> Int32 {
+  if self.flat is Some(body) {
+    body.byte_offset(self.ordinal - 1)
+  } else {
+    self.byte_offset
+  }
+}
+
+///|
 fn Asm::trap(self : Asm, reason : @native.TrapReason) -> Unit {
   let source = if self.ordinal == 0 {
     None
   } else {
-    let byte_offset = if self.byte_offset < 0 {
-      None
-    } else {
-      Some(self.byte_offset.to_int64())
-    }
+    let offset = self.source_offset()
+    let byte_offset = if offset < 0 { None } else { Some(offset.to_int64()) }
     Some(@native.SourceLocation(self.symbol, self.ordinal, 1, byte_offset~))
   }
   self.traps.push(TrapSite(self.pc(), reason, source?))
@@ -303,12 +357,27 @@ fn Asm::mov(self : Asm, dst : Int32, src : Int32, wide~ : Bool = true) -> Unit {
 ///|
 fn Asm::imm(self : Asm, dst : Int32, n : Int64) -> Unit {
   if self.arm {
+    // Start at the first significant halfword. MOVN fills the remaining
+    // bits with ones for sign-extended negative constants.
+    let invert = n >> 32 == -1L
+    let bits = if invert { n.lnot() } else { n }
+    let first = if bits == 0L { 0 } else { bits.ctz() / 16 }
     self.a.emit_word(
-      @a64.encode_move_wide(W64, Movz, dst, 0, n.to_int().reinterpret_as_uint()),
+      @a64.encode_move_wide(
+        W64,
+        if invert {
+          Movn
+        } else {
+          Movz
+        },
+        dst,
+        first,
+        (bits >> (first * 16)).to_int().reinterpret_as_uint(),
+      ),
     )
-    for i in 1..<4 {
+    for i in (first + 1)..<4 {
       let chunk = (n >> (i * 16)).to_int().reinterpret_as_uint() & 0xffffU
-      if chunk != 0U {
+      if chunk != (if invert { 0xffffU } else { 0U }) {
         self.a.emit_word(@a64.encode_move_wide(W64, Movk, dst, i, chunk))
       }
     }

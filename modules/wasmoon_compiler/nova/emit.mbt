@@ -8,22 +8,26 @@ fn index_arg(wide : Bool) -> HelperArg {
 }
 
 ///|
-/// Return the local slot written by an immediately following `local.set` in
+/// Return the local slot written by an immediately following set or tee in
 /// the current block, allowing ALU/FPU/load instructions to target the local's
 /// resident register directly in place without an intermediate move.
 #inline
 fn Compiler::next_target_slot(self : Compiler) -> SlotHint {
   let frame = self.frames[self.frames.length() - 1]
   if frame.cursor < frame.body.length() &&
-    frame.body[frame.cursor] is LocalSet(i) {
-    SlotHint(self.cache.locals[i + 1].slot())
+    frame.body[frame.cursor] is (LocalSet(i) | LocalTee(i)) {
+    SlotHint(self.cache.local_slot(i))
   } else {
     no_slot_hint
   }
 }
 
 ///|
-fn Compiler::emit(self : Compiler, op : @types.Instruction) -> Unit raise Error {
+fn Compiler::emit_other(
+  self : Compiler,
+  op : @types.Instruction,
+) -> Unit raise Error {
+  self.check_osr(op)
   let cache = self.cache
   let out = cache.out
   match op {
@@ -34,12 +38,12 @@ fn Compiler::emit(self : Compiler, op : @types.Instruction) -> Unit raise Error 
     }
     Block(t, body) | Loop(t, body) => {
       let (p, r) = self.ctx.arity(t)
-      self.enter(body, p, r, loop_=op is Loop(_, _))
+      self.enter(body[:], p, r, loop_=op is Loop(_, _))
     }
     If(t, yes, no) => {
       self.conditional_paths += 1
       let (p, r) = self.ctx.arity(t)
-      self.enter(yes, p, r, else_=no)
+      self.enter(yes[:], p, r, else_=no[:])
     }
     TryTable(t, handlers, body) => self.try_table(t, handlers, body)
     Throw(t) => {
@@ -56,26 +60,29 @@ fn Compiler::emit(self : Compiler, op : @types.Instruction) -> Unit raise Error 
       self.helper(ExceptionThrowRef, [Wide])
       self.live = false
     }
-    Br(d) => {
-      self.sync_branch(d)
-      self.branch(d)
-      self.live = false
-    }
-    Return => {
-      self.sync_branch(self.frames.length() - 1)
-      self.branch(self.frames.length() - 1)
+    Br(_) | Return => {
+      let root = self.frames.length() - 1
+      let depth = if op is Br(d) { d } else { root }
+      // A single register result can go straight to the caller. Keep
+      // tiered returns on the shared budget debit path.
+      if depth == root &&
+        self.handlers == 0 &&
+        self.budget is None &&
+        cache.stack.length() == 1 &&
+        self.plan.results is [CallResultRegister(_)] &&
+        !(cache.stack[0] is Vector(_)) {
+        cache.leave(self.plan)
+      } else {
+        self.sync_branch(depth)
+        self.branch(depth)
+      }
       self.live = false
     }
     BrIf(d) => {
       self.conditional_paths += 1
       let cond = self.false_condition()
       self.sync_branch(d)
-      let dest = self.frames[self.frames.length() - 1 - d]
-      if self.budget is None &&
-        self.handlers == 0 &&
-        dest.header is Some((label, _, snap)) &&
-        cache.matches_locals_snapshot(snap) &&
-        dest.base + dest.params.length() == cache.stack.length() {
+      if self.direct_branch_label(d) is Some(label) {
         out.jump(label, cond=invert_condition(cond))
         return
       }
@@ -86,26 +93,35 @@ fn Compiler::emit(self : Compiler, op : @types.Instruction) -> Unit raise Error 
     }
     BrTable(targets, default_) => {
       self.conditional_paths += targets.length()
-      cache.take(0)
-      // Flush cached locals once upfront so N-way switch tables do not
-      // emit duplicate per-target reconciliation sequences.
-      cache.sync()
-      for i, d in targets {
-        let next = out.label()
-        out.imm(1, i.to_int64())
-        out.cmp(0, 1, wide=false)
-        out.jump(next, cond=RawNe)
-        self.branch(d)
-        out.bind_preserving_cache(next)
-      }
-      self.branch(default_)
-      self.live = false
+      self.branch_table(targets, default_)
     }
-    Call(i) => cache.invoke(Some(i), self.ctx.plan(i))
+    Call(i) => {
+      let layout = self.ctx.plan(i)
+      let frame = self.frames[self.frames.length() - 1]
+      let discard = frame.cursor < frame.body.length() &&
+        layout.1.results is [I32 | I64 | F32 | F64] &&
+        (match frame.body[frame.cursor] {
+          Drop => true
+          LocalSet(j) => j < 32 && (self.unread_locals & (1 << j)) != 0
+          _ => false
+        })
+      cache.invoke(
+        Some(i),
+        layout,
+        discard~,
+        // Catch entries read canonical homes on exceptional returns.
+        keep=if self.handlers == 0 { cache.saved_gpr_mask } else { 0 },
+        target_slot=self.next_target_slot(),
+      )
+      if discard {
+        frame.cursor += 1
+        self.ordinal += 1
+      }
+    }
     ReturnCall(i) => {
       self.close_handlers(self.frames.length())
       self.debit()
-      cache.invoke(Some(i), self.ctx.plan(i), tail=Some(self.incoming))
+      cache.invoke(Some(i), self.ctx.plan(i), tail=Some(self.plan.stack_size))
       self.live = false
     }
     CallIndirect(t, m) | ReturnCallIndirect(t, m) =>
@@ -455,11 +471,8 @@ fn Compiler::emit(self : Compiler, op : @types.Instruction) -> Unit raise Error 
         }
       }
     }
-    LocalGet(i) => cache.local_get(i)
-    LocalSet(i) => cache.write_local(i, false)
-    LocalTee(i) => cache.write_local(i, true)
-    I32Const(n) => cache.push(Const(n.to_int64()))
-    I64Const(n) => cache.push(Const(n))
+    LocalGet(_) | LocalSet(_) | LocalTee(_) | I32Const(_) | I64Const(_) =>
+      abort("already emitted inline")
     I32Clz => cache.count_bits(false)
     I64Clz => cache.count_bits(true)
     I32Ctz => cache.count_bits(false, trailing=true)

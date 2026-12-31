@@ -255,11 +255,20 @@ fn NovaCompiler::compile_raw_object(
   mutable_callee~ : ((Int32) -> Bool)? = None,
 ) -> ((@code_object.UnlinkedCodeObject, Int32), Int32) raise JITCompileError {
   let body_index = index - self.imports.length()
-  let mut transient = false
-  let sources = if self.is_lazy &&
+  let transient = self.is_lazy &&
     body_index >= 0 &&
     body_index < self.decoded_mask.length() &&
-    !self.decoded_mask[body_index] {
+    !self.decoded_mask[body_index]
+  let flat = if transient && self.collect_lazy_sources {
+    self.validated.prevalidated_flat_body(body_index) catch {
+      err => raise ValidationFailed(@validator.format_validation_error(err))
+    }
+  } else {
+    None
+  }
+  let sources = if flat is Some(_) {
+    []
+  } else if transient {
     let (code, src, _, _) = self.validated.function_with_sources_checked(
       body_index,
       capture_sources=self.collect_lazy_sources,
@@ -268,7 +277,6 @@ fn NovaCompiler::compile_raw_object(
       err => raise ValidationFailed(@validator.format_validation_error(err))
     }
     self.context.module_.codes[body_index] = code
-    transient = true
     // Component callers already supplied offsets. A transient decode only
     // collects its own sources when no external map was provided.
     if !self.collect_lazy_sources {
@@ -281,7 +289,7 @@ fn NovaCompiler::compile_raw_object(
   } else {
     self.ensure_body_decoded(body_index)
   }
-  defer (if transient {
+  defer (if transient && flat is None {
     self.context.module_.codes[body_index] = { locals: [], body: [], }
   })
   self.context.compile_body(
@@ -289,6 +297,7 @@ fn NovaCompiler::compile_raw_object(
     budget~,
     mutable_callee~,
     sources~,
+    flat~,
     osr=Some(self.osr),
   ) catch {
     @nova.ExperimentalInstruction(ordinal, op) =>

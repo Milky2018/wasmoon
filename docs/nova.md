@@ -209,12 +209,22 @@ reusing per-context scratch buffers across functions.
   frame spills; `local.get` populates a register on read and shares it by
   reference count; `local.set` and `local.tee` rebind or update the local's
   register without spilling live stack aliases of the previous value; and
-  single-instruction `local.set` lookahead targets the destination local's
-  register in place.
+  lookahead for `local.set` and `local.tee` targets the destination local's
+  register in place when no other operand needs its old value.
+  Small frames skip zeroing scalar locals initialized by leading constant
+  assignments when there is no entry poll. Local reads and scalar call results
+  prefer the loop header's register if it is free. A direct call still runs when
+  its scalar result is dropped or assigned to a proven unread local, but
+  Nova omits the result copy.
   Functions that touch `VMContext` or guarded `memory 0` repeatedly pin
   `VMContext` (`X19` on AArch64, `RBX` on x64) and `memory0_base` (`X20` on
   AArch64, `R13` on x64) in callee-saved registers saved at `[FP - 8 * (k + 1)]`
   and restored on returns, tail-call frame preparation, and OSR transfers.
+  For loops containing direct calls, AArch64 can use `X22`–`X24` for integer
+  locals and pin the target array in `X25`. Each call still reads the current
+  entry so it can see a callee promotion. Direct calls preserve locals in
+  callee-saved registers (including `R14` and `R15` in the extended x64 pool)
+  unless a handler or GC root frame requires canonical stack slots.
   AArch64 arithmetic and x64 `LEA` displacements read cached locals
   non-destructively into separate destination registers; constant shifts,
   rotates, and target-encodable bitwise masks use immediate forms;
@@ -223,12 +233,20 @@ reusing per-context scratch buffers across functions.
   selection on x64; inline globals load and store directly from `VMContext`;
   and scalar `f32`/`f64` memory accesses, globals, sign/bit operations
   (`neg`/`abs`/`copysign`), conversions, truncations, and rounding operations
-  stay in floating-point registers. Adjacent integer comparisons fuse directly
-  with conditional branches and selects.
+  stay in floating-point registers. Integer comparisons and floating-point
+  comparisons (except x64 floating equality and inequality) can feed flags
+  directly to conditional branches and selects. Multiplication, unsigned
+  division and unsigned remainder by a constant power of two use shifts or masks.
+- Conditional branches jump directly to compatible register and stack layouts
+  when no budget debit or handler cleanup is needed. For `br_table` with at
+  least 12 entries, an unsigned bounds check guards an indexed table of branch
+  instructions. Repeated destinations share any required moves and OSR checks.
 - The [assembler](../modules/wasmoon_compiler/nova/assembler.mbt) handles immediates, fixed registers, labels and fixups
   through the [AArch64](../modules/aarch64_target/README.mbt.md) and
-  [x64](../modules/x64_target/README.mbt.md) encoders. Patch the prologue
-  and forward branches once frame size and label positions are known.
+  [x64](../modules/x64_target/README.mbt.md) encoders. AArch64 conditional
+  branches start as single instructions. If any target exceeds the signed
+  19-bit displacement, Nova reserves a second word for each conditional
+  branch in that function and adjusts labels and code metadata together.
 - [SIMD](../modules/wasmoon_compiler/nova/vector.mbt) uses two words per
   vector and calls the target encoders with fixed physical registers.
   Only the first vector operation initializes the encoder.
@@ -239,9 +257,9 @@ Track stack height, arities, labels, and unboxed local-residency snapshots
 (`LocalCacheSnapshot`) on a control stack. Outside active `try_table` handlers,
 `block` and `if`/`else` edges preserve cached locals across control-flow
 splits and joins, adopting a block's join snapshot lazily from its first
-incoming edge and eliding empty `else` branches (`br_table` flushes cached
-locals once upfront before dispatching). Before binding a `loop` header (when
-cancellation polling and exception handlers are inactive), a bounded
+incoming edge and eliding empty `else` branches. A `br_table` spills operands
+once and reconciles cached locals per distinct target. Before binding a `loop`
+header (when cancellation polling and exception handlers are inactive), a bounded
 64-instruction scan looks past leading `block` and `if` wrappers to pre-load
 hot integer and floating-point locals into registers while keeping free
 operand registers available. Taken backedges and joins emit cycle-safe,

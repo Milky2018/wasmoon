@@ -56,13 +56,14 @@ fn CacheState::vector_result(self : CacheState, reg : Int32) -> Unit {
 fn Asm::vector_op(self : Asm, op : @lowering.VectorOp) -> Unit raise Error {
   self.cached_memory = -1
   self.cached_memory_has_len = false
+  let code = self.code()
   let emit = match self.encode_vector {
     Some(emit) => emit
     None => {
       let f = if self.arm {
-        @arm_encoding.vector_encoder(self.code)
+        @arm_encoding.vector_encoder(code)
       } else {
-        @x_encoding.vector_encoder(self.code)
+        @x_encoding.vector_encoder(code)
       }
       self.encode_vector = Some(f)
       f

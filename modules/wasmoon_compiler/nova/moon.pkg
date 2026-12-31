@@ -4,6 +4,7 @@ import {
   "Milky2018/milkir/x64" @x_encoding,
   "Milky2018/wasmoon_compiler/wasm_milkir" @runtime,
   "Milky2018/wasm_core/types",
+  "Milky2018/wasm_core/parser",
   "Milky2018/milkir/code_object" @obj,
   "Milky2018/milkir/native_types" @native,
   "Milky2018/milkir/vcode" @abi,

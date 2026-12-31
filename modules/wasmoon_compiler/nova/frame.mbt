@@ -1,12 +1,21 @@
 ///|
 /// Parameters are already in their homes. Preserve the hidden result
 /// pointer (x8 or R12) until the caller's result area is saved.
-fn Asm::zero_locals(self : Asm, first : Int32, end : Int32) -> Unit {
+fn Asm::zero_locals(
+  self : Asm,
+  first : Int32,
+  end : Int32,
+  initialized~ : Int32 = 0,
+) -> Unit {
   let count = end - first
   if count <= 8 {
-    self.imm(0, 0L)
+    if !self.arm && initialized != (1 << count) - 1 {
+      self.imm(0, 0L)
+    }
     for i in first..<end {
-      self.store(0, i * 8)
+      if (initialized & (1 << (i - first))) == 0 {
+        self.store(if self.arm { 31 } else { 0 }, i * 8)
+      }
     }
   } else if self.arm {
     self.stack_address(0, first * 8)
@@ -201,6 +210,10 @@ fn Asm::finish(
   }
   head.emit_callee_saves(true, unwind~)
   let incoming_vmctx = if self.arm { 0 } else { 7 }
+  if self.targets_reg.is_some() {
+    // The instance binds the array once. Promotion changes individual slots.
+    head.load_table(self.targets_reg.id(), incoming_vmctx, NovaTargets)
+  }
   if self.mem0_reg.is_some() {
     head.load(self.mem0_reg.id(), incoming_vmctx, self.mem0_base_offset)
   }
@@ -208,8 +221,8 @@ fn Asm::finish(
     head.mov(self.vmctx_reg.id(), incoming_vmctx)
   }
   let delta = head.pc()
-  let code = head.code
-  code.append(self.code)
+  let code = head.code()
+  code.append(self.code())
   let relocations : Array[@obj.Relocation] = self.relocations.map(r => {
     Relocation(delta + r.offset, r.kind, r.target, addend=r.addend)
   })
@@ -237,13 +250,91 @@ fn Asm::finish(
 ///|
 fn Asm::resolve(self : Asm) -> Unit raise Error {
   if self.arm {
-    self.a.resolve_labels()
+    if self.branches.is_empty() {
+      return
+    }
+    let a = @a64.CodeBuffer(code=self.code())
+    let wide = self.pc() >= 1 << 20 &&
+      self.branches
+      .iter()
+      .any(pair => {
+        let (at, label) = pair
+        a.read_word(at) != @a64.AARCH64_BRANCH &&
+        !@a64.branch_reaches(at, self.labels[label], 19)
+      })
+    if wide {
+      self.widen_conditions(a)
+    }
+    for (at, label) in self.branches {
+      let target = self.labels[label]
+      guard target >= 0 else { raise CompileError("unbound AArch64 label") }
+      if a.read_word(at) == @a64.AARCH64_BRANCH {
+        @a64.patch_relative_branch(a, at, target, 26)
+      } else if wide {
+        @a64.patch_wide_conditional_branch(a, at, target)
+      } else {
+        @a64.patch_relative_branch(a, at, target, 19)
+      }
+    }
   } else {
     for (at, label) in self.branches {
       guard self.labels[label] >= 0 &&
         self.x.patch_rel32(at, at + 4, self.labels[label]) else {
         raise CompileError("invalid x64 branch")
       }
+    }
+  }
+}
+
+///|
+/// Only a body with an out-of-range imm19 needs a second layout. Reserve
+/// all its conditional extensions together so widening one edge cannot
+/// push another out of range. Unconditional table entries stay one word.
+fn Asm::widen_conditions(self : Asm, a : @a64.CodeBuffer) -> Unit {
+  let words = self.pc() / 4
+  let offsets = FixedArray::make(words + 1, 0)
+  for (at, _) in self.branches {
+    if a.read_word(at) != @a64.AARCH64_BRANCH {
+      offsets[at / 4 + 1] = 4
+    }
+  }
+  for i in 1..<=words {
+    offsets[i] += offsets[i - 1] + 4
+  }
+  for _ in words..<(offsets[words] / 4) {
+    a.emit_word(0U)
+  }
+  for i = words - 1; i >= 0; i = i - 1 {
+    a.patch_word(offsets[i], a.read_word(i * 4))
+  }
+  for i, (at, label) in self.branches {
+    self.branches[i] = (offsets[at / 4], label)
+  }
+  for i, at in self.labels {
+    if at >= 0 {
+      self.labels[i] = offsets[at / 4]
+    }
+  }
+  for i, r in self.relocations {
+    self.relocations[i] = Relocation(
+      offsets[r.offset / 4],
+      r.kind,
+      r.target,
+      addend=r.addend,
+    )
+  }
+  for i, t in self.traps {
+    self.traps[i] = TrapSite(offsets[t.offset / 4], t.reason, source?=t.source)
+  }
+  for i, at in self.polls {
+    self.polls[i] = offsets[at / 4]
+  }
+  for i, site in self.sources {
+    let offset = offsets[site.offset / 4]
+    self.sources[i] = {
+      ..site,
+      offset,
+      length: offsets[(site.offset + site.length) / 4] - offset,
     }
   }
 }

@@ -68,11 +68,7 @@ fn Asm::finish_stub(self : Asm) -> @obj.UnlinkedCodeObject raise Error {
     } else {
       X64
     },
-    if self.arm {
-      self.a.code()
-    } else {
-      self.x.code()
-    },
+    self.code(),
     relocations=self.relocations,
   )
 }
@@ -187,17 +183,25 @@ fn Asm::load_table(
   context : Int32,
   field : @layout.NativeLayoutField,
 ) -> Unit {
-  if self.arm {
-    // Both tables precede VMContext beyond the signed LDUR range.
+  let offset = field.offset()
+  if self.arm && offset >= -256 && offset <= 255 {
+    // NovaTargets sits exactly at the lower limit of LDUR's signed imm9.
+    self.a.emit_word(
+      0xf8400000U |
+      ((offset & 0x1ff).reinterpret_as_uint() << 12) |
+      (context.reinterpret_as_uint() << 5) |
+      dst.reinterpret_as_uint(),
+    )
+  } else if self.arm {
     self.a.emit_word(
       0xd1000000U |
-      ((-field.offset()).reinterpret_as_uint() << 10) |
+      ((-offset).reinterpret_as_uint() << 10) |
       (context.reinterpret_as_uint() << 5) |
       dst.reinterpret_as_uint(),
     )
     self.load(dst, dst, 0)
   } else {
-    self.load(dst, context, field.offset())
+    self.load(dst, context, offset)
   }
 }
 

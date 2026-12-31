@@ -817,6 +817,24 @@ pub fn ValidatedModule::has_source_skeleton(self : ValidatedModule) -> Bool {
 }
 
 ///|
+/// Only the streaming validator has checked every body. Trusted-cache
+/// skeletons still require checked function materialization on first use.
+pub fn ValidatedModule::prevalidated_flat_body(
+  self : ValidatedModule,
+  index : Int32,
+) -> @parser.FlatBody? raise ValidationError {
+  guard self.lazy_bodies is Some(deferred) && deferred.bodies_prevalidated else {
+    return None
+  }
+  guard index >= 0 && index < self.funcs_view.length() else {
+    raise InvalidFunctionIndex(index)
+  }
+  Some(deferred.skeleton.decode_flat_function_body(index, charge_work=false)) catch {
+    err => raise TypeMismatch("malformed lazy function body \{index}: \{err}")
+  }
+}
+
+///|
 /// Return the raw Section-10 byte length of local function `index` when backed
 /// by a `ModuleSkeleton`, or `0` when unavailable.
 pub fn ValidatedModule::function_body_byte_length(

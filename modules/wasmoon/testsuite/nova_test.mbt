@@ -1260,3 +1260,255 @@ test "Nova executes direct FPR float neg, abs, copysign, select, globals, unguar
     }
   }
 }
+
+///|
+test "Nova indexes dense branches and transfers results to different stack heights" {
+  let wat =
+    #|(module (func (export "run") (param i32) (result i32)
+    #|  block $outer (result i32)
+    #|    i32.const 100
+    #|    block $inner (result i32)
+    #|      i32.const 7 local.get 0
+    #|      br_table $inner $outer 2 $inner $outer 2 $inner $outer 2 $inner $outer 2 $outer
+    #|    end
+    #|    i32.add
+    #|  end
+    #|  i32.const 1 i32.add))
+  for index in [0, 1, 2, 9, 10, 11, 12, -1, -2147483648] {
+    inspect(
+      @testsuite.compare_jit_interp(wat, "run", [I32(index)], mode=Nova),
+      content="matched",
+    )
+  }
+}
+
+///|
+test "Nova dense branches share a loop backedge and preserve OSR" {
+  let wat =
+    #|(module (func (export "run") (param i32) (result i32)
+    #|  block $done
+    #|    loop $again
+    #|      local.get 0 i32.const 1 i32.sub local.tee 0
+    #|      br_table $done 0 0 0 0 0 0 0 0 0 0 0 $again
+    #|    end
+    #|  end local.get 0))
+  for mode in [@testsuite.Nova, Osr] {
+    inspect(
+      @testsuite.compare_jit_interp(wat, "run", [I32(17)], mode~),
+      content="matched",
+    )
+  }
+}
+
+///|
+test "Nova floating comparisons feed selects and branches on ordered and unordered inputs" {
+  for op in ["eq", "ne", "lt", "le", "gt", "ge"] {
+    let wat =
+      #|(module (func (export "run") (param f64) (result i32)
+      #|  i32.const 11 i32.const 22
+      $|  local.get 0 f64.const 1 f64.\{op} select
+      $|  local.get 0 f64.const 1 f64.\{op} br_if 0
+      #|  i32.const 5 i32.add))
+    for x in [0.0, 1.0, 2.0, 0.0 / 0.0] {
+      inspect(
+        @testsuite.compare_jit_interp(wat, "run", [F64(x)], mode=Nova),
+        content="matched",
+      )
+    }
+  }
+}
+
+///|
+test "Nova reduces power-of-two arithmetic at the operand width" {
+  for (ty, high) in [("i32", "-2147483648"), ("i64", "-9223372036854775808")] {
+    for n in ["1", "256", high, "17", "-65536"] {
+      let wat =
+        $|(module (func (export "run") (param \{ty}) (result \{ty} \{ty} \{ty} \{ty} \{ty})
+        $|  local.get 0 \{ty}.const \{n} \{ty}.mul
+        $|  local.get 0 \{ty}.const \{n} \{ty}.div_u
+        $|  local.get 0 \{ty}.const \{n} \{ty}.rem_u
+        $|  local.get 0 \{ty}.const \{n} \{ty}.div_s
+        $|  local.get 0 \{ty}.const \{n} \{ty}.rem_s))
+      let arg : @types.Value = if ty == "i32" { I32(-37) } else { I64(-37L) }
+      inspect(
+        @testsuite.compare_jit_interp(wat, "run", [arg], mode=Nova),
+        content="matched",
+      )
+    }
+  }
+}
+
+///|
+test "Nova initializes untouched slots around entry assignments and reads" {
+  let wat =
+    #|(module
+    #| (func $f (param i32) (result i64 f64 i32 i32) (local i64 f64 i32 i32)
+    #|   i64.const 101 local.set 1
+    #|   f64.const 3.5 local.set 2
+    #|   local.get 1 local.get 2 local.get 3
+    #|   i32.const 9 local.set 3
+    #|   local.get 4 local.get 0 local.set 4)
+    #| (func (export "run") (result i64 f64 i32 i32)
+    #|   i32.const 45 call $f drop drop drop drop
+    #|   i32.const 42 call $f))
+  inspect(
+    @testsuite.compare_jit_interp(wat, "run", [], mode=Nova),
+    content="matched",
+  )
+}
+
+///|
+test "Nova preserves call effects, roots and late local reads when discarding results" {
+  for padding in ["", "nop ".repeat(70)] {
+    let wat =
+      #|(module
+      #| (global $g (mut i32) i32.const 0)
+      #| (func $next (result i32)
+      #|   global.get $g i32.const 1 i32.add global.set $g global.get $g)
+      #| (func (export "run") (result i32 i32 i32) (local i32 i32 funcref)
+      #|   call $next local.set 0
+      #|   call $next local.set 1
+      #|   call $next drop
+      $|   \{padding}
+      #|   i32.const 1 if (result i32) local.get 0 else i32.const 99 end
+      #|   global.get $g local.get 2 ref.is_null))
+    inspect(
+      @testsuite.compare_jit_interp(wat, "run", [], mode=Nova),
+      content="matched",
+    )
+  }
+}
+
+///|
+test "Nova keeps loop locals through nested calls, stack arguments and multi-value returns" {
+  let wat =
+    #|(module
+    #| (func $last (param i32 i32 i32 i32 i32 i32 i32 i32) (result i32)
+    #|   local.get 7)
+    #| (func $step (param i32) (result i32 i32) (local i32 i32)
+    #|   i32.const 3 local.set 1
+    #|   loop
+    #|     local.get 2
+    #|     i32.const 1 i32.const 2 i32.const 3 i32.const 4
+    #|     i32.const 5 i32.const 6 i32.const 7 local.get 0 call $last
+    #|     i32.add local.set 2
+    #|     local.get 1 i32.const 1 i32.sub local.tee 1 br_if 0
+    #|   end local.get 0 local.get 2)
+    #| (func (export "run") (result i32 i32) (local i32 i32 i32)
+    #|   i32.const 8 local.set 0
+    #|   i32.const 9 local.set 1
+    #|   i32.const 10 local.set 2
+    #|   loop
+    #|     local.get 1 local.get 0 call $step i32.add i32.add local.set 1
+    #|     local.get 2 local.get 1 i32.xor local.set 2
+    #|     local.get 0 i32.const 1 i32.sub local.tee 0 br_if 0
+    #|   end local.get 1 local.get 2))
+  inspect(
+    @testsuite.compare_jit_interp(wat, "run", [], mode=Nova),
+    content="matched",
+  )
+}
+
+///|
+test "Nova writes back loop locals for catch entries and retains operands across void calls" {
+  let wat =
+    #|(module
+    #| (tag $err)
+    #| (func $fail throw $err)
+    #| (func $noop)
+    #| (func (export "run") (result i32) (local i32)
+    #|   block $caught
+    #|     loop
+    #|       try_table (catch_all $caught)
+    #|         i32.const 41 local.set 0
+    #|         call $fail
+    #|       end
+    #|       unreachable
+    #|     end
+    #|   end
+    #|   local.get 0 call $noop i32.const 1 i32.add))
+  inspect(
+    @testsuite.compare_jit_interp(wat, "run", [], mode=Nova),
+    content="matched",
+  )
+}
+
+///|
+test "Nova keeps branch results and else inputs across nested return joins" {
+  let wat =
+    #|(module
+    #|  (func (export "run") (param i32) (result i32) (local i32)
+    #|    local.get 0 i32.const 10 i32.add local.set 1
+    #|    block (result i32)
+    #|      local.get 0 if (result i32)
+    #|        local.get 1 i32.const 7 i32.mul local.tee 1
+    #|        local.get 0 i32.const 1 i32.and br_if 1
+    #|        drop local.get 1 i32.const 3 i32.add
+    #|      else
+    #|        local.get 1
+    #|      end
+    #|    end))
+  for i in [0, 1, 2] {
+    inspect(
+      @testsuite.compare_jit_interp(wat, "run", [I32(i)], mode=Nova),
+      content="matched",
+    )
+  }
+}
+
+///|
+test "Nova join liveness preserves values read only on the taken edge" {
+  let wat =
+    #|(module
+    #|  (func $mix (param i32) (result i32) local.get 0 i32.const 3 i32.mul)
+    #|  (func (export "run") (param i32) (result i32) (local v128 i32 f64)
+    #|    local.get 0 i32.const 17 i32.add local.set 2
+    #|    local.get 0 f64.convert_i32_u local.set 3
+    #|    block $out
+    #|      local.get 0 i32.const 1 i32.and if
+    #|        local.get 2 call $mix local.set 2
+    #|        local.get 3 f64.const 9 f64.add local.set 3
+    #|      end
+    #|      local.get 0 i32.const 2 i32.and br_if $out
+    #|      i32.const 12 local.tee 2 f64.convert_i32_u local.set 3
+    #|    end
+    #|    local.get 2 local.get 3 i32.trunc_f64_u i32.add))
+  for i in [0, 1, 2, 3] {
+    inspect(
+      @testsuite.compare_jit_interp(wat, "run", [I32(i)], mode=Nova),
+      content="matched",
+    )
+  }
+}
+
+///|
+test "Nova resolves a deferred outer join from a nested branch" {
+  // The first edge has no dirty locals. The second arrives from inside
+  // the if, and the continuation can read its new value via $read.
+  for depth in [0, 40] {
+    let wat =
+      $|(module
+      $|  (func (export "run") (param i32) (result i32) (local i32)
+      $|    block $read
+      $|      \{"block ".repeat(depth)}
+      $|      block $merge
+      $|        local.get 0 i32.const 1 i32.and br_if $merge
+      $|        local.get 0 i32.const 2 i32.and if
+      $|          local.get 0 i32.const 17 i32.add local.set 1
+      $|          br $merge
+      $|        end
+      $|        i32.const 23 local.set 1
+      $|      end
+      $|      \{"end ".repeat(depth)}
+      $|      local.get 0 i32.const 4 i32.and br_if $read
+      $|      i32.const 99 local.set 1
+      $|    end
+      $|    local.get 1))
+    for i in [0, 2, 4, 5, 6] {
+      inspect(
+        @testsuite.compare_jit_interp(wat, "run", [I32(i)], mode=Nova),
+        content="matched",
+      )
+    }
+  }
+}
