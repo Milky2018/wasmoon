@@ -3,18 +3,19 @@ test "typed parked continuation resume preserves resource errors and releases ow
   let module_ = @wat.parse(
     (
       #|(module (import "host" "arm" (func $arm))
-      #|  (type $f (func (result i32))) (type $c (cont $f))
-      #|  (tag $yield)
+      #|  (type $f (func (param i32) (result i32))) (type $c (cont $f))
+      #|  (tag $yield (result i32))
+      #|  (type $start (func (result i32))) (type $new (cont $start))
       #|  (global $saved (mut (ref null $c)) (ref.null $c))
-      #|  (func $body (result i32) suspend $yield i32.const 42)
+      #|  (func $body (type $start) suspend $yield)
       #|  (elem declare func $body)
       #|  (func (export "make")
       #|    (block $s (result (ref $c))
-      #|      (resume $c (on $yield $s) (cont.new $c (ref.func $body)))
+      #|      (resume $new (on $yield $s) (cont.new $new (ref.func $body)))
       #|      drop unreachable)
       #|    global.set $saved)
       #|  (func (export "run") (result i32) call $arm
-      #|    (resume $c (global.get $saved)))
+      #|    (resume $c (i32.const 42) (global.get $saved)))
       #|  (func (export "healthy") (result i32) i32.const 42)
       #|  (func (export "drop") (global.set $saved (ref.null $c))))
     ),
@@ -37,7 +38,7 @@ test "typed parked continuation resume preserves resource errors and releases ow
     HostcallCompleted
   })
   defer runtime_fail_native_allocation(0)
-  // Sweep the actual host-return/resume boundary: denial before consumption
+  // The first nonempty resume allocates the body's input buffer. Denial before consumption
   // leaves a usable handle; denial inside resume consumes it. Windows also
   // performs thread conversion here even though the parked stack already exists.
   let attempts = if @jit_ffi.is_windows() { 8 } else { 4 }
@@ -83,10 +84,8 @@ test "typed parked continuation resume preserves resource errors and releases ow
     }
   }
   assert_true(denied > 0)
-  if @jit_ffi.is_windows() {
-    assert_true(
-      consumed > 0,
-      msg="Windows resume resource failure was not exercised",
-    )
-  }
+  assert_true(
+    consumed > 0,
+    msg="resume input allocation failure was not exercised",
+  )
 }

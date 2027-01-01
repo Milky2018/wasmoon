@@ -162,7 +162,7 @@ fn heap_store(
           W64
         },
         type_,
-        offset.to_uint64(),
+        offset.to_int64().reinterpret_as_uint64(),
         Little,
         None,
       ),

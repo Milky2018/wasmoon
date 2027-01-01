@@ -244,9 +244,9 @@ static inline size_t gc_heap_payload_bytes(const GcHeap *heap) {
 
 typedef enum { GC_ROOT_UNBOUND, GC_ROOT_EXCEPTION, GC_ROOT_CONTINUATION } GcRootOwnerKind;
 
-// A source registration is embedded in its stopped activation. Its callbacks
-// cannot switch fibers or mutate roots. Unregister before resuming or releasing
-// that stack; the linked registration retains its heap independently.
+// An embedded registration borrows a stopped activation. An owned slot array
+// can also trace the guest's parked stack. Callbacks must not switch fibers
+// or mutate roots. The registration retains its heap until unlinked.
 typedef struct GcParkedRoots {
     GcHeap *heap;
     struct GcParkedRoots *previous;
@@ -254,7 +254,10 @@ typedef struct GcParkedRoots {
     int64_t *roots;
     int32_t root_count;
     GcRootOwnerKind owner_kind;
-    int64_t owner_reference;
+    union {
+        int64_t exception_reference;
+        const int64_t *continuation_reference;
+    };
     void *source;
     int32_t (*copy_source)(void *, int64_t *);
     void (*mark_source)(void *, GcHeap *);
@@ -488,7 +491,7 @@ int32_t gc_heap_bind_exception_roots(void *registration,
     struct native_exception_arena *arena, int64_t reference);
 GcHeap *gc_heap_registration_heap(void *registration);
 int32_t gc_heap_bind_continuation_roots(void *registration,
-    struct native_continuation_arena *arena, int64_t reference);
+    struct native_continuation_arena *arena, const int64_t *reference);
 int32_t gc_heap_registered_root_count(void *registration);
 int32_t gc_heap_copy_registered_roots(void *registration, int64_t *roots);
 void continuation_arena_mark(struct native_continuation_arena *arena, int64_t reference);

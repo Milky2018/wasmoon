@@ -7,7 +7,10 @@ fn frame_saved_registers(
   allocation : @vcode.Allocation,
 ) -> Array[@vcode.PhysicalReg] raise X64FrameError {
   let saved = @vcode.used_callee_saved_registers(
-    function, allocation, is_callee_saved,
+    function,
+    allocation,
+    is_callee_saved,
+    stack_switch=inst => inst is (StackSwitchCall(_, _, _) | StackExchange(_)),
   )
   let scratch = int_transfer_scratch()
   if !saved.contains(scratch) && transfer_uses_int_scratch(function, allocation) {

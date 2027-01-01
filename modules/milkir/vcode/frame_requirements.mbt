@@ -107,6 +107,7 @@ pub fn[Inst] used_callee_saved_registers(
   allocation : Allocation,
   is_callee_saved : (PhysicalReg) -> Bool,
   link_register~ : PhysicalReg? = None,
+  stack_switch~ : (Inst) -> Bool = _ => false,
 ) -> Array[PhysicalReg] {
   let regs : Array[PhysicalReg] = []
   fn record(regs : Array[PhysicalReg], reg : PhysicalReg) -> Unit {
@@ -121,6 +122,13 @@ pub fn[Inst] used_callee_saved_registers(
     }
   }
   for index, data in function.instructions {
+    // A switching frame protects its ancestors even when it has no local
+    // values in these registers. The peer stack can overwrite all of them.
+    if data.clobber_count > 0 && stack_switch(data.inst) {
+      for reg in function.allocation_instruction_clobbers(index) {
+        record(regs, reg)
+      }
+    }
     for operand in 0..<data.operand_count {
       let location = allocation
         .allocated_operand_location_at(index, operand)

@@ -82,6 +82,9 @@ typedef struct {
 typedef struct native_fiber {
     native_fiber_context_t context;
     native_fiber_context_t caller;
+    uintptr_t caller_jit;
+    struct native_fiber *resumer;
+    int parked_jit;
     void *mapping;
     size_t mapping_size;
     size_t guard_size;
@@ -103,13 +106,31 @@ typedef struct native_fiber {
     int64_t resume_value;
     int64_t yielded_value;
     int64_t return_value;
-    jit_trap_activation_t *detached_activation;
-    void *parked_gc_roots;
+    jit_parked_activation_t parked;
     void *atomic_waiter;
-    struct native_fiber_resource *resources;
+    native_fiber_resource_t *resources;
     const void *caller_stack_bottom;
     size_t caller_stack_size;
 } native_fiber_t;
+
+// Shared with the native assembly and MilkIR StackSwitchCall emitters.
+#ifndef _WIN32
+_Static_assert(offsetof(native_fiber_t, context) == 0 &&
+    offsetof(native_fiber_t, caller) == sizeof(native_fiber_context_t) &&
+    offsetof(native_fiber_t, caller_jit) == 2 * sizeof(native_fiber_context_t),
+    "guest switch needs adjacent saved and caller contexts");
+#if defined(__aarch64__)
+_Static_assert(sizeof(native_fiber_context_t) == 168 &&
+    offsetof(native_fiber_context_t, x19) == 8 &&
+    offsetof(native_fiber_context_t, x30) == 96 &&
+    offsetof(native_fiber_context_t, d8) == 104, "AArch64 fiber context ABI");
+#else
+_Static_assert(sizeof(native_fiber_context_t) == 56 &&
+    offsetof(native_fiber_context_t, rbx) == 8 &&
+    offsetof(native_fiber_context_t, rbp) == 16 &&
+    offsetof(native_fiber_context_t, r12) == 24, "x64 fiber context ABI");
+#endif
+#endif
 
 typedef struct {
     native_fiber_t *fiber;
@@ -179,49 +200,29 @@ static void native_fiber_swap_stacks(
     wasmoon_native_fiber_swap(from, to);
 }
 
-typedef struct native_fiber_resource {
-    native_fiber_t *owner;
-    struct native_fiber_resource *next;
-    void *resource;
-    void (*release)(void *);
-} native_fiber_resource_t;
-
 static void release_fiber_resources(native_fiber_t *fiber) {
     while (fiber && fiber->resources) {
         native_fiber_resource_t *scope = fiber->resources;
         fiber->resources = scope->next;
+        scope->owner = NULL;
         scope->release(scope->resource);
-        free(scope);
     }
 }
 
-void *native_fiber_own_resource(void *resource, void (*release)(void *)) {
-    if (!current_native_fiber) return NULL;
-    native_fiber_resource_t *scope = wasmoon_native_malloc(sizeof(*scope));
-    if (!scope) {
-        // The caller transferred a retained lease; failed registration must
-        // release it before the trap abandons the caller's native frame.
-        release(resource);
-        g_trap_code = WASMOON_TRAP_OUT_OF_MEMORY;
-        siglongjmp(g_trap_jmp_buf, 1);
-    }
+void native_fiber_own_resource(native_fiber_resource_t *scope, void *resource, void (*release)(void *)) {
+    if (!current_native_fiber) return;
+    if (scope->owner) abort();
     *scope = (native_fiber_resource_t){current_native_fiber, current_native_fiber->resources, resource, release};
     current_native_fiber->resources = scope;
-    return scope;
 }
 
-void native_fiber_replace_resource(void *opaque, void *resource) {
-    if (opaque) ((native_fiber_resource_t *)opaque)->resource = resource;
-}
-
-void native_fiber_disown_resource(void *opaque) {
-    native_fiber_resource_t *scope = opaque;
-    if (!scope) return;
+void native_fiber_disown_resource(native_fiber_resource_t *scope) {
+    if (!scope->owner) return;
     native_fiber_resource_t **link = &scope->owner->resources;
     while (*link && *link != scope) link = &(*link)->next;
     if (*link != scope) abort();
     *link = scope->next;
-    free(scope);
+    scope->owner = NULL;
 }
 
 #ifndef _WIN32
@@ -253,12 +254,6 @@ static void release_fiber_stack(native_fiber_t *fiber) {
     fiber->guard_size = 0;
     fiber->usable_size = 0;
     memset(&fiber->context, 0, sizeof(fiber->context));
-}
-
-static void unregister_fiber_parked_roots(native_fiber_t *fiber) {
-    if (!fiber || !fiber->parked_gc_roots) return;
-    jit_parked_gc_roots_unregister(fiber->parked_gc_roots);
-    fiber->parked_gc_roots = NULL;
 }
 
 #ifdef _WIN32
@@ -353,7 +348,9 @@ static native_fiber_t *allocate_fiber(
     size_t usable_size = (requested + page_size - 1) / page_size * page_size;
     size_t mapping_size = page_size + usable_size;
     native_fiber_t *parent = current_native_fiber;
-    int reuse = entry == native_jit_continuation_entry && parent &&
+    // Both C guest continuations and JIT entries use a guarded native stack.
+    // Closure-backed host fibers own their stacks independently.
+    int reuse = !owns_closure && parent &&
         parent->spare_child_mapping_size == mapping_size;
     void *mapping;
     if (reuse) {
@@ -407,9 +404,7 @@ static native_fiber_t *allocate_fiber(
 static void destroy_fiber(native_fiber_t *fiber) {
     if (!fiber) return;
     if (fiber->state == WASMOON_FIBER_STATE_RUNNING) return;
-    unregister_fiber_parked_roots(fiber);
-    jit_trap_activation_abandon(fiber->detached_activation);
-    fiber->detached_activation = NULL;
+    jit_abandon_activation(&fiber->parked);
     release_fiber_stack(fiber);
     if (fiber->owns_closure && fiber->closure) {
         moonbit_decref(fiber->closure);
@@ -565,6 +560,8 @@ MOONBIT_FFI_EXPORT int wasmoon_native_fiber_continue(
     int first_advance = fiber->state == WASMOON_FIBER_STATE_READY;
 #endif
     current_native_fiber = fiber;
+    fiber->caller_jit = 0;
+    fiber->parked_jit = 0;
     fiber->resume_value = resume_value;
     fiber->state = WASMOON_FIBER_STATE_RUNNING;
     native_fiber_swap_stacks(
@@ -592,14 +589,14 @@ MOONBIT_FFI_EXPORT int wasmoon_native_fiber_continue(
     }
     if (fiber->state == WASMOON_FIBER_STATE_RETURNED) {
 #ifndef _WIN32
-        // Only a completed first JIT entry can donate its guarded mapping.
+        // Only a successful, never-suspended native entry can donate a mapping.
         // Keep at most one equally sized stack, including the Component
         // runtime's 16 MiB stack, while the parent is running.
         if (first_advance && previous && !previous->spare_child_mapping &&
-            fiber->entry == native_jit_continuation_entry &&
+            !fiber->owns_closure &&
             fiber->return_value == 0 && fiber->usable_size == previous->usable_size &&
             fiber->usable_size <= 16 * 1024 * 1024 &&
-            !fiber->parked_gc_roots && !fiber->detached_activation &&
+            !fiber->parked.roots && !fiber->parked.activation &&
             !fiber->atomic_waiter && !fiber->resources) {
             previous->spare_child_mapping = fiber->mapping;
             previous->spare_child_mapping_size = fiber->mapping_size;
@@ -612,27 +609,32 @@ MOONBIT_FFI_EXPORT int wasmoon_native_fiber_continue(
     return WASMOON_FIBER_ADVANCE_INVALID_STATE;
 }
 
-MOONBIT_FFI_EXPORT int64_t wasmoon_native_fiber_yield(int64_t value) {
-    native_fiber_t *fiber = current_native_fiber;
+static int park_fiber(native_fiber_t *fiber, int64_t value) {
     if (!fiber || fiber->state != WASMOON_FIBER_STATE_RUNNING) {
-        return INT64_MIN;
+        return 0;
     }
     fiber->yielded_value = value;
     fiber->state = WASMOON_FIBER_STATE_SUSPENDED;
-    fiber->detached_activation = jit_trap_activation_detach();
-    if (!jit_parked_gc_roots_register(
-            fiber->detached_activation,
-            &fiber->parked_gc_roots
-        )) {
-        jit_trap_activation_attach(fiber->detached_activation);
-        fiber->detached_activation = NULL;
+    if (!jit_park_activation(&fiber->parked)) {
         fiber->state = WASMOON_FIBER_STATE_RUNNING;
-        return INT64_MIN;
+        return 0;
     }
 #ifndef _WIN32
     // A parked caller owns only the stack needed to resume it.
     release_spare_child_stack(fiber);
 #endif
+    return 1;
+}
+
+static int64_t unpark_fiber(native_fiber_t *fiber) {
+    jit_resume_activation(&fiber->parked);
+    if (fiber->state != WASMOON_FIBER_STATE_RUNNING) return INT64_MIN;
+    return fiber->resume_value;
+}
+
+MOONBIT_FFI_EXPORT int64_t wasmoon_native_fiber_yield(int64_t value) {
+    native_fiber_t *fiber = current_native_fiber;
+    if (!park_fiber(fiber, value)) return INT64_MIN;
     native_fiber_swap_stacks(
         &fiber->context,
         &fiber->caller,
@@ -642,11 +644,79 @@ MOONBIT_FFI_EXPORT int64_t wasmoon_native_fiber_yield(int64_t value) {
         &fiber->caller_stack_bottom,
         &fiber->caller_stack_size
     );
-    unregister_fiber_parked_roots(fiber);
-    jit_trap_activation_attach(fiber->detached_activation);
-    fiber->detached_activation = NULL;
-    if (fiber->state != WASMOON_FIBER_STATE_RUNNING) return INT64_MIN;
-    return fiber->resume_value;
+    return unpark_fiber(fiber);
+}
+
+int native_fiber_park_guest(int64_t event, void **pair) {
+#ifndef _WIN32
+    if (!wasmoon_address_sanitizer_active()) {
+        native_fiber_t *fiber = current_native_fiber;
+        if (!park_fiber(fiber, event)) return 0;
+        fiber->parked_jit = 1;
+        *pair = fiber;
+        return 1;
+    }
+#endif
+    // Windows owns its fiber stacks. ASan requires the paired start/finish
+    // callbacks around the swap, including when only the executable uses ASan.
+    *pair = NULL;
+    return wasmoon_native_fiber_yield(event) != INT64_MIN;
+}
+
+// The compiler addresses the control block relative to caller_jit so the
+// size of the target-specific machine contexts never enters shared IR.
+#ifndef _WIN32
+#define CONTROL_OFFSET(field, offset) _Static_assert(offsetof(native_fiber_t, field) == \
+    offsetof(native_fiber_t, caller_jit) + offset, "stack switch offset: " #field)
+CONTROL_OFFSET(resumer, 8);
+CONTROL_OFFSET(parked_jit, 16);
+CONTROL_OFFSET(spare_child_mapping, 56);
+CONTROL_OFFSET(state, 104);
+CONTROL_OFFSET(resume_value, 112);
+CONTROL_OFFSET(parked, 136);
+_Static_assert(offsetof(jit_parked_activation_t, activation) == 0, "parked activation pointer");
+_Static_assert(WASMOON_FIBER_STATE_RUNNING == 1 && WASMOON_FIBER_STATE_SUSPENDED == 2 &&
+    sizeof(wasmoon_fiber_state_code_t) == sizeof(int32_t), "inline fiber state");
+#undef CONTROL_OFFSET
+#endif
+
+struct jit_parked_activation *native_fiber_switch_link(void *opaque, struct native_fiber *parent, native_switch_link_t *link) {
+    native_fiber_t *fiber = opaque;
+    if (!parent || current_native_fiber != fiber || !fiber->parked_jit ||
+        !fiber->parked.activation) return NULL;
+    *link = (native_switch_link_t){&fiber->caller_jit, &current_native_fiber,
+        &parent->resources, fiber->parked.activation};
+    return &fiber->parked;
+}
+
+// A newly created stack, a native yield and a forwarded effect all have
+// a C return address. Only a parked JIT frame accepts the short transfer.
+int native_fiber_enter_guest(void *opaque) {
+    native_fiber_t *fiber = opaque;
+    if (!fiber->parked_jit || fiber->state != WASMOON_FIBER_STATE_SUSPENDED ||
+        !fiber_on_owner_thread(fiber)) return 0;
+    fiber->parked_jit = 0;
+    fiber->caller_jit = 1;
+    fiber->resumer = current_native_fiber;
+    current_native_fiber = fiber;
+    fiber->resume_value = 0;
+    fiber->state = WASMOON_FIBER_STATE_RUNNING;
+    return 1;
+}
+
+int native_fiber_leave_guest(void *opaque) {
+    native_fiber_t *fiber = opaque;
+    if (current_native_fiber != fiber || !fiber->caller_jit) abort();
+    current_native_fiber = fiber->resumer;
+    fiber->resumer = NULL;
+    fiber->caller_jit = 0;
+    if (fiber->state == WASMOON_FIBER_STATE_SUSPENDED) return WASMOON_FIBER_ADVANCE_SUSPENDED;
+    if (fiber->state == WASMOON_FIBER_STATE_RETURNED) return WASMOON_FIBER_ADVANCE_RETURNED;
+    return WASMOON_FIBER_ADVANCE_INVALID_STATE;
+}
+
+int64_t native_fiber_unpark_guest(void) {
+    return unpark_fiber(current_native_fiber);
 }
 
 MOONBIT_FFI_EXPORT int wasmoon_native_fiber_cancel(void *managed) {
@@ -660,9 +730,7 @@ MOONBIT_FFI_EXPORT int wasmoon_native_fiber_cancel(void *managed) {
         return WASMOON_FIBER_CANCEL_INVALID_TRANSITION;
     }
     fiber->state = WASMOON_FIBER_STATE_CANCELLED;
-    unregister_fiber_parked_roots(fiber);
-    jit_trap_activation_abandon(fiber->detached_activation);
-    fiber->detached_activation = NULL;
+    jit_abandon_activation(&fiber->parked);
     release_fiber_stack(fiber);
     if (fiber->owns_closure && fiber->closure) {
         moonbit_decref(fiber->closure);
@@ -744,7 +812,7 @@ int native_fiber_continue_c(void *fiber, int64_t value) {
 }
 void native_fiber_destroy_c(void *fiber) { destroy_fiber(fiber); }
 void *native_fiber_gc_roots_c(void *fiber) {
-    return fiber ? ((native_fiber_t *)fiber)->parked_gc_roots : NULL;
+    return fiber ? ((native_fiber_t *)fiber)->parked.roots : NULL;
 }
 int64_t native_fiber_result_c(void *fiber) { return ((native_fiber_t *)fiber)->return_value; }
 int64_t native_fiber_event_c(void *fiber) { return ((native_fiber_t *)fiber)->yielded_value; }

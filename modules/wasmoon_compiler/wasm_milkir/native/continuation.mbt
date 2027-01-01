@@ -172,19 +172,36 @@ fn lower_cont_effect(
     i32_immediate(context, output_words),
   ])
   params.append([Ptr64, I32, Ptr64, I32])
-  continuation_call(
-    context,
-    environment,
+  let done = context.create_block([])
+  if !switch_ && environment.inline_continuations {
+    let slow = context.create_block([])
+    inline_suspend(
+      context, environment, tag, inputs, input_words, outputs, output_words, slow,
+      done,
+    )
+    context.switch_to_block(slow)
+  }
+  let enter = (environment.runtime_symbol)(
     if switch_ {
       ContSwitch
     } else {
       ContSuspend
     },
+  )
+  let finish = (environment.runtime_symbol)(ContFinish)
+  context.emit_call(
+    NativeCall(
+      StackSwitch(enter, finish),
+      Signature(params, []),
+      Platform,
+      @native_types.CallBehavior::conservative(),
+    ),
     args,
-    params,
     [],
   )
   |> ignore
+  context.jump(done, [])
+  context.switch_to_block(done)
   context.forward_results(continuation_read_results(context, outputs, types))
 }
 
@@ -220,14 +237,39 @@ fn lower_cont_resume(
     output,
     i32_immediate(context, exception_tag),
   ])
-  let results = continuation_call(
-    context,
-    environment,
-    ContResume,
+  let done = context.create_block([I32])
+  if exception_tag == -2 && environment.inline_continuations {
+    let slow = context.create_block([])
+    inline_resume(
+      context,
+      environment,
+      values[0],
+      input,
+      words,
+      descriptors,
+      handlers,
+      output,
+      slow,
+      done,
+    )
+    context.switch_to_block(slow)
+  }
+  let managed = context.emit_call(
+    NativeCall(
+      StackSwitch(
+        (environment.runtime_symbol)(ContResume),
+        (environment.runtime_symbol)(ContResumeFinish),
+      ),
+      Signature([Ptr64, GcRef64, Ptr64, I32, Ptr64, I32, Ptr64, I32], [I32]),
+      Platform,
+      @native_types.CallBehavior::conservative(),
+    ),
     args,
-    [Ptr64, GcRef64, Ptr64, I32, Ptr64, I32, Ptr64, I32],
     [I32],
   )
+  context.jump(done, managed)
+  context.switch_to_block(done)
+  let results = context.block_parameters(done)
   results.append(continuation_read_results(context, output, types))
   context.forward_results(results)
 }

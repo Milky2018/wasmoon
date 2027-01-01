@@ -1884,7 +1884,8 @@ fn DirectLoweringSession::terminate(
             let target = match call.callee {
               Internal(symbol) => TailCallDirect(symbol, call.signature, plan)
               Indirect => TailCallIndirect(call.signature, plan)
-              External(_) => abort("external tail call rejected above")
+              External(_) | StackSwitch(_, _) | StackExchange(_) =>
+                abort("external tail call rejected above")
             }
             // Tail argument setup writes the hidden result-area register too.
             (target, internal_call_clobbers(plan))

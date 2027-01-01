@@ -3,6 +3,17 @@
 
 #include "jit_context.h"
 
+// Slot indices are stable until retirement. Each publication consumes a
+// store-wide generation, including when a retired slot is reused.
+typedef struct {
+    struct native_continuation_body **bodies;
+    int32_t count;
+    int32_t capacity;
+    int32_t first_free;
+    int32_t next_reference;
+    int32_t live;
+} continuation_storage_t;
+
 typedef struct native_continuation_type {
     int32_t index;
     int32_t params;

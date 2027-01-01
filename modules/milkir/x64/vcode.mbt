@@ -238,6 +238,12 @@ pub(all) enum X64Inst {
   AtomicCompareExchange(@native.AccessWidth, @native.ValueType)
   AtomicFence
   PlatformCall(@native.ExternalSymbol, @native.Signature)
+  StackExchange(resuming~ : Bool)
+  StackSwitchCall(
+    @native.ExternalSymbol,
+    @native.ExternalSymbol,
+    @native.Signature,
+  )
   // Rootless unary platform call that preserves live volatile registers locally.
   PreserveLiveCall(@native.ExternalSymbol)
   ReturnsTwicePlatformCall(@native.ExternalSymbol, @native.Signature)
@@ -272,6 +278,15 @@ fn platform_result_registers(
     types,
     integer_registers=@encoding.sysv_int_result_regs,
   )
+}
+
+///|
+fn stack_switch_clobbers() -> Array[@vcode.PhysicalReg] {
+  let all = platform_call_clobbers().copy()
+  for id in [3, 12, 13, 14, 15] {
+    all.push(PhysicalReg(id, Int))
+  }
+  all
 }
 
 ///|
@@ -888,6 +903,30 @@ fn verify_target_vcode(
         }
       }
       AtomicFence => check.shape([], [])
+      StackExchange(_) => {
+        check.shape([Ptr64], [])
+        if function.instruction_clobbers(instruction) != stack_switch_clobbers() ||
+          function.instruction_operand_at(instruction, 0).unwrap().constraint !=
+          AnyReg {
+          raise InvalidInstruction(
+            instruction~,
+            message="invalid context exchange",
+          )
+        }
+      }
+      StackSwitchCall(enter, finish, signature) => {
+        if !(signature.results is ([] | [I32])) ||
+          enter.name.is_empty() ||
+          finish.name.is_empty() {
+          raise InvalidInstruction(
+            instruction~,
+            message="invalid stack switch signature or target",
+          )
+        }
+        check.platform_call(
+          signature, platform_call_layout, is_allocatable, stack_switch_clobbers,
+        )
+      }
       PlatformCall(_, signature) | ReturnsTwicePlatformCall(_, signature) =>
         check.platform_call(
           signature, platform_call_layout, is_allocatable, platform_call_clobbers,
@@ -1049,8 +1088,9 @@ fn verify_feature_requirements(
 ///|
 fn abi_materialization(inst : X64Inst) -> @vcode.AbiMaterialization {
   match inst {
-    PlatformCall(_, signature) | ReturnsTwicePlatformCall(_, signature) =>
-      PlatformResults(signature)
+    StackSwitchCall(_, _, signature)
+    | PlatformCall(_, signature)
+    | ReturnsTwicePlatformCall(_, signature) => PlatformResults(signature)
     InternalCall(_, signature, plan) | InternalCallIndirect(signature, plan) =>
       InternalResults(signature, plan)
     TailCallDirect(_, signature, plan) if plan.result_area_size > 0 =>

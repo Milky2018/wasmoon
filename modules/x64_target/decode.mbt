@@ -193,6 +193,7 @@ fn Decoder::instruction(
       0x70..<=0x7f => return relative("j" + cc, 1)
       0x90 => return "nop"
       0x99 => return if wide { "cqo" } else { "cdq" }
+      0xa8 if !lock => return "test al, \{self.byte()}"
       0xb8..<=0xbf => {
         let immediate = self.imm(width / 8)
         return "mov \{gpr(embedded,width,true)}, \{immediate}"

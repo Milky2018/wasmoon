@@ -271,6 +271,8 @@ pub(all) enum AArch64Inst {
   AtomicCompareExchange(@native_types.AccessWidth, @native_types.ValueType)
   AtomicFence
   PlatformCall(@native_types.ExternalSymbol, @native_types.Signature)
+  StackExchange(resuming~ : Bool)
+  StackSwitchCall(@native_types.ExternalSymbol, @native_types.ExternalSymbol, @native_types.Signature)
   PreserveLiveCall(@native_types.ExternalSymbol)
   ReturnsTwicePlatformCall(@native_types.ExternalSymbol, @native_types.Signature)
   InternalCall(@native_types.CodeSymbol, @native_types.Signature, @vcode.InternalCallPlan)

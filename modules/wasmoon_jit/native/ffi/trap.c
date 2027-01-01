@@ -11,6 +11,7 @@
 #include <stdatomic.h>
 #include "fiber.h"
 #include "memory_ops.h"
+#include "native_alloc.h"
 #include "gc_roots.h"
 #include "exception.h"
 #include "fiber_sanitizer.h"
@@ -234,6 +235,28 @@ static int32_t copy_parked_activation_roots(void *source, int64_t *roots) {
     return copy_activation_roots(source, roots, INT32_MAX);
 }
 
+// During a direct exchange the same parked slot alternates between a
+// detached activation and NULL. A managed yield has its own registration.
+static int32_t copy_guest_roots(void *source, int64_t *roots) {
+    jit_parked_activation_t *parked = source;
+    return parked->activation && !parked->roots
+        ? copy_activation_roots(parked->activation, roots, INT32_MAX) : 0;
+}
+
+static void mark_guest_roots(void *source, GcHeap *heap) {
+    jit_parked_activation_t *parked = source;
+    if (parked->activation && !parked->roots)
+        mark_activation_gc_roots(parked->activation, heap);
+}
+
+void jit_share_parked_roots(jit_parked_activation_t *parked, GcParkedRoots *owner) {
+    owner->source = parked;
+    owner->copy_source = copy_guest_roots;
+    owner->mark_source = mark_guest_roots;
+    jit_parked_gc_roots_unregister(parked->roots);
+    parked->roots = NULL;
+}
+
 int jit_parked_gc_roots_register(
     jit_trap_activation_t *activation,
     void **registration
@@ -242,7 +265,25 @@ int jit_parked_gc_roots_register(
     *registration = NULL;
     if (!activation || !activation->context) return 1;
     GcHeap *heap = (GcHeap *)ctx_gc_heap(activation->context);
-    if (!heap) return copy_activation_roots(activation, NULL, INT32_MAX) == 0;
+    if (!heap) {
+        const jit_execution_state_t *state = &activation->execution;
+        if (!state->gc_function_frame_head && !state->gc_root_scope_head &&
+            !state->exception_ref && !state->exception_value_count &&
+            !state->spilled_locals_count && !state->gc_root_scratch_len) return 1;
+        // A forwarding frame can retain a consumed continuation reference.
+        // In a heapless store the arena owns these handles independently of
+        // GC. Keep rejecting any root which could require heap registration.
+        int32_t count = copy_activation_roots(activation, NULL, INT32_MAX);
+        if (count <= 0) return count == 0;
+        int64_t local[16];
+        int64_t *roots = count <= 16 ? local : wasmoon_native_malloc((size_t)count * sizeof(*roots));
+        if (!roots) return 0;
+        int valid = copy_activation_roots(activation, roots, count) == count;
+        for (int32_t i = 0; valid && i < count; ++i)
+            valid = roots[i] == 0 || (roots[i] < 0 && (roots[i] & 1));
+        if (roots != local) free(roots);
+        return valid;
+    }
     if (!activation->active || !activation->context_detached) return 0;
     if (!gc_heap_register_parked_source(heap, &activation->parked_roots,
             activation, copy_parked_activation_roots, mark_activation_gc_roots)) return 0;
@@ -397,6 +438,56 @@ void jit_trap_activation_attach(jit_trap_activation_t *activation) {
     }
     publish_poll_controls(activation);
     current_activation = activation;
+}
+
+// Nested guest entries on one context inherit the resumer's controls. The
+// poll budget already points to those controls. Exchange the active execution
+// pointer (which owns exception state and GC frames) without republishing it.
+// A different resumer can own different controls, even on the same context.
+static int shared_context(jit_trap_activation_t *child, jit_trap_activation_t *parent) {
+    return child && parent && child->context && child->context == parent->context &&
+        child->inherit_controls;
+}
+
+int jit_park_activation(jit_parked_activation_t *parked) {
+    jit_trap_activation_t *child = current_activation;
+    jit_trap_activation_t *parent = child ? child->previous : NULL;
+    if (child) child->execution.switch_epoch = 0;
+    if (shared_context(child, parent) && child->controls == parent->controls) {
+        child->execution.poll_controls = NULL;
+        save_activation_context(child);
+        parent->execution.poll_controls = parent->controls;
+        current_activation = parent;
+    } else {
+        child = jit_trap_activation_detach();
+    }
+    parked->activation = child;
+    if (jit_parked_gc_roots_register(child, &parked->roots)) return 1;
+    jit_resume_activation(parked);
+    return 0;
+}
+
+void jit_resume_activation(jit_parked_activation_t *parked) {
+    jit_trap_activation_t *child = parked->activation;
+    if (parked->roots) jit_parked_gc_roots_unregister(parked->roots);
+    *parked = (jit_parked_activation_t){0};
+    jit_trap_activation_t *parent = current_activation;
+    if (shared_context(child, parent)) {
+        parent->execution.poll_controls = NULL;
+        child->previous = parent;
+        child->controls = parent->controls;
+        restore_activation_context(child);
+        child->execution.poll_controls = child->controls;
+        current_activation = child;
+    } else {
+        jit_trap_activation_attach(child);
+    }
+}
+
+void jit_abandon_activation(jit_parked_activation_t *parked) {
+    if (parked->roots) jit_parked_gc_roots_unregister(parked->roots);
+    jit_trap_activation_abandon(parked->activation);
+    *parked = (jit_parked_activation_t){0};
 }
 
 void jit_trap_activation_abandon(jit_trap_activation_t *activation) {

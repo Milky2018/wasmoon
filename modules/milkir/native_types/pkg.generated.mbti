@@ -64,6 +64,8 @@ pub fn CallProtocol::to_repr(Self) -> @debug.Repr
 pub(all) enum Callee {
   Internal(CodeSymbol)
   External(ExternalSymbol)
+  StackSwitch(ExternalSymbol, ExternalSymbol)
+  StackExchange(resuming~ : Bool)
   Indirect
 }
 pub fn Callee::equal(Self, Self) -> Bool

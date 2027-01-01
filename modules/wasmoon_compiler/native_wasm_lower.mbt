@@ -122,6 +122,7 @@ fn wasmoon_native_environment(
       header_reserved: @context_layout.GC_HEADER_RESERVED_OFFSET,
       struct_kind: @context_layout.GC_KIND_STRUCT_CODE,
     }),
+    inline_continuations=true,
     poll_budget_offset=Some(PollLayoutField::PollBudget.offset()),
     gc_heap_field=if layout.gc_heap_offset >= 0 && layout.gc_heap_offset != 255 {
       Some(gc_heap_field)

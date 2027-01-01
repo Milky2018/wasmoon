@@ -38,6 +38,10 @@ typedef struct {
     wasmoon_gc_root_scope_t *gc_root_scope_head;
     // Popped storage belongs to this invocation, including while parked.
     wasmoon_gc_root_scope_t *gc_root_scope_free;
+    // A native entry owns its identity for one activation only. Parked
+    // children can validate the resumer before touching any borrowed link.
+    struct native_continuation_body *switch_body;
+    uint64_t switch_epoch;
 } jit_execution_state_t;
 
 void jit_execution_state_clear(jit_execution_state_t *state);

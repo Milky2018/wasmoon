@@ -354,7 +354,11 @@ pub fn codegen_layout() -> Bytes
 
 pub fn cont_bind_ptr() -> Int64
 
+pub fn cont_finish_ptr() -> Int64
+
 pub fn cont_new_ptr() -> Int64
+
+pub fn cont_resume_finish_ptr() -> Int64
 
 pub fn cont_resume_ptr() -> Int64
 
