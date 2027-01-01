@@ -1,6 +1,6 @@
 name = "Milky2018/regalloc"
 
-version = "0.27.0"
+version = "0.27.1"
 
 readme = "README.mbt.md"
 
