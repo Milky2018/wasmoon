@@ -1,0 +1,94 @@
+----
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+}
+----
+
+// Run from the repository root after ./install.sh with wasm-tools 1.254.0 on PATH.
+
+///|
+/// Use a polymorphic stack to isolate each memory immediate from its operands.
+fn memory_cases() -> String {
+  let ops = [
+    "i32.load", "i32.load8_s", "i32.load8_u", "i32.load16_s", "i32.load16_u", "i32.store",
+    "i32.store8", "i32.store16", "i64.load", "i64.load8_s", "i64.load8_u", "i64.load16_s",
+    "i64.load16_u", "i64.load32_s", "i64.load32_u", "i64.store", "i64.store8", "i64.store16",
+    "i64.store32", "f32.load", "f32.store", "f64.load", "f64.store", "v128.load",
+    "v128.store", "v128.load8x8_s", "v128.load8x8_u", "v128.load16x4_s", "v128.load16x4_u",
+    "v128.load32x2_s", "v128.load32x2_u", "v128.load8_splat", "v128.load16_splat",
+    "v128.load32_splat", "v128.load64_splat", "v128.load32_zero", "v128.load64_zero",
+    "v128.load8_lane", "v128.load16_lane", "v128.load32_lane", "v128.load64_lane",
+    "v128.store8_lane", "v128.store16_lane", "v128.store32_lane", "v128.store64_lane",
+  ]
+  let lines = ["(module (memory 1) (func"]
+  for op in ops {
+    let lane = if op.has_suffix("_lane") { " 1" } else { "" }
+    lines.push("unreachable \{op}\{lane}")
+    lines.push("unreachable \{op} offset=129 align=1\{lane}")
+  }
+  lines.push("unreachable))")
+  lines.join("\n")
+}
+
+///|
+async fn run(tool : String, args : Array[String], rejection? : String) -> Unit {
+  let result = @process.run(tool, args, stdout=Collect, stderr=Collect, accepted_exit_code=_ => {
+    true
+  })
+  let output = result.stdout_text() + result.stderr_text()
+  let ok = match rejection {
+    None => result.exit_code == 0
+    Some(message) => result.exit_code == 1 && output.contains(message)
+  }
+  if !ok {
+    fail(
+      (
+        $|\{tool} \{args.join(" ")}: expected \{rejection.unwrap_or("success")}, got exit \{result.exit_code}
+        $|\{output}
+      ),
+    )
+  }
+}
+
+///|
+async fn main {
+  let tmp = @fs.tmpdir(prefix="wasmoon-frontend-")
+  defer @fs.remove(tmp, recursive=true)
+  let tools = "./wasmoon-tools"
+  let memory = tmp + "/memory.wat"
+  @fs.write_text(memory, memory_cases())
+  // These fixtures use numeric indices and unambiguous section encodings.
+  for wat in [memory, "scripts/tests/frontend.wat"] {
+    let reference = tmp + "/reference.wasm"
+    let encoded = tmp + "/encoded.wasm"
+    let rendered = tmp + "/rendered.wat"
+    let reassembled = tmp + "/reassembled.wasm"
+    println("Checking \{wat}")
+    run("wasm-tools", ["parse", wat, "-o", reference])
+    run("wasm-tools", ["validate", reference])
+    run(tools, ["validate", reference])
+    run(tools, ["wat2wasm", wat, "-o", encoded])
+    run("cmp", [reference, encoded])
+    run(tools, ["wasm2wat", reference, "-o", rendered])
+    run("wasm-tools", ["parse", rendered, "-o", reassembled])
+    run("cmp", [reference, reassembled])
+  }
+  // Assemble without validation so both validators see exactly the same bytes.
+  for
+    (name, body) in [
+      ("overaligned", "i32.const 0 i32.load align=8 drop"),
+      ("bad-lane", "v128.const i32x4 0 0 0 0 i32x4.extract_lane 4 drop"),
+      ("wrong-type", "i32.const 0 i64.eqz drop"),
+      ("unknown-local", "local.get 0 drop"),
+      ("unknown-label", "br 1"),
+    ] {
+    let wat = tmp + "/\{name}.wat"
+    let wasm = tmp + "/\{name}.wasm"
+    @fs.write_text(wat, "(module (memory 1) (func \{body}))")
+    run("wasm-tools", ["parse", wat, "-o", wasm])
+    run("wasm-tools", ["validate", wasm], rejection="failed to validate")
+    run(tools, ["validate", wasm], rejection=": invalid")
+  }
+}

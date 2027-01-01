@@ -137,6 +137,16 @@ jobs:
           fi
           ./install.sh
 
+      - name: compare Core encoding, decoding and validation with wasm-tools
+        if: runner.os == 'Linux'
+        timeout-minutes: 2
+        run: |
+          archive=wasm-tools-1.254.0-x86_64-linux
+          curl -fsSL --retry 3 "https://github.com/bytecodealliance/wasm-tools/releases/download/v1.254.0/$archive.tar.gz" -o "$RUNNER_TEMP/$archive.tar.gz"
+          echo "d0efb16c9c859137b7ab3e99151c299cd47caee106ed4594561002f7a04945bd  $RUNNER_TEMP/$archive.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$archive.tar.gz" -C "$RUNNER_TEMP" "$archive/wasm-tools"
+          PATH="$RUNNER_TEMP/$archive:$PATH" moonx scripts/differential_frontend.mbtx
+
       - name: install independently packaged modules
         run: |
           moonx scripts/test_packaged_install.mbtx
