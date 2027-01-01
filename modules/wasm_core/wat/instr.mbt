@@ -630,8 +630,8 @@ fn Parser::parse_atomic_instruction(
     Some(subopcode) =>
       parse_mem_arg(
         self,
+        @types.atomic_opcode(subopcode).unwrap().natural_alignment,
         fn(memory, align, offset) { Atomic(subopcode, memory, align, offset) },
-        default_align=@types.atomic_opcode(subopcode).unwrap().natural_alignment,
       )
     None => raise InvalidInstruction(kw, self.loc())
   }
@@ -639,7 +639,10 @@ fn Parser::parse_atomic_instruction(
 
 ///|
 /// Parse memory arg and return tuple (memidx, align, offset)
-fn parse_mem_arg_tuple(parser : Parser) -> (Int32, Int32, Int64) raise WatError {
+fn parse_mem_arg_tuple(
+  parser : Parser,
+  default_align : Int32,
+) -> (Int32, Int32, Int64) raise WatError {
   let mut memidx = 0
   // Multi-memory: Parse optional memory index
   match parser.current.token {
@@ -664,15 +667,15 @@ fn parse_mem_arg_tuple(parser : Parser) -> (Int32, Int32, Int64) raise WatError 
       }
     _ => ()
   }
-  let (align, offset) = parser.parse_mem_attributes(0)
+  let (align, offset) = parser.parse_mem_attributes(default_align)
   (memidx, align, offset)
 }
 
 ///|
 fn parse_mem_arg(
   parser : Parser,
+  default_align : Int32,
   instr : (Int32, Int32, Int64) -> @types.Instruction,
-  default_align~ : Int32 = 0,
 ) -> @types.Instruction raise WatError {
   let mut memidx = 0
   // Multi-memory: Parse optional memory index (e.g., $mem1 or 0)

@@ -13,69 +13,69 @@ fn Parser::parse_v128_instruction(
     }
 
     // SIMD memory operations
-    "v128.load" => parse_mem_arg(self, fn(m, a, o) { V128Load(m, a, o) })
-    "v128.store" => parse_mem_arg(self, fn(m, a, o) { V128Store(m, a, o) })
+    "v128.load" => parse_mem_arg(self, 4, fn(m, a, o) { V128Load(m, a, o) })
+    "v128.store" => parse_mem_arg(self, 4, fn(m, a, o) { V128Store(m, a, o) })
     "v128.load8x8_s" =>
-      parse_mem_arg(self, fn(m, a, o) { V128Load8x8S(m, a, o) })
+      parse_mem_arg(self, 3, fn(m, a, o) { V128Load8x8S(m, a, o) })
     "v128.load8x8_u" =>
-      parse_mem_arg(self, fn(m, a, o) { V128Load8x8U(m, a, o) })
+      parse_mem_arg(self, 3, fn(m, a, o) { V128Load8x8U(m, a, o) })
     "v128.load16x4_s" =>
-      parse_mem_arg(self, fn(m, a, o) { V128Load16x4S(m, a, o) })
+      parse_mem_arg(self, 3, fn(m, a, o) { V128Load16x4S(m, a, o) })
     "v128.load16x4_u" =>
-      parse_mem_arg(self, fn(m, a, o) { V128Load16x4U(m, a, o) })
+      parse_mem_arg(self, 3, fn(m, a, o) { V128Load16x4U(m, a, o) })
     "v128.load32x2_s" =>
-      parse_mem_arg(self, fn(m, a, o) { V128Load32x2S(m, a, o) })
+      parse_mem_arg(self, 3, fn(m, a, o) { V128Load32x2S(m, a, o) })
     "v128.load32x2_u" =>
-      parse_mem_arg(self, fn(m, a, o) { V128Load32x2U(m, a, o) })
+      parse_mem_arg(self, 3, fn(m, a, o) { V128Load32x2U(m, a, o) })
     "v128.load8_splat" =>
-      parse_mem_arg(self, fn(m, a, o) { V128Load8Splat(m, a, o) })
+      parse_mem_arg(self, 0, fn(m, a, o) { V128Load8Splat(m, a, o) })
     "v128.load16_splat" =>
-      parse_mem_arg(self, fn(m, a, o) { V128Load16Splat(m, a, o) })
+      parse_mem_arg(self, 1, fn(m, a, o) { V128Load16Splat(m, a, o) })
     "v128.load32_splat" =>
-      parse_mem_arg(self, fn(m, a, o) { V128Load32Splat(m, a, o) })
+      parse_mem_arg(self, 2, fn(m, a, o) { V128Load32Splat(m, a, o) })
     "v128.load64_splat" =>
-      parse_mem_arg(self, fn(m, a, o) { V128Load64Splat(m, a, o) })
+      parse_mem_arg(self, 3, fn(m, a, o) { V128Load64Splat(m, a, o) })
     "v128.load32_zero" =>
-      parse_mem_arg(self, fn(m, a, o) { V128Load32Zero(m, a, o) })
+      parse_mem_arg(self, 2, fn(m, a, o) { V128Load32Zero(m, a, o) })
     "v128.load64_zero" =>
-      parse_mem_arg(self, fn(m, a, o) { V128Load64Zero(m, a, o) })
+      parse_mem_arg(self, 3, fn(m, a, o) { V128Load64Zero(m, a, o) })
     "v128.load8_lane" => {
-      let (memidx, align, offset) = parse_mem_arg_tuple(self)
+      let (memidx, align, offset) = parse_mem_arg_tuple(self, 0)
       let lane = self.parse_lane_index()
       V128Load8Lane(memidx, align, offset, lane)
     }
     "v128.load16_lane" => {
-      let (memidx, align, offset) = parse_mem_arg_tuple(self)
+      let (memidx, align, offset) = parse_mem_arg_tuple(self, 1)
       let lane = self.parse_lane_index()
       V128Load16Lane(memidx, align, offset, lane)
     }
     "v128.load32_lane" => {
-      let (memidx, align, offset) = parse_mem_arg_tuple(self)
+      let (memidx, align, offset) = parse_mem_arg_tuple(self, 2)
       let lane = self.parse_lane_index()
       V128Load32Lane(memidx, align, offset, lane)
     }
     "v128.load64_lane" => {
-      let (memidx, align, offset) = parse_mem_arg_tuple(self)
+      let (memidx, align, offset) = parse_mem_arg_tuple(self, 3)
       let lane = self.parse_lane_index()
       V128Load64Lane(memidx, align, offset, lane)
     }
     "v128.store8_lane" => {
-      let (memidx, align, offset) = parse_mem_arg_tuple(self)
+      let (memidx, align, offset) = parse_mem_arg_tuple(self, 0)
       let lane = self.parse_lane_index()
       V128Store8Lane(memidx, align, offset, lane)
     }
     "v128.store16_lane" => {
-      let (memidx, align, offset) = parse_mem_arg_tuple(self)
+      let (memidx, align, offset) = parse_mem_arg_tuple(self, 1)
       let lane = self.parse_lane_index()
       V128Store16Lane(memidx, align, offset, lane)
     }
     "v128.store32_lane" => {
-      let (memidx, align, offset) = parse_mem_arg_tuple(self)
+      let (memidx, align, offset) = parse_mem_arg_tuple(self, 2)
       let lane = self.parse_lane_index()
       V128Store32Lane(memidx, align, offset, lane)
     }
     "v128.store64_lane" => {
-      let (memidx, align, offset) = parse_mem_arg_tuple(self)
+      let (memidx, align, offset) = parse_mem_arg_tuple(self, 3)
       let lane = self.parse_lane_index()
       V128Store64Lane(memidx, align, offset, lane)
     }

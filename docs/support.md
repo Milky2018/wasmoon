@@ -15,6 +15,7 @@ version `0.23.0`.
 | Wasmoon 0.25.0 | [Nova and tiered execution](nova.md) available alongside the optimizing JIT | 15 | 10 | `direct-vcode-92` |
 | Wasmoon 0.26.0 | [Tiered execution by default](cli.md), with `--engine eager` replacing `--engine jit` | 16 | 10 | `direct-vcode-95` |
 | Wasmoon 0.27.0 | [Tiered WAST tests](cli.md) and `--formbt` support for tiered execution | 16 | 10 | `direct-vcode-100` |
+| Wasmoon 0.27.1 | Natural alignment for scalar and SIMD memory instructions in WAT | 16 | 10 | `direct-vcode-103` |
 
 The [format](../modules/wasmoon_compiler/artifact/types.mbt) determines
 the [cache namespace](../modules/wasmoon_jit/artifact_cache.mbt).
@@ -44,10 +45,10 @@ dependencies that have yet to reach the registry. To verify the published
 packages, run these commands outside the checkout on a native host.
 
 ```sh
-moon view Milky2018/wasmoon@0.27.0
-moon view Milky2018/wasmoon_jit@0.27.0
-moon install Milky2018/wasmoon/cmd/wasmoon@0.27.0 --bin .
-moon install Milky2018/wasmoon/cmd/wasmoon-tools@0.27.0 --bin .
+moon view Milky2018/wasmoon@0.27.1
+moon view Milky2018/wasmoon_jit@0.27.1
+moon install Milky2018/wasmoon/cmd/wasmoon@0.27.1 --bin .
+moon install Milky2018/wasmoon/cmd/wasmoon-tools@0.27.1 --bin .
 echo '(module (func (export "add") (param i32 i32) (result i32) local.get 0 local.get 1 i32.add))' > add.wat
 ./wasmoon-tools validate add.wat
 ./wasmoon run add.wat --invoke add --arg 5 --arg 3
